@@ -1,0 +1,19 @@
+# Compiled binaries
+ai-board
+ai_board
+*.exe
+
+# Post-Quantum keys, encrypted logs, tokens & service account signers (NEVER COMMIT)
+.ai-board/
+blobs/
+pq_master.key
+gcs_signer.json
+*service_account*.json
+*credentials*.json
+*.pq.json
+*.pq.jsonl
+agents.json
+*token*.txt
+.lock
+.env
+.env.*
