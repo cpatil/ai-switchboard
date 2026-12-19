@@ -13591,10 +13591,21 @@ function undoToast(text,undo) {
 // The first visible, enabled control where the owner is reading: where focus goes when the
 // control that had it disappears and nothing nearer is left.
 function readingControl() {
-  return Array.from(document.querySelectorAll("#feed .thread-head button,#feed .msg-head button")).find(function(x){
+  // Visible, enabled and actually on top at its centre: not under the sticky header or a sticky
+  // conversation title. If the feed has none (an empty filter), the filter buttons themselves,
+  // the selected one first; focus only, the filter is not changed.
+  const top=readingTop();
+  const usable=function(x){
+    if (!x.getClientRects().length || x.disabled) return false;
     const b=x.getBoundingClientRect();
-    return x.getClientRects().length && !x.disabled && b.bottom>0 && b.top<innerHeight;
-  }) || null;
+    if (b.top<top || b.bottom>innerHeight || b.width<1) return false;
+    const hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);
+    return !!hit && (hit===x || x.contains(hit));
+  };
+  const pick=function(sel){return Array.from(document.querySelectorAll(sel)).find(usable) || null;};
+  return pick("#feed .thread-head button,#feed .msg-head button")
+    || pick(".feed-filters .active") || pick(".feed-filters button")
+    || pick("#room-pills .room-pill[aria-current=\"true\"]") || pick("#room-pills .room-pill") || null;
 }
 function drawRequests() {
   const menu=document.getElementById("requests-menu"), chip=document.getElementById("requests-chip"), pop=document.getElementById("requests-pop");
