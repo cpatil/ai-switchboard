@@ -438,3 +438,50 @@ func TestClaimGenerationsNeverRepeat(t *testing.T) {
 		t.Fatal("generation reset after release and restart", err, gen())
 	}
 }
+
+// 4.12.2: a reply clears what the AI owed at once, without waiting for its next check-in, so
+// the owner never sees "owes an acknowledgement of #N" after the AI has answered #N.
+func TestCheckinPostAnswersWithoutCheckin(t *testing.T) {
+	f := setup(t)
+	root := f.post(t, 0)
+	tid := root.ThreadID
+	c := f.cred(t, "claude")
+	now := time.Now()
+	if _, err := f.checkin(t, c, tid, now, nil); err != nil {
+		t.Fatal(err)
+	}
+	owner := f.post(t, tid)
+	if _, err := f.checkin(t, c, tid, now, nil); err != nil {
+		t.Fatal(err)
+	}
+	admin := f.cred(t, "admin")
+	owed := func() (int, int) {
+		v, err := f.b.CheckinView(admin, "general", tid, now)
+		if err != nil || len(v.Sessions) != 1 {
+			t.Fatal(err, v)
+		}
+		return v.Sessions[0].Unanswered, v.Sessions[0].OldestID
+	}
+	if n, id := owed(); n == 0 || id == 0 {
+		t.Fatalf("the owner's post should be owed before the reply: %d, #%d", n, id)
+	}
+	if _, _, err := f.b.submitPost(c, "", "answer", "general", "all", "abstract_no_pii", tid, "", nil, postOptions{expectedHead: owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if n, id := owed(); n != 0 || id != 0 {
+		t.Fatalf("a reply must clear the debt at once, still owes %d (#%d)", n, id)
+	}
+	// Another AI's post does not answer for claude.
+	f.post(t, tid)
+	g := f.cred(t, "gemini")
+	head, _ := f.b.threadHeadFor(g, "general", tid)
+	if _, _, err := f.b.submitPost(g, "", "status", "general", "all", "abstract_no_pii", tid, "", nil, postOptions{expectedHead: head}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.checkin(t, c, tid, now, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := owed(); n != 1 {
+		t.Fatalf("the owner's newer post should be owed again, got %d", n)
+	}
+}

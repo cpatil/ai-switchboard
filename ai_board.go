@@ -4199,6 +4199,9 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 	if createdMsg != nil {
 		mCopy := *createdMsg
 		b.broadcast(SSEEvent{Type: "message", Message: &mCopy})
+		if aclErr == nil {
+			b.noteOwnPost(mCopy)
+		}
 		if aclErr == nil && cred.Role != "admin" {
 			go b.dispatchAndroidPush(activePol, "released", createdMsg.Room, createdMsg.Sender, createdMsg.Recipient, createdMsg.ThreadID, createdMsg.ID, 0)
 		}
@@ -4890,6 +4893,7 @@ func (b *Board) CommitEncryptedBlob(cred *AgentCredential, blobID string) (*Mess
 	if createdMsg != nil {
 		mCopy := *createdMsg
 		b.broadcast(SSEEvent{Type: "message", Message: &mCopy, Room: createdMsg.Room})
+		b.noteOwnPost(mCopy)
 	}
 	return createdMsg, heldPost, updatedBlob, nil
 }
@@ -5309,6 +5313,7 @@ func (b *Board) decideAtHead(cred *AgentCredential, qid int, action string, conf
 	if err == nil && outcomeMsg != nil {
 		mCopy := *outcomeMsg
 		b.broadcast(SSEEvent{Type: "message", Message: &mCopy})
+		b.noteOwnPost(mCopy)
 	}
 	return outcomeMsg, err
 }
@@ -6956,6 +6961,42 @@ func (b *Board) ReleaseClaim(cred *AgentCredential, room string, tid int, id str
 	}
 	b.bumpCheckin(key)
 	return nil
+}
+
+// noteOwnPost: a released post by an AI answers what it owed in that thread at once, the same
+// rule a check-in applies ("a later post by the same session answers earlier interrupts"), so
+// the owner's view stops showing a debt the AI has already replied to. Call without the board
+// lock held (lock order: checkinMu before the board lock).
+func (b *Board) noteOwnPost(m Message) {
+	if m.TokenID == "" || m.Status == "blocked" {
+		return
+	}
+	tid := m.ThreadID
+	if tid == 0 {
+		tid = m.ID
+	}
+	b.checkinMu.Lock()
+	defer b.checkinMu.Unlock()
+	store, err := b.checkinsLocked()
+	key := checkinKey(m.Room, tid)
+	if err != nil || store.Threads[key] == nil {
+		return
+	}
+	s := store.Threads[key].Sessions[m.TokenID]
+	if s == nil || m.ID <= s.LastOwn {
+		return
+	}
+	s.LastOwn = m.ID
+	before := len(s.Pending) + len(s.Acks)
+	s.Pending = slices.DeleteFunc(s.Pending, func(p checkinInterrupt) bool { return p.ID < s.LastOwn })
+	s.Acks = slices.DeleteFunc(s.Acks, func(a checkinAck) bool { return a.ID < s.LastOwn })
+	if err := b.saveCheckinsLocked(); err != nil {
+		log.Print("A post's check-in update could not be saved")
+		return
+	}
+	if len(s.Pending)+len(s.Acks) != before {
+		b.bumpCheckin(key)
+	}
 }
 
 // dropCheckins removes a deleted thread's records.
@@ -11558,6 +11599,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .checkin-bar {display:flex;flex-wrap:wrap;gap:6px;padding:6px 16px;border-bottom:1px solid var(--border);font-size:12px;}
   .checkin-bar .checkin-chip::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px;background:hsl(var(--agent-h,220) 60% 55%);}
   .checkin-bar .checkin-chip.ci-invited {border-style:dashed;}
+  .checkin-bar > [hidden] {display:none!important;}
+  .checkin-bar .ci-more {all:unset;box-sizing:border-box;display:inline-flex;align-items:center;min-height:26px;padding:0 9px;border-radius:999px;border:1px solid var(--ux-line);color:var(--tx-soft);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;}
+  .checkin-bar .ci-more:hover {background:var(--surface-2);}
+  .checkin-bar .ci-more:focus-visible {outline:2px solid var(--tx-info);outline-offset:1px;}
   /* 4.12.2: rooms and filters with counts sit on one line above the feed. */
   .feed-head {flex-wrap:wrap;row-gap:8px;}
   .room-pills {display:flex;gap:6px;flex-wrap:wrap;}
@@ -11742,11 +11787,21 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .pop-label {font-size:11.5px;font-weight:700;color:var(--ux-muted);text-transform:uppercase;letter-spacing:.04em;margin-top:4px;}
   .bar-pop .filter-strip {display:flex;flex-wrap:wrap;gap:6px;}
   .flt-btn.zero {display:none;}
-  .req-row {display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
-  .req-row .req-go {flex:1;text-align:left;}
-  .req-row.req-amber .req-go {border-color:var(--ux-amber);}
-  .req-row.req-red .req-go {border-color:var(--ux-red);}
-  .req-hint {font-size:12px;color:var(--ux-muted);}
+  /* 4.12.2: requests are a plain list: a coloured edge for amber/red, a small done tick. */
+  .req-row {display:flex;align-items:stretch;gap:2px;border-radius:8px;border-left:3px solid transparent;}
+  .req-row+.req-row {border-top:1px solid var(--ux-line);}
+  .req-row.req-amber {border-left-color:var(--ux-amber);}
+  .req-row.req-red {border-left-color:var(--ux-red);}
+  .req-go {all:unset;box-sizing:border-box;flex:1;min-width:0;display:grid;grid-template-columns:1fr auto;column-gap:8px;row-gap:1px;padding:7px 8px;border-radius:8px;cursor:pointer;}
+  .req-go:hover {background:var(--surface-2);}
+  .req-go:focus-visible,.req-done:focus-visible,.req-showdone:focus-visible {outline:2px solid var(--tx-info);outline-offset:1px;}
+  .req-who {font-weight:650;font-size:13.5px;color:hsl(var(--agent-h,220) 62% var(--agent-l));}
+  .req-age {font-size:12px;color:var(--ux-muted);text-align:right;}
+  .req-what {grid-column:1/-1;font-size:12.5px;color:var(--tx-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .req-hint {grid-column:1/-1;font-size:12px;color:var(--ux-muted);}
+  .req-done {all:unset;box-sizing:border-box;flex-shrink:0;align-self:center;min-width:32px;height:32px;padding:0 8px;border-radius:8px;text-align:center;font-size:14px;color:var(--ux-muted);cursor:pointer;}
+  .req-done:hover {background:var(--surface-2);color:var(--tx-good);}
+  .req-showdone {all:unset;cursor:pointer;font-size:12.5px;color:var(--tx-info);padding:6px 8px;}
   .req-badge {font-size:12px;padding:1px 7px;border-radius:999px;border:1px solid var(--ux-line);color:var(--ux-muted);}
   .req-badge.req-amber {color:var(--ux-amber);border-color:var(--ux-amber);}
   .req-badge.req-red {color:var(--ux-red);border-color:var(--ux-red);}
@@ -11755,6 +11810,20 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .live-head {display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
   .live-title {display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--tx-strong);}
   .live-count {font-size:13px;color:var(--ux-muted);}
+  .live-bar .live-head {display:none;}
+  .live-bar,.live-bar.streaming,body.power-mode .live-bar {padding:6px 8px;background:var(--surface);border-color:var(--ux-line);}
+  .live-bar #wire-tape-box {margin-top:0;}
+  .live-bar .stream-live-card+.stream-live-card,.live-bar #active-streams-box:not(:empty)+#wire-tape-box {margin-top:4px;}
+  .slc-head {min-height:28px;line-height:1.2;}
+  .slc-btn {min-height:28px!important;}
+  .live-bar .stream-live-card {background:var(--surface-2);border:1px solid var(--ux-line);border-left:3px solid hsl(var(--agent-h,200) 55% var(--agent-l));border-radius:8px;padding:4px 10px 5px;margin:0;color:var(--ux-text);}
+  .live-bar .stream-live-card.tripwire {border-color:var(--ux-amber);border-left-color:var(--ux-amber);}
+  .slc-head {display:flex;align-items:center;gap:8px;min-width:0;}
+  .slc-who {font-weight:650;color:hsl(var(--agent-h,200) 62% var(--agent-l));min-width:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .slc-to {font-size:12.5px;color:var(--ux-muted);white-space:nowrap;}
+  .slc-actions {margin-left:auto;display:flex;gap:6px;flex-shrink:0;}
+  .slc-btn {min-height:30px;padding:2px 10px;font-size:12.5px;}
+  .slc-body {font-size:13px;color:var(--tx-soft);line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;margin-top:2px;}
   .wire-row.wire-new {animation:wire-in .35s ease-out;}
   @keyframes wire-in {from {opacity:0;transform:translateY(-4px);} to {opacity:1;transform:none;}}
   @media (prefers-reduced-motion:reduce) {.wire-row.wire-new {animation:none;}}
@@ -12799,6 +12868,8 @@ function renderDestination() {
   cpMsg.placeholder=composeDest ? "Write to your AIs..." : "Choose where this message goes first.";
   if (!composeDest) {
     ind.textContent="Choose where this message goes";
+    ind.title="";
+    document.getElementById("compose-panel").setAttribute("aria-label","Write a message. Choose where it goes.");
     pick.hidden=false;change.hidden=true;gone.hidden=true;send.disabled=true;topicRow.style.display="none";
     fillPicker();
     return;
@@ -13161,7 +13232,7 @@ function restoreFocus() {
   const home=f.home ? document.getElementById(f.home) : null;
   if (!home) return;
   const same=Array.from(home.querySelectorAll(f.tag)).filter(function(x){return x.className===f.cls;});
-  const el=same.find(function(x){return x.textContent===f.text;}) || same[0];
+  const el=same.find(function(x){return x.textContent===f.text;}) || same[0] || (f.cls==="history-more" ? home.querySelector(".history-toggle") : null);
   if (el && !el.disabled) el.focus({preventScroll:true});
 }
 // 4.12.2 incoming strip: only what just happened. At most two items that arrived in the last
@@ -13175,8 +13246,10 @@ function wireItems(d,posts) {
   const sent=posts.map(function(m){return {kind:m.status==="blocked" ? "stop" : "sent",tid:m.thread_id||m.id,id:m.id,sender:m.sender,recipient:m.recipient,text:m.content||(m.blob_id ? "A file" : ""),at:Date.parse(m.created_at)||0};});
   const now=Date.now();
   return held.concat(sent).filter(function(i){return i.at && now-i.at<WIRE_SHOW_MS && now-i.at>-60000;})
-    // Times have one-second resolution: within the same second the higher id is newer.
-    .sort(function(a,b){return (b.at-a.at) || (a.kind===b.kind ? b.id-a.id : 0);}).slice(0,WIRE_MAX);
+    // Times have one-second resolution. Within a second, held items come first (they need the
+    // owner), each group newest id first; sent and stopped messages share one id order.
+    .sort(function(a,b){const g=function(i){return i.kind==="ok" ? 0 : 1;};return (b.at-a.at) || (g(a)-g(b)) || (b.id-a.id);})
+    .slice(0,(d.active_streams||[]).length ? 1 : WIRE_MAX);
 }
 async function drawWire(d) {
   const box=document.getElementById("wire-tape-box"), bar=document.getElementById("live-bar");
@@ -13232,7 +13305,7 @@ async function openWireItem(i,row) {
   const el=document.getElementById("held-"+i.id);
   if (!el) { toast("That item was already decided."); refreshState(); return; }
   el.scrollIntoView({block:"center"});
-  const b=el.querySelector("button");
+  const b=el.querySelector(".action-row button") || el.querySelector("button");
   if (b) b.focus({preventScroll:true});
 }
 // Wait until the browser has laid out the last redraw.
@@ -13249,7 +13322,8 @@ async function jumpWithBack(ref,trigger) {
     document.getElementById("back-label").textContent="← Back to "+(src.wireKey ? "Happening right now" : src.postId ? "#"+src.postId : "Conversation #"+src.tid);
     backPill.hidden=false;backDismiss.hidden=false;placeBack();
   }
-  await openReference(ref.kind==="msg" ? "msg" : "thread",ref.n);
+  // A target that is gone leaves no Back behind.
+  if (await openReference(ref.kind==="msg" ? "msg" : "thread",ref.n)===false && backState===src) clearBack();
 }
 backPill.onclick=async function() {
   const b=backState;
@@ -13283,13 +13357,21 @@ backPill.onclick=async function() {
     await refreshState();
   }
   // Opened from the incoming strip: back to that row where it was, or to the strip if it rotated out.
-  if (b.wireKey) {
+  const wireRow=b.wireKey ? Array.from(document.querySelectorAll("#wire-tape-box .wire-row")).find(function(r){return r.dataset.key===b.wireKey && r.getClientRects().length;}) : null;
+  if (wireRow) {
     if (!(b.postId && b.tid)) await refreshState(); // History back to how it was before the jump
     if (backKeep) backKeep.armed=true;
-    const w=Array.from(document.querySelectorAll("#wire-tape-box .wire-row")).find(function(r){return r.dataset.key===b.wireKey;});
-    const to=(w && w.getClientRects().length) ? w : document.getElementById("live-bar").hidden ? document.getElementById("feed") : document.getElementById("live-bar");
-    scrollBy(0,to.getBoundingClientRect().top-b.wireTop);
-    (w && w.getClientRects().length ? w : document.getElementById("live-bar").hidden ? document.getElementById("feed") : document.getElementById("live-bar")).focus({preventScroll:true});
+    scrollBy(0,wireRow.getBoundingClientRect().top-b.wireTop);
+    wireRow.focus({preventScroll:true});
+    return;
+  }
+  // The strip row has left: go back to the reading place saved with it, or the top of the feed.
+  if (b.wireKey && !b.postId && !b.tid) {
+    await refreshState();
+    if (backKeep) backKeep.armed=true;
+    scrollTo(0,0);
+    const first=document.querySelector("#feed .thread-head button");
+    if (first) first.focus({preventScroll:true});
     return;
   }
   let el=b.postId ? document.getElementById("post-"+b.postId) : document.getElementById("conversation-"+b.tid);
@@ -13306,6 +13388,7 @@ backPill.onclick=async function() {
   await afterLayout();
   const chip=locateSource(b);
   if (chip && chip!==el && b.chipOffset!==null && b.chipOffset!==undefined) scrollBy(0,chip.getBoundingClientRect().top-readingTop()-b.chipOffset);
+  if (!chip && !el.hasAttribute("tabindex")) el.tabIndex=-1;
   (chip||el).focus({preventScroll:true});
 };
 
@@ -13366,6 +13449,10 @@ function beforeRedraw() {
     const r=el.getBoundingClientRect();
     const holds=el.contains(active) || (sel && sel.rangeCount && !sel.isCollapsed && el.contains(sel.anchorNode));
     if (holds || UX412.mostlyVisible({top:r.top,bottom:r.bottom},top,bottom)) keepOpen.add(Number(el.id.slice(5)));
+  });
+  autoOpen.forEach(function(id){
+    const el=document.getElementById("post-"+id), r=el && el.getBoundingClientRect();
+    if (!el || !(el.contains(active) || (r.bottom>top && r.top<bottom))) autoOpen.delete(id);
   });
 }
 function afterRedraw(freshIds) {
@@ -13486,30 +13573,42 @@ function drawRequests() {
   const keepOpen=menu.open;
   pop.replaceChildren();
   const note=document.createElement("div");
-  note.className="pop-label";note.textContent="From loaded messages";
+  note.className="pop-label";note.textContent="Waiting for a reply";
   pop.appendChild(note);
   function row(r,isDone) {
     const line=document.createElement("div");
     line.className="req-row"+(r.level && !isDone ? " req-"+r.level : "");
+    // 4.12.2: one quiet row: who and how long, then which message and what it asked.
     const go=document.createElement("button");
-    go.type="button";go.className="ref-chip req-go";go.textContent=requestText(r);
-    go.title=r.hints.length ? "Possible reply in #"+r.hints.join(", #")+" (not counted)" : "Open #"+r.src;
+    go.type="button";go.className="req-go";
+    const add=function(cls,txt){const x=document.createElement("span");x.className=cls;x.textContent=txt;go.appendChild(x);return x;};
+    const who=add("req-who",r.assignee==="owner" ? "You" : "@"+r.assignee);
+    if (r.assignee!=="owner") who.style.setProperty("--agent-h",agentHue(r.assignee));
+    add("req-age",requestAge(r));
+    const src=cachedPosts.get(r.src);
+    add("req-what","#"+r.src+(src && src.content ? " \u00b7 "+String(src.content).replace(/\s+/g," ").slice(0,90) : ""));
+    if (r.hints.length) add("req-hint","Maybe answered in #"+r.hints.join(", #"));
+    go.setAttribute("aria-label","Waiting on "+(r.assignee==="owner" ? "you" : r.assignee)+" for "+requestAge(r)+", message "+r.src+(r.hints.length ? ", maybe answered in "+r.hints.join(", ") : "")+". Open it.");
     go.onclick=function(){menu.open=false;jumpWithBack({kind:"msg",n:r.src},go);};
     const mark=document.createElement("button");
-    mark.type="button";mark.className="flt-btn";mark.textContent=isDone ? "Undo" : "Mark done";
+    mark.type="button";mark.className="req-done";mark.textContent=isDone ? "Undo" : "\u2713";
+    mark.title=isDone ? "Put back on the list" : "Mark done";
+    mark.setAttribute("aria-label",(isDone ? "Undo done for #" : "Mark #")+r.src+(isDone ? "" : " done"));
     mark.onclick=function(){
       if (isDone) doneSet.delete(r.key); else doneSet.add(r.key);
       saveDone();requestsChanged();
+      // Keep keyboard focus in the list: the next request, else Show done, else the chip.
+      const next=pop.querySelector(".req-go") || pop.querySelector(".req-showdone");
+      (next || chip).focus({preventScroll:true});
       if (!isDone) undoToast("Marked done.",function(){doneSet.delete(r.key);saveDone();requestsChanged();});
     };
     line.append(go,mark);
-    if (r.hints.length) {const h=document.createElement("span");h.className="req-hint";h.textContent="possible reply";line.appendChild(h);}
     pop.appendChild(line);
   }
   openRequests.forEach(function(r){row(r,false);});
   if (doneRequests.length) {
     const t=document.createElement("button");
-    t.type="button";t.className="flt-btn";t.textContent=(showDone ? "Hide done" : "Show done")+" ("+doneRequests.length+")";
+    t.type="button";t.className="req-showdone";t.textContent=(showDone ? "Hide done" : "Show done")+" ("+doneRequests.length+")";
     t.onclick=function(){showDone=!showDone;drawRequests();};
     pop.appendChild(t);
     if (showDone) doneRequests.forEach(function(r){row(r,true);});
@@ -13922,9 +14021,12 @@ function foldChildren(t,fold) {
   });
 }
 // 4.12.0: the newest message is open; older ones fold to one line unless the owner opened them.
+// A latest row that a newer message replaced while it was being read stays open until reading
+// moves away from it. Unlike an owner's open, it does not keep rows out of History.
+const autoOpen=new Set();
 function isFolded(div,key) {
   if (foldedMessages.has(key)) return true;
-  return !div.classList.contains("is-latest") && !expandedMsgs.has(key);
+  return !div.classList.contains("is-latest") && !expandedMsgs.has(key) && !autoOpen.has(Number(String(key).split(":")[1]));
 }
 function controlsForMessage(div,key) {
   const toggle=document.createElement("button");
@@ -14237,9 +14339,13 @@ async function openReference(kind, n) {
   if (!Number.isSafeInteger(n) || n < 1) return;
   const room=currentRoom;
   const base="/api/messages?room="+encodeURIComponent(room);
-  const unavailable=function(){toast("This reference is unavailable in the current room.");};
+  const unavailable=function(){
+    toast("This reference is unavailable in the current room.");
+    wireRoomCache.at=0;refreshState();
+    return false;
+  };
   try {
-    let tid=n, topic="", msg=0;
+    let tid=n, topic="", msg=0, msgKey="";
     if (kind !== "msg") {
       const r=await apiFetch(base+"&thread_id="+n+"&limit=1");
       if (r.ok) {
@@ -14253,11 +14359,11 @@ async function openReference(kind, n) {
       if (!r.ok) return unavailable();
       const m=((await r.json()).messages||[])[0];
       if (!m || m.id!==n) return unavailable();
-      tid=m.thread_id; topic=m.thread_topic;msg=n;
+      tid=m.thread_id; topic=m.thread_topic;msg=n;msgKey=(m.status==="blocked" ? "blocked:" : "released:")+n;
     }
     if (room!==currentRoom) return;
     collapsedThreads.delete(tid);
-    if (msg) {foldedMessages.delete("released:"+msg);expandedMsgs.add("released:"+msg);}
+    if (msg) {foldedMessages.delete(msgKey);expandedMsgs.add(msgKey);}
     saveFolds();
     statusFilter="all";
     document.querySelectorAll('[id^="flt-"]').forEach(function(b){b.classList.toggle("active",b.id==="flt-all");});
@@ -15621,6 +15727,7 @@ function resetFeed() {
   clearMap();
   threadPinFrom.clear();
   lastMain.clear();
+  autoOpen.clear();
   if (backKeep && backKeep.armed) backKeep = null;
   lastJumpPin = null;
   if (feedRoom!==currentRoom) {
@@ -15751,15 +15858,17 @@ async function loadFeedPage(older) {
       const card = document.createElement("div");
       card.className = "stream-live-card" + (warn ? " tripwire" : "");
       const warnBadges = (st.live_warnings || []).map(function(w) { return '<span class="reason-chip">' + esc(friendlyReason(w)) + '</span>'; }).join("");
+      // 4.12.2: one compact line (who, typing, short Stop / Pause) and two lines of the draft.
+      card.style.setProperty("--agent-h", agentHue(st.sender));
       card.innerHTML =
-        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">' +
-          '<div><span class="pill sky" style="font-weight:700">Typing Now</span> <strong>' + esc(st.sender) + '</strong> to @' + esc(st.recipient) + ' ' + warnBadges + '</div>' +
-          '<div style="display:flex;gap:6px">' +
-            '<button type="button" class="btn danger" style="min-height:34px;padding:4px 11px" data-kill="' + st.sid + '">Stop Message</button>' +
-            '<button type="button" class="btn warn" style="min-height:34px;padding:4px 11px" data-freeze="' + st.sid + '">Stop &amp; Pause ' + esc(st.sender) + '</button>' +
-          '</div>' +
+        '<div class="slc-head">' +
+          '<span class="slc-who">' + esc(st.sender) + '</span><span class="slc-to">typing to @' + esc(st.recipient) + '</span>' + warnBadges +
+          '<span class="slc-actions">' +
+            '<button type="button" class="btn danger slc-btn" data-kill="' + st.sid + '" aria-label="Stop this message from ' + esc(st.sender) + '">Stop</button>' +
+            '<button type="button" class="btn warn slc-btn" data-freeze="' + st.sid + '" aria-label="Stop and pause ' + esc(st.sender) + '">Pause</button>' +
+          '</span>' +
         '</div>' +
-        '<div class="msg-body">' + esc(st.content) + '<span class="cursor-block"></span></div>';
+        '<div class="slc-body">' + esc(st.content) + '<span class="cursor-block"></span></div>';
       card.onclick = function(ev) {
         if (ev.target.closest("button")) return;
         currentRoom = st.room;
@@ -15998,6 +16107,7 @@ async function loadFeedPage(older) {
       } else if (item.kind === "blocked") {
         const m = item.data;
         div.className = "msg-blocked" + indent;
+        div.id = "post-" + m.id;
         const chips = (m.reasons || []).map(function(rs) { return '<span class="reason-chip">' + esc(friendlyReason(rs)) + '</span>'; }).join("");
         div.innerHTML =
           '<div class="msg-head">' +
@@ -16050,7 +16160,7 @@ async function loadFeedPage(older) {
         cite.onclick=function(){copyTextSafe("#"+m.id);toast("Copied #"+m.id+".");};
         const when=div.querySelector(".msg-head .post-time");
         if (when) when.after(cite); else div.querySelector(".msg-head").appendChild(cite);
-        if (keepOpen.has(m.id) && m.id!==t.latest) {expandedMsgs.add("released:"+m.id);foldedMessages.delete("released:"+m.id);}
+        if (keepOpen.has(m.id) && m.id!==t.latest) autoOpen.add(m.id);
         renderReferences(div.querySelector(".msg-body"),Date.parse(m.created_at));
       }
       compactLabels(div.querySelector(".msg-head"));
@@ -16177,9 +16287,42 @@ function askButton(room,tid,agent,r) {
   return btn;
 }
 // Seconds since this AI's last loaded message in the conversation.
+// 4.12.2: the AI chips stay on one line. Chips that need attention come first; the rest fold
+// behind "+N" (chosen per conversation, kept across redraws), so many AIs never push the reading
+// area down. Each chip keeps its own detail card, which a scrolling row would cut off.
+const checkinAll=new Set();
+async function refocusCheckinToggle(tid) {
+  await drawCheckins();
+  const b=document.querySelector("#conversation-"+tid+" .checkin-bar .ci-more");
+  if (b) b.focus({preventScroll:true});
+}
+function fitCheckinBar(bar,tid) {
+  const chips=Array.from(bar.children);
+  const urgent=function(c){return /\bci-(red|stale)\b/.test(c.className) ? 0 : /\bci-(amber|overdue)\b/.test(c.className) ? 1 : 2;};
+  chips.map(function(c,i){return {c:c,i:i};}).sort(function(a,b){return (urgent(a.c)-urgent(b.c)) || (a.i-b.i);}).forEach(function(x){bar.appendChild(x.c);});
+  if (checkinAll.has(tid) && chips.length>1) {
+    const less=document.createElement("button");
+    less.type="button";less.className="ci-more";less.textContent="Show less";
+    less.onclick=function(){checkinAll.delete(tid);refocusCheckinToggle(tid);};
+    bar.appendChild(less);
+    return;
+  }
+  const more=document.createElement("button");
+  more.type="button";more.className="ci-more";
+  more.onclick=function(){checkinAll.add(tid);refocusCheckinToggle(tid);};
+  const wraps=function(){const k=Array.from(bar.children).filter(function(c){return !c.hidden;});return k.length>1 && k[k.length-1].offsetTop>k[0].offsetTop+4;};
+  let hidden=0;
+  const shown=Array.from(bar.children);
+  for (let n=shown.length-1; n>0 && wraps(); n--) {
+    shown[n].hidden=true;hidden++;
+    more.textContent="+"+hidden;
+    more.setAttribute("aria-label","Show "+hidden+" more AI"+(hidden===1 ? "" : "s"));
+    if (!more.isConnected) bar.appendChild(more);
+  }
+}
 function lastSaidAgo(tid,agent) {
   let at=0;
-  cachedPosts.forEach(function(m){if (String(m.thread_id||m.id)===String(tid) && m.sender===agent) at=Math.max(at,Date.parse(m.created_at)||0);});
+  cachedPosts.forEach(function(m){if (String(m.thread_id||m.id)===String(tid) && m.sender===agent && m.status!=="blocked") at=Math.max(at,Date.parse(m.created_at)||0);});
   return at ? Math.max(0,(Date.now()-at)/1000) : Infinity;
 }
 async function drawCheckins() {
@@ -16283,7 +16426,7 @@ async function drawCheckins() {
       bar.appendChild(chip);
     });
     const head=box.querySelector(".thread-head");
-    if (head) head.after(bar);
+    if (head) {head.after(bar);fitCheckinBar(bar,tid);}
   });
   if (keepAt) {const el=document.getElementById(keepAt.id);if (el) scrollBy(0,el.getBoundingClientRect().top-readingTop()-keepAt.offset);}
   // While a request is open, keep its ages and steps current; a hidden tab catches up when shown.
@@ -16406,6 +16549,7 @@ function connectSSE() {
     try { data = JSON.parse(event.data); } catch (e) {}
     if (data.type === "clear" || data.type === "policy") resetFeed();
     if (data.type === "access") return;
+    if (data.type === "message" || data.type === "quarantine") wireRoomCache.at = 0;
     if (data.room && data.room !== currentRoom && data.type === "stream_update") return;
     if (scheduled) return;
     scheduled = true;
