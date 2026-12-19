@@ -1942,7 +1942,8 @@ func isBlockedOutboundIP(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+	// Same set as the push/webhook dialer (M2), including carrier-grade NAT 100.64.0.0/10.
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() || cgnatRange.Contains(ip)
 }
 
 func newSafeBrokerHTTPClient() *http.Client {
