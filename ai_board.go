@@ -12675,7 +12675,7 @@ function renderDestination() {
     fillPicker();
     return;
   }
-  const d=composeDest, to=d.recipient==="all" ? "@all" : "@"+d.recipient, guests=checkedGuests();
+  const d=composeDest, to=d.recipient==="all" ? "@all" : "@"+d.recipient, guests=checkedGuests().concat(guestsGone).sort();
   pick.hidden=true;change.hidden=false;
   ind.textContent=d.tid ? "Reply in #"+d.room+" › Conversation #"+d.tid+(d.topic ? " ("+d.topic+")" : "")+" → "+to
     : "New conversation in #"+d.room+" → "+to+(guests.length ? " · only "+guests.join(", ") : "");
@@ -12996,9 +12996,14 @@ backPill.onclick=async function() {
   // The source row comes back open, even if a newer message has arrived below it.
   if (b.postId) {expandedMsgs.add("released:"+b.postId);foldedMessages.delete("released:"+b.postId);}
   if (b.postId && !cachedPosts.has(b.postId)) jumpBefore=b.postId+1;
-  if (b.postId && b.tid) threadPinFrom.set(b.tid,Math.min(threadPinFrom.get(b.tid)||b.postId,b.postId));
   if (b.focus!==focusedThreadId) selectThread(b.focus,"");
+  await loadingFeed;
   await refreshState();
+  // Pin after the reload: a focus change or an older page resets the feed, which drops pins.
+  if (b.postId && b.tid) {
+    threadPinFrom.set(b.tid,Math.min(threadPinFrom.get(b.tid)||b.postId,b.postId));
+    await refreshState();
+  }
   let el=b.postId ? document.getElementById("post-"+b.postId) : document.getElementById("conversation-"+b.tid);
   if (!el && b.postId) {
     const near=Array.from(cachedPosts.keys()).filter(function(k){return k<b.postId && (cachedPosts.get(k).thread_id||k)===b.tid;}).pop();
