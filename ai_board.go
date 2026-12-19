@@ -74,7 +74,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.10.0"
+	boardVersion         = "4.10.1"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -9905,28 +9905,49 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			_, _ = w.Write([]byte(": connected\n\n"))
 			// Replay after subscribing, so nothing that lands meanwhile is missed; live duplicates are
 			// skipped via lastSent. Replay goes through ReadForAgent, so it is ACL-checked like a read.
+			// With no room filter the live stream covers every visible room, so the replay does too:
+			// each room is read from the cursor and the posts are sent in message-ID order.
 			if resume > 0 {
-				rRoom := fRoom
-				if rRoom == "" {
-					rRoom = "general"
+				fail := func(err error) {
+					eraw, _ := json.Marshal(map[string]string{"error": err.Error()})
+					_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", eraw)
+					flusher.Flush()
 				}
-				cursor := resume
-				for page := 0; page < 5; page++ {
-					msgs, _, rErr := b.ReadForAgent(cred, rRoom, fThread, 200, cursor)
-					if rErr != nil {
-						eraw, _ := json.Marshal(map[string]string{"error": rErr.Error()})
-						_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", eraw)
-						flusher.Flush()
+				rooms := []string{fRoom}
+				if fRoom == "" {
+					infos, lErr := b.ListRooms(cred)
+					if lErr != nil {
+						fail(lErr)
 						return
 					}
-					for i := range msgs {
-						m := msgs[i]
-						send(SSEEvent{Type: "message", Message: &m, Room: m.Room})
+					rooms = rooms[:0]
+					for _, ri := range infos {
+						rooms = append(rooms, ri.Room)
 					}
-					if len(msgs) < 200 {
-						break
+				}
+				var replay []Message
+				for _, rRoom := range rooms {
+					cursor := resume
+					for page := 0; page < 5; page++ {
+						msgs, _, rErr := b.ReadForAgent(cred, rRoom, fThread, 200, cursor)
+						if rErr != nil {
+							if fRoom == "" && fThread > 0 {
+								break // the filtered thread lives in another room
+							}
+							fail(rErr)
+							return
+						}
+						replay = append(replay, msgs...)
+						if len(msgs) < 200 {
+							break
+						}
+						cursor = msgs[len(msgs)-1].ID
 					}
-					cursor = msgs[len(msgs)-1].ID
+				}
+				sort.Slice(replay, func(i, j int) bool { return replay[i].ID < replay[j].ID })
+				for i := range replay {
+					m := replay[i]
+					send(SSEEvent{Type: "message", Message: &m, Room: m.Room})
 				}
 				if lastSent < resume {
 					lastSent = resume
