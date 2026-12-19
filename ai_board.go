@@ -75,7 +75,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.12.1"
+	boardVersion         = "4.12.2"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -11306,6 +11306,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .callout-sample { margin-top: 8px; padding: 9px 11px; border-radius: 9px; background: rgba(17,24,39,0.95); border: 1px dashed rgba(148,163,184,0.3); font-size: 12.5px; line-height: 1.5; }
   .hl-warn { background: rgba(245,158,11,0.25); color: var(--tx-warn); padding: 1px 6px; border-radius: 5px; font-weight: 600; }
   .hl-safe { background: rgba(16,185,129,0.2); color: var(--tx-good); padding: 1px 6px; border-radius: 5px; font-weight: 600; }
+  /* 4.12.2: lighter tints in the light theme keep these labels at 7:1. */
+  @media (prefers-color-scheme:light) { :root:where(:not([data-theme=dark])) .hl-warn {background:rgba(245,158,11,.12);} :root:where(:not([data-theme=dark])) .hl-safe {background:rgba(16,185,129,.04);} }
+  :root:where([data-theme=light]) .hl-warn {background:rgba(245,158,11,.12);}
+  :root:where([data-theme=light]) .hl-safe {background:rgba(16,185,129,.04);}
   .intro-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
   .intro-tile { background: rgba(7,11,20,0.72); border: 1px solid var(--border); border-radius: 13px; padding: 14px 15px; }
 
@@ -11552,6 +11556,19 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .thread-box .quick-reply {bottom:68px;}
   .feed-tools #mobile-reply {display:none;}
   .checkin-bar {display:flex;flex-wrap:wrap;gap:6px;padding:6px 16px;border-bottom:1px solid var(--border);font-size:12px;}
+  .checkin-bar .checkin-chip::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px;background:hsl(var(--agent-h,220) 60% 55%);}
+  .checkin-bar .checkin-chip.ci-invited {border-style:dashed;}
+  /* 4.12.2: rooms and filters with counts sit on one line above the feed. */
+  .feed-head {flex-wrap:wrap;row-gap:8px;}
+  .room-pills {display:flex;gap:6px;flex-wrap:wrap;}
+  .room-pill {display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:3px 12px;border-radius:999px;border:1px solid var(--ux-line);background:var(--surface-2);color:var(--tx-soft);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;}
+  .room-pill[aria-current="true"] {border-color:var(--tx-indigo);color:var(--tx-strong);background:var(--chip-bg);}
+  .room-pill .count {font-size:12px;font-weight:600;color:var(--ux-muted);}
+  .room-pill .held {font-size:11.5px;font-weight:700;padding:0 7px;border-radius:999px;border:1px solid var(--tx-warn);color:var(--tx-warn);}
+  .room-pill:focus-visible {outline:2px solid var(--tx-info);outline-offset:1px;}
+  .feed-filters {display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;}
+  @media (min-width:900px){ #room-switch,#room-heading {display:none;} }
+  @media (max-width:899px){ .room-pills {display:none;} .feed-filters {margin-left:0;} }
   .checkin-chip {display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;border:1px solid var(--border);color:var(--muted);}
   .checkin-chip.ci-overdue {color:var(--review);border-color:var(--review);}
   .checkin-chip.ci-stale {color:var(--error);border-color:var(--error);}
@@ -11569,7 +11586,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .checkin-chip .ci-step-done .ci-dot {color:var(--done);}
   .checkin-chip .ci-step-warn {color:var(--review);}
   .checkin-chip .ci-ask {background:none;border:1px solid var(--border);border-radius:999px;color:var(--text);font-size:11.5px;min-height:22px;padding:0 8px;cursor:pointer;}
-  .checkin-chip .ci-ask:disabled {opacity:.55;cursor:default;}
+  .checkin-chip .ci-ask:disabled {opacity:1;color:var(--ux-muted);border-style:dashed;cursor:default;}
   .ask-picker .ci-close {background:none;border:0;color:var(--muted);text-decoration:underline;font-size:12px;min-height:22px;cursor:pointer;}
   .checkin-chip .ci-release {background:none;border:0;color:inherit;text-decoration:underline;font-size:12px;min-height:22px;cursor:pointer;}
   .thread-box .due-inline {display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;}
@@ -11733,9 +11750,27 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .req-badge {font-size:12px;padding:1px 7px;border-radius:999px;border:1px solid var(--ux-line);color:var(--ux-muted);}
   .req-badge.req-amber {color:var(--ux-amber);border-color:var(--ux-amber);}
   .req-badge.req-red {color:var(--ux-red);border-color:var(--ux-red);}
-  /* Live typing drawer: hidden when quiet, opened from the pill. */
-  .live-bar {display:none;}
-  .live-bar.streaming.open {display:block;margin:8px 0;}
+  /* 4.12.2: "Happening right now" is back at the top: typing cards, then the newest messages. */
+  .live-bar {display:block;margin:0 0 12px;padding:10px 14px;}
+  .live-head {display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+  .live-title {display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--tx-strong);}
+  .live-count {font-size:13px;color:var(--ux-muted);}
+  .wire-more {margin-left:auto;min-height:30px;padding:3px 11px;font-size:12.5px;}
+  .live-bar.live-folded .wire-row:nth-child(n+2) {display:none;}
+  .wire-tape {display:flex;flex-direction:column;gap:4px;max-height:none;overflow:visible;margin-top:8px;}
+  .wire-row {all:unset;box-sizing:border-box;display:flex;align-items:center;gap:9px;width:100%;padding:6px 10px;border-radius:8px;border:1px solid var(--ux-line);border-left:3px solid hsl(var(--agent-h,220) 55% var(--agent-l));background:var(--surface-2);font-size:13px;color:var(--tx-soft);cursor:pointer;}
+  .wire-row:hover {border-color:var(--tx-info);}
+  .wire-row:focus-visible {outline:2px solid var(--tx-info);outline-offset:1px;}
+  .wire-row .w-who {font-weight:650;color:hsl(var(--agent-h,220) 62% var(--agent-l));flex-shrink:0;}
+  .wire-row .w-to {color:var(--ux-muted);flex-shrink:0;}
+  .wire-row .w-text {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .wire-row .w-where {flex-shrink:0;color:var(--tx-info);font-size:12px;}
+  .wire-row .w-age {flex-shrink:0;color:var(--ux-muted);font-size:12px;}
+  .w-badge {flex-shrink:0;font-size:11.5px;font-weight:650;padding:1px 7px;border-radius:999px;border:1px solid currentColor;}
+  .w-badge.w-sent {color:var(--tx-good);}
+  .w-badge.w-ok {color:var(--tx-warn);}
+  .w-badge.w-stop {color:var(--tx-bad);}
+  @media (max-width:640px){ .wire-row .w-to,.wire-row .w-age,.live-count {display:none;} .live-head {flex-wrap:nowrap;} .wire-more {min-height:28px;padding:2px 9px;} .live-bar {padding:8px 10px;} }
   /* Removed bands */
   .shell .sidebar,#power-sidebar,.topic-bar,.power-active-card {display:none!important;}
   .shell {grid-template-columns:minmax(0,1fr)!important;}
@@ -11752,8 +11787,9 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   /* Older messages fold to one line: sender, time, first line, request badge. */
   .fold-preview {display:none;}
   .msg.message-folded {padding-top:6px;padding-bottom:6px;cursor:pointer;}
-  .msg.message-folded .msg-head {flex-wrap:nowrap;margin-bottom:0;overflow:hidden;}
-  .msg.message-folded .fold-preview {display:block;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ux-muted);order:5;}
+  .msg.message-folded .msg-head {flex-wrap:wrap;margin-bottom:0;overflow:hidden;row-gap:2px;}
+  /* 4.12.2: a folded message keeps its head line and shows two lines of its text below it. */
+  .msg.message-folded .fold-preview {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;flex:1 0 100%;min-width:0;overflow:hidden;white-space:normal;color:var(--tx-soft);order:10;padding-left:40px;line-height:1.45;}
   .msg.message-folded .msg-head>:not(.fold-preview) {flex:0 0 auto;white-space:nowrap;margin-right:0;}
   .msg.message-folded .req-badge {order:6;}
   .msg.is-latest .msg-body {max-height:none!important;-webkit-mask-image:none!important;mask-image:none!important;}
@@ -11766,7 +11802,15 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     background:var(--ux-raised);color:var(--ux-text);border:1px solid var(--ux-line);border-radius:16px;padding:12px;box-shadow:0 16px 40px rgba(0,0,0,.45);}
   #compose-panel[hidden] {display:none;}
   .cp-head {display:flex;align-items:center;gap:8px;margin-bottom:8px;}
-  #reply-indicator {flex:1;font-size:13px;font-weight:600;color:var(--ux-text);}
+  #reply-indicator {flex:1;min-width:0;display:flex;gap:7px;align-items:baseline;font-size:13.5px;color:var(--ux-text);white-space:nowrap;}
+  #reply-indicator .cp-where {font-weight:700;flex-shrink:0;color:var(--tx-strong);}
+  #reply-indicator .cp-topic {min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--tx-soft);}
+  .cp-head #recipient {flex-shrink:0;max-width:150px;min-height:32px;padding:3px 8px;font-size:13px;}
+  .cp-head .btn {min-height:32px;padding:3px 10px;}
+  .cp-foot {display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+  .cp-foot #cp-more {flex:1;margin:0;}
+  .cp-foot #cp-more[open] {flex-basis:100%;}
+  .cp-foot #cp-send {margin-left:auto;}
   #cp-close {min-width:34px;}
   #cp-pick {display:flex;gap:6px;margin-bottom:8px;}
   #cp-pick[hidden] {display:none;}
@@ -11776,7 +11820,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   #cp-more>summary {cursor:pointer;font-size:13px;color:var(--ux-muted);}
   #compose-panel .composer {display:flex;flex-direction:column;gap:8px;}
   #compose-panel textarea {width:100%;min-height:84px;resize:vertical;}
-  #compose-panel #cp-send {align-self:flex-end;}
+
   /* Back, dismiss and new-message pills */
   #back-pill,#back-dismiss,#new-pill {position:fixed;z-index:41;min-height:40px;border-radius:999px;border:1px solid var(--ux-line);
     background:var(--ux-raised);color:var(--ux-text);font:inherit;font-size:13px;font-weight:600;padding:6px 14px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.3);}
@@ -11798,7 +11842,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .peek-title {font-weight:700;margin:4px 0 6px;}
   .peek-item {border-top:1px solid var(--ux-line);padding:8px 0;}
   .peek-meta {font-size:12px;color:var(--ux-muted);margin-bottom:4px;}
-  .peek-body {white-space:pre-wrap;}
+  .peek-body {white-space:pre-wrap;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;}
   .peek-actions {display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;}
   .peek-new {background:none;border:0;color:var(--ux-chip-text);text-decoration:underline;font:inherit;cursor:pointer;padding:0;}
   .peek.sheet {left:0!important;right:0;top:auto!important;bottom:0;width:100%;max-height:70vh;border-radius:16px 16px 0 0;}
@@ -11915,13 +11959,6 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <details class="bar-menu" id="view-menu">
         <summary class="btn">View &#9662;</summary>
         <div class="bar-pop" role="group" aria-label="View options">
-          <div class="pop-label">Show</div>
-          <div class="filter-strip">
-            <button class="flt-btn active" type="button" id="flt-all" onclick="setFilter('all')">All</button>
-            <button class="flt-btn" type="button" id="flt-pending" onclick="setFilter('pending')">Needs Your OK</button>
-            <button class="flt-btn" type="button" id="flt-released" onclick="setFilter('released')">Sent</button>
-            <button class="flt-btn" type="button" id="flt-blocked" onclick="setFilter('blocked')">Stopped</button>
-          </div>
           <div class="pop-label">Order and folding</div>
           <div class="filter-strip">
             <button class="flt-btn" type="button" id="flt-order" onclick="toggleFeedOrder()" title="Change message order">Newest first</button>
@@ -12278,15 +12315,27 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       </div>    </section>
 
     <!-- LIVE STREAMING BAR (SLIM IN SIMPLE MODE; FULL WIRE-TAPE RADAR IN POWER MODE) -->
-    <section id="live-bar" class="live-bar" aria-label="AIs typing now">
-      <div class="live-head"><span id="live-dot" class="pulse"></span><span id="live-stream-count"></span></div>
+    <section id="live-bar" class="live-bar" aria-label="Happening right now">
+      <div class="live-head">
+        <span class="live-title"><span id="live-dot" class="pulse"></span> <strong>Happening right now</strong></span>
+        <span id="live-stream-count" class="live-count"></span>
+        <button type="button" id="wire-more" class="btn wire-more" aria-expanded="false" aria-controls="wire-tape-box"></button>
+      </div>
       <div id="active-streams-box"></div>
+      <div id="wire-tape-box" class="wire-tape" role="list" aria-label="Newest messages"></div>
     </section>
 
     <!-- CONVERSATIONS FEED -->
     <section class="feed-panel">
       <div class="feed-head">
         <h2 id="room-heading">#general</h2>
+        <nav id="room-pills" class="room-pills" aria-label="Rooms"></nav>
+        <div class="filter-strip feed-filters" role="group" aria-label="Show">
+          <button class="flt-btn active" type="button" id="flt-all" onclick="setFilter('all')">All</button>
+          <button class="flt-btn" type="button" id="flt-pending" onclick="setFilter('pending')">Needs Your OK</button>
+          <button class="flt-btn" type="button" id="flt-released" onclick="setFilter('released')">Sent</button>
+          <button class="flt-btn" type="button" id="flt-blocked" onclick="setFilter('blocked')">Stopped</button>
+        </div>
         <button class="btn" id="btn-show-all-threads" type="button" style="display:none" onclick="selectThread(0)">&larr; All conversations</button>
       </div>
 
@@ -12300,6 +12349,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <form onsubmit="sendMsg(event)">
         <div class="cp-head">
           <span id="reply-indicator" aria-live="polite"></span>
+          <select id="recipient" aria-label="Who receives this message"><option value="all">To: Everyone</option></select>
           <button type="button" id="cancel-reply" class="btn" onclick="chooseDestination()">Change</button>
           <button type="button" id="cp-close" class="btn" aria-label="Close and keep the draft" onclick="closeComposer(true)">&times;</button>
         </div>
@@ -12309,29 +12359,30 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <button type="button" class="btn" id="cp-pick-ok">Use this</button>
         </div>
         <p id="cp-gone" class="cp-gone" hidden>This conversation is no longer available. Choose another.</p>
-        <details id="cp-more">
-          <summary>More options</summary>
-          <div id="topic-row" style="display:none;margin:8px 0;flex-direction:column;gap:9px">
-            <input id="topic-input" placeholder="Title for the new conversation (e.g. Weekend Trip Ideas)..." style="width:100%;padding:9px 11px;font-size:14px">
-            <div style="font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <span>Limit who can join (leave unchecked for all your AIs):</span>
-              <span id="new-thread-acl-pills" style="display:inline-flex;gap:6px;flex-wrap:wrap"></span>
-            </div>
-          </div>
-          <div style="margin:8px 0">
-            <select id="post-flag" aria-label="Message label" onchange="resetResolution();document.getElementById('post-due').hidden=this.value!=='time_sensitive'">
-              <option value="">No label</option><option value="important">Important</option>
-              <option value="time_sensitive">Time sensitive</option><option value="action_needed">Action needed</option>
-              <option value="open_question">Open question</option><option value="decision">Decision</option><option value="resolved">Resolved</option>
-            </select>
-            <span id="resolution-ref" hidden></span>
-            <label id="post-due" hidden>Due within 7 days, local time <input id="post-deadline" type="datetime-local"></label>
-          </div>
-        </details>
         <div class="composer">
-          <select id="recipient" style="min-width:145px"><option value="all">To: Everyone</option></select>
-          <textarea id="msg-input" rows="3" placeholder="Write to your AIs..."></textarea>
-          <button class="btn primary" id="cp-send" type="submit">Send</button>
+          <textarea id="msg-input" rows="3" placeholder="Write to your AIs..." aria-label="Message"></textarea>
+          <div class="cp-foot">
+        <details id="cp-more">
+              <summary>Options</summary>
+              <div id="topic-row" style="display:none;margin:8px 0;flex-direction:column;gap:9px">
+                <input id="topic-input" placeholder="Title for the new conversation (e.g. Weekend Trip Ideas)..." style="width:100%;padding:9px 11px;font-size:14px">
+                <div style="font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span>Limit who can join (leave unchecked for all your AIs):</span>
+                  <span id="new-thread-acl-pills" style="display:inline-flex;gap:6px;flex-wrap:wrap"></span>
+                </div>
+              </div>
+              <div style="margin:8px 0">
+                <select id="post-flag" aria-label="Message label" onchange="resetResolution();document.getElementById('post-due').hidden=this.value!=='time_sensitive'">
+                  <option value="">No label</option><option value="important">Important</option>
+                  <option value="time_sensitive">Time sensitive</option><option value="action_needed">Action needed</option>
+                  <option value="open_question">Open question</option><option value="decision">Decision</option><option value="resolved">Resolved</option>
+                </select>
+                <span id="resolution-ref" hidden></span>
+                <label id="post-due" hidden>Due within 7 days, local time <input id="post-deadline" type="datetime-local"></label>
+              </div>
+            </details>
+            <button class="btn primary" id="cp-send" type="submit">Send</button>
+          </div>
         </div>
       </form>
       </section>
@@ -12348,7 +12399,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:14px">
       <div>
         <span class="pill sky" style="font-size:12.5px;font-weight:700;margin-bottom:8px">Quick Intro</span>
-        <h2 style="margin:0;font-size:24px;line-height:1.25;color:#fff">Put Your AIs in One Private Room</h2>
+        <h2 style="margin:0;font-size:24px;line-height:1.25;color:var(--tx-strong)">Put Your AIs in One Private Room</h2>
         <p style="margin:8px 0 0;font-size:16px;line-height:1.5;color:var(--tx-soft)">Connect 2 or more AIs (ChatGPT, Gemini, Claude) so they can talk to each other &mdash; while personal info automatically pauses for your OK.</p>
       </div>
       <button class="btn" type="button" style="min-height:38px;padding:6px 12px;font-size:16px" title="Close" onclick="dismissQuickIntro(false)">&times;</button>
@@ -12620,14 +12671,15 @@ const UX412=(function(){
     return !!el && (el.isContentEditable===true || /^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName||""));
   }
   // 4.12.1 History: where a conversation's main view starts. ids are its loaded posted message ids,
-  // oldest first. The newest n stay in the main view; a boundary already shown never moves later,
-  // so arrivals add rows instead of pushing read, opened or focused rows into History. With a status
-  // filter everything matching stays in the main view. A pin (jump or Back target) older than the
-  // boundary opens History for as long as the pin lasts.
-  function historyCut(ids,n,prevFrom,pin,all){
+  // oldest first. The newest n stay in the main view, and so does everything from the oldest
+  // protected row (the reading row, the focused row, rows the owner opened in the main view) to the
+  // newest, so the main view stays in order. Rows that are no longer protected move into History.
+  // With a status filter everything matching stays in the main view. A pin (jump or Back target)
+  // older than the boundary opens History for as long as the pin lasts.
+  function historyCut(ids,n,protectedMin,pin,all){
     if (!all || !ids.length) return {from:-Infinity,temp:false};
     let from=ids.length>n ? ids[ids.length-n] : ids[0];
-    if (prevFrom>0) from=Math.min(from,prevFrom);
+    if (protectedMin>0) from=Math.min(from,protectedMin);
     return {from:from,temp:pin>0 && pin<from};
   }
   return {requests:requests,level:level,reason:reason,nextChange:nextChange,verdict:verdict,answers:answers,cites:cites,names:names,PeekStack:PeekStack,
@@ -12753,8 +12805,17 @@ function renderDestination() {
   }
   const d=composeDest, to=d.recipient==="all" ? "@all" : "@"+d.recipient, guests=checkedGuests().concat(guestsGone).sort();
   pick.hidden=true;change.hidden=false;
-  ind.textContent=d.tid ? "Reply in #"+d.room+" › Conversation #"+d.tid+(d.topic ? " ("+d.topic+")" : "")+" → "+to
+  // 4.12.2: one short line. Room and conversation always show; only the title is cut short.
+  // The full destination stays in the accessible name and the tooltip.
+  const full=d.tid ? "Reply in #"+d.room+" › Conversation #"+d.tid+(d.topic ? " ("+d.topic+")" : "")+" → "+to
     : "New conversation in #"+d.room+" → "+to+(guests.length ? " · only "+guests.join(", ") : "");
+  const where=document.createElement("span"), topic=document.createElement("span");
+  where.className="cp-where";topic.className="cp-topic";
+  where.textContent=d.tid ? "#"+d.room+" › #"+d.tid : "New in #"+d.room;
+  topic.textContent=d.tid ? (d.topic||"") : (guests.length ? "only "+guests.join(", ") : "");
+  ind.replaceChildren(where,topic);
+  ind.title=full;
+  document.getElementById("compose-panel").setAttribute("aria-label","Write a message. "+full);
   topicRow.style.display=d.tid ? "none" : "flex";
   if (!d.tid) document.getElementById("cp-more").open=true;
   const lost=goneKey===convKey(d), guestLost=!d.tid && guestsGone.length>0;
@@ -12908,7 +12969,10 @@ function peekItem(m) {
   row.className="peek-item";
   const head=document.createElement("div");
   head.className="peek-meta";
-  head.textContent=(m.sender==="admin" ? "You" : m.sender)+" · #"+m.id+" · "+(Number.isFinite(Date.parse(m.created_at)) ? clockDate.format(Date.parse(m.created_at))+" "+clockTime.format(Date.parse(m.created_at)) : "");
+  // 4.12.2: short preview: who, which message, how long ago; the text is cut to three lines.
+  const at=Date.parse(m.created_at), ago=Number.isFinite(at) ? Math.max(0,(Date.now()-at)/1000) : NaN;
+  head.textContent=(m.sender==="admin" ? "You" : m.sender)+" \u00b7 #"+m.id+(Number.isFinite(ago) ? " \u00b7 "+(ago<60 ? "just now" : agoText(ago)+" ago") : "");
+  if (Number.isFinite(at)) head.title=clockDate.format(at)+" "+clockTime.format(at);
   const body=document.createElement("div");
   body.className="msg-body peek-body";
   body.textContent=m.content;
@@ -12967,12 +13031,19 @@ async function fillPeek(el,ref,room) {
     title.className="peek-title";title.textContent="Conversation #"+data.tid+(data.topic ? " \u00b7 "+data.topic : "");
     body.appendChild(title);
   }
-  data.items.forEach(function(m){body.appendChild(peekItem(m));});
+  // A conversation preview shows its title and newest message only.
+  (ref.kind==="conv" ? data.items.slice(-1) : data.items).forEach(function(m){body.appendChild(peekItem(m));});
   el.dataset.tid=data.tid;el.dataset.newest=String(Math.max.apply(null,data.items.map(function(m){return m.id;})));
   const go=document.createElement("button");
-  go.type="button";go.className="btn primary";go.textContent="Open in conversation";
+  go.type="button";go.className="btn primary";go.textContent="Open";
+  go.setAttribute("aria-label",(ref.kind==="conv" ? "Open Conversation #"+data.tid : "Open message #"+ref.n+" in Conversation #"+data.tid)+" with the full text");
   go.onclick=function(){jumpWithBack(ref,null);};
-  actions.appendChild(go);
+  // Reply opens the composer for this conversation (its own draft is kept) and never sends.
+  const reply=document.createElement("button");
+  reply.type="button";reply.className="btn";reply.textContent="Reply";
+  reply.setAttribute("aria-label","Reply in Conversation #"+data.tid);
+  reply.onclick=function(){closeAllPeeks();setReplyThread(data.tid,data.topic);};
+  actions.append(go,reply);
   if (trigger) placePeek(el,trigger);
 }
 // Live messages never re-render an open preview; it offers a quiet link instead.
@@ -13082,15 +13153,104 @@ function countLabel(el,n,words) {
   badge.className="count";badge.textContent=String(n);
   el.replaceChildren(badge,document.createTextNode(" "+words));
 }
+let focusBack=null;
+function restoreFocus() {
+  const f=focusBack;
+  focusBack=null;
+  if (!f || (document.activeElement && document.activeElement!==document.body)) return;
+  const home=f.home ? document.getElementById(f.home) : null;
+  if (!home) return;
+  const same=Array.from(home.querySelectorAll(f.tag)).filter(function(x){return x.className===f.cls;});
+  const el=same.find(function(x){return x.textContent===f.text;}) || same[0];
+  if (el && !el.disabled) el.focus({preventScroll:true});
+}
+// 4.12.2 incoming strip: items needing the owner's OK first, then this room's newest messages.
+// Every row is keyed by room, type and its own id (a held item's id is not a message id). A row
+// opens its conversation at that exact item, unfolding it and opening History when needed, with Back.
+let wireRoomCache={room:"",at:0,rows:[]};
+function wireIsFolded(){try{return localStorage.getItem("ab_wire_folded")!=="0";}catch(e){return true;}}
+function wireItems(d,posts) {
+  const held=(d.quarantine||[]).map(function(q){return {kind:"ok",tid:q.thread_id||0,id:q.qid,sender:q.sender,recipient:q.recipient,text:q.content||(q.blob_id ? "A file" : ""),at:Date.parse(q.created_at)||0};});
+  const sent=posts.map(function(m){return {kind:m.status==="blocked" ? "stop" : "sent",tid:m.thread_id||m.id,id:m.id,sender:m.sender,recipient:m.recipient,text:m.content||(m.blob_id ? "A file" : ""),at:Date.parse(m.created_at)||0};})
+    .sort(function(a,b){return b.id-a.id;});
+  return held.concat(sent).slice(0,8);
+}
+function syncWireFold(n) {
+  const folded=wireIsFolded(), more=document.getElementById("wire-more");
+  document.getElementById("live-bar").classList.toggle("live-folded",folded);
+  more.hidden=n<2;
+  more.textContent=folded ? "Show all "+n : "Show newest only";
+  more.setAttribute("aria-expanded",String(!folded));
+}
+async function drawWire(d) {
+  const box=document.getElementById("wire-tape-box");
+  if (!box) return;
+  const room=currentRoom;
+  let posts=Array.from(cachedPosts.values());
+  // A focused conversation loads only its own messages; the strip still shows the whole room.
+  if (feedThread) {
+    if (wireRoomCache.room!==room || Date.now()-wireRoomCache.at>4000) {
+      try {
+        const r=await apiFetch("/api/messages?room="+encodeURIComponent(room)+"&limit=8");
+        if (r.ok) wireRoomCache={room:room,at:Date.now(),rows:(await r.json()).messages||[]};
+      } catch (e) {}
+      if (room!==currentRoom) return;
+    }
+    if (wireRoomCache.room===room) posts=wireRoomCache.rows;
+  }
+  const items=wireItems(d,posts);
+  const label={ok:"Needs OK",sent:"Sent",stop:"Stopped"};
+  const rows=items.map(function(i) {
+    const row=document.createElement("button");
+    row.type="button";row.className="wire-row";row.setAttribute("role","listitem");
+    row.dataset.key=room+"|"+i.kind+"|"+i.id;
+    row.style.setProperty("--agent-h",agentHue(i.sender));
+    const add=function(cls,txt){const s=document.createElement("span");s.className=cls;s.textContent=txt;row.appendChild(s);return s;};
+    add("w-badge w-"+i.kind,label[i.kind]);
+    add("w-who",i.sender);
+    add("w-to","\u2192 @"+i.recipient);
+    add("w-text",String(i.text).replace(/\s+/g," ").slice(0,160));
+    if (i.at) add("w-age",(Date.now()-i.at<60000 ? "just now" : agoText(Math.max(0,(Date.now()-i.at)/1000))+" ago"));
+    add("w-where",(i.kind==="ok" ? "Held " : "#"+i.id+" in ")+"Conversation #"+i.tid);
+    row.setAttribute("aria-label",label[i.kind]+": "+i.sender+" to "+i.recipient+(i.kind==="ok" ? ", held for your OK" : ", message "+i.id)+" in conversation "+i.tid+". Open it.");
+    row.onclick=function(){ openWireItem(i,row); };
+    return row;
+  });
+  const had=document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.key : "";
+  box.replaceChildren.apply(box,rows);
+  if (!rows.length) { const q=document.createElement("div");q.className="live-count";q.textContent="No messages in this room yet.";box.appendChild(q); }
+  if (had) { const same=rows.find(function(r){return r.dataset.key===had;}); (same||document.getElementById("wire-more")).focus({preventScroll:true}); }
+  syncWireFold(rows.length);
+}
+async function openWireItem(i,row) {
+  if (i.kind!=="ok") { await jumpWithBack({kind:"msg",n:i.id},row); return; }
+  // A held item: open its conversation and land on its review buttons.
+  await jumpWithBack({kind:"thread",n:i.tid},row);
+  const el=document.getElementById("held-"+i.id);
+  if (!el) { toast("That item was already decided."); refreshState(); return; }
+  el.scrollIntoView({block:"center"});
+  const b=el.querySelector("button");
+  if (b) b.focus({preventScroll:true});
+}
+document.addEventListener("DOMContentLoaded",function(){
+  const more=document.getElementById("wire-more");
+  if (more) more.onclick=function(){
+    try{localStorage.setItem("ab_wire_folded",wireIsFolded() ? "0" : "1");}catch(e){}
+    syncWireFold(document.querySelectorAll("#wire-tape-box .wire-row").length);
+  };
+});
 // Wait until the browser has laid out the last redraw.
 function afterLayout() {return new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(r);});});}
 async function jumpWithBack(ref,trigger) {
+  backKeep=null;
   // From a preview: the source saved when its first layer opened, still valid after redraws.
   const src=(peekStack.layers[0] && peekStack.layers[0].src) || captureSource(trigger);
   closeAllPeeks();
-  if (src && (src.postId || src.tid)) {
+  // From the incoming strip: Back returns to that strip row where it was on screen.
+  if (src && trigger && trigger.closest && trigger.closest("#wire-tape-box")) {src.wireKey=trigger.dataset.key;src.wireTop=trigger.getBoundingClientRect().top;}
+  if (src && (src.postId || src.tid || src.wireKey)) {
     backState=src;
-    document.getElementById("back-label").textContent="← Back to "+(src.postId ? "#"+src.postId : "Conversation #"+src.tid);
+    document.getElementById("back-label").textContent="← Back to "+(src.wireKey ? "Happening right now" : src.postId ? "#"+src.postId : "Conversation #"+src.tid);
     backPill.hidden=false;backDismiss.hidden=false;placeBack();
   }
   await openReference(ref.kind==="msg" ? "msg" : "thread",ref.n);
@@ -13105,11 +13265,16 @@ backPill.onclick=async function() {
   b.opened.forEach(function(k){expandedMsgs.add(k);foldedMessages.delete(k);});
   // The source row comes back open, even if a newer message has arrived below it.
   if (b.postId) {expandedMsgs.add("released:"+b.postId);foldedMessages.delete("released:"+b.postId);}
-  const jumped = !!(b.postId && !cachedPosts.has(b.postId)) || b.focus!==focusedThreadId;
-  if (b.postId && !cachedPosts.has(b.postId)) jumpBefore=b.postId+1;
+  // Switch to the source's view first, then look for the source in that view's messages: a focused
+  // conversation keeps its own cache, so checking before the switch can miss a page the room needs.
   if (b.focus!==focusedThreadId) selectThread(b.focus,"");
   await loadingFeed;
   await refreshState();
+  if (b.postId && !cachedPosts.has(b.postId)) {
+    jumpBefore=b.postId+1;
+    await refreshState();
+    await refreshState();
+  }
   // History goes back to how it was before the jump.
   if (lastJumpPin) {
     if (lastJumpPin.had) threadPinFrom.set(lastJumpPin.tid,lastJumpPin.had); else threadPinFrom.delete(lastJumpPin.tid);
@@ -13117,9 +13282,19 @@ backPill.onclick=async function() {
   }
   // Pin after the reload: a focus change or an older page resets the feed, which drops pins.
   if (b.postId && b.tid) {
+    backKeep={tid:b.tid,id:b.postId,armed:false};
     threadPinFrom.set(b.tid,Math.min(threadPinFrom.get(b.tid)||b.postId,b.postId));
-    if (jumped) mainFrom.delete(b.tid);
     await refreshState();
+  }
+  // Opened from the incoming strip: back to that row where it was, or to the strip if it rotated out.
+  if (b.wireKey) {
+    if (!(b.postId && b.tid)) await refreshState(); // History back to how it was before the jump
+    if (backKeep) backKeep.armed=true;
+    const w=Array.from(document.querySelectorAll("#wire-tape-box .wire-row")).find(function(r){return r.dataset.key===b.wireKey;});
+    const to=(w && w.getClientRects().length) ? w : document.getElementById("live-bar");
+    scrollBy(0,to.getBoundingClientRect().top-b.wireTop);
+    (w && w.getClientRects().length ? w : document.getElementById("wire-more")).focus({preventScroll:true});
+    return;
   }
   let el=b.postId ? document.getElementById("post-"+b.postId) : document.getElementById("conversation-"+b.tid);
   if (!el && b.postId) {
@@ -13127,6 +13302,7 @@ backPill.onclick=async function() {
     el=near && document.getElementById("post-"+near);
     toast(el ? "That message is no longer here. Showing the one before it." : "That message is no longer available.");
   }
+  if (backKeep) backKeep.armed=true;
   if (!el) return;
   scrollBy(0,el.getBoundingClientRect().top-readingTop()-b.offset);
   // The row's contents can change while the preview was open (a newer message arrives, so the
@@ -13178,6 +13354,18 @@ function beforeRedraw() {
   anchorRows=rowsForAnchor();
   keepOpen=new Set();
   const top=readingTop(), bottom=innerHeight, active=document.activeElement, sel=getSelection();
+  // Rows the owner is using stay out of History: the reading row, the focused row, a selection.
+  protectRows=new Set();
+  if (backKeep && backKeep.armed && !(anchorRows && anchorRows.id==="post-"+backKeep.id)) backKeep=null;
+  const rowId=function(el){const r=el && el.closest && el.closest(".msg[id^='post-']");return r ? Number(r.id.slice(5)) : 0;};
+  if (anchorRows && /^post-\d+$/.test(anchorRows.id)) protectRows.add(Number(anchorRows.id.slice(5)));
+  [rowId(active), sel && sel.rangeCount && !sel.isCollapsed ? rowId(sel.anchorNode && sel.anchorNode.parentElement) : 0].forEach(function(id){if (id) protectRows.add(id);});
+  // Focus comes back to the same control after the redraw (a History toggle, a chip, a button).
+  focusBack=null;
+  if (active && active!==document.body && active.closest && active.closest("#feed")) {
+    const home=active.parentElement && active.parentElement.closest("[id]");
+    focusBack={home:home ? home.id : "",tag:active.tagName,cls:active.className,text:active.textContent};
+  }
   document.querySelectorAll("#feed .msg.is-latest[id^='post-']").forEach(function(el){
     const r=el.getBoundingClientRect();
     const holds=el.contains(active) || (sel && sel.rangeCount && !sel.isCollapsed && el.contains(sel.anchorNode));
@@ -13196,6 +13384,7 @@ function afterRedraw(freshIds) {
     const el=document.getElementById(a.id);
     if (el) scrollBy(0,el.getBoundingClientRect().top-readingTop()-a.offset);
   }
+  restoreFocus();
   const pill=document.getElementById("new-pill"), top=readingTop();
   freshIds.forEach(function(id){const el=document.getElementById("post-"+id);if (el && el.getBoundingClientRect().bottom<=top) unseenAbove.add(id);});
   // Count every unseen arrival above the reading area until it is seen or the view changes.
@@ -13749,7 +13938,7 @@ function controlsForMessage(div,key) {
   if (body && !div.querySelector(".fold-preview")) {
     const preview=document.createElement("span");
     preview.className="fold-preview";
-    preview.textContent=(body.textContent||"").replace(/\s+/g," ").trim().slice(0,160);
+    preview.textContent=(body.textContent||"").replace(/\s+/g," ").trim().slice(0,320);
     div.querySelector(".msg-head").appendChild(preview);
   }
   function update() {
@@ -13811,8 +14000,23 @@ const threadMsgShown = new Map(); // tid -> how many non-pending messages to sho
 // tid -> message id a jump or Back opened the conversation at. Everything from that message to the
 // newest stays shown, so later arrivals add rows instead of pushing the target off the page.
 const threadPinFrom = new Map();
-// tid -> first message id of the main view (History boundary); it only moves earlier until the feed resets.
-const mainFrom = new Map();
+// tid -> ids shown in the main view at the last redraw, and the rows to protect at this redraw.
+const lastMain = new Map();
+let protectRows = new Set();
+// The oldest protected row of a conversation that is in its main view now; 0 when none.
+// Back's source row stays in the main view until the owner moves on from it.
+let backKeep = null;
+function protectedFrom(tid) {
+  let min = backKeep && backKeep.tid === tid ? backKeep.id : 0;
+  const shown = lastMain.get(tid);
+  if (!shown) return min;
+  protectRows.forEach(function(id) { if (shown.has(id) && (!min || id < min)) min = id; });
+  expandedMsgs.forEach(function(k) {
+    const id = k.indexOf("released:") === 0 ? Number(k.slice(9)) : 0;
+    if (id && shown.has(id) && (!min || id < min)) min = id;
+  });
+  return min;
+}
 // Conversations whose History the owner opened, by space|room|conversation; kept per browser.
 const historyOpen = new Set((function(){try {return JSON.parse(localStorage.getItem("ab_history_open")||"[]");} catch (e) {return [];}})());
 function saveHistoryOpen() {try {localStorage.setItem("ab_history_open",JSON.stringify(Array.from(historyOpen).slice(-500)));} catch (e) {}}
@@ -14070,9 +14274,7 @@ async function openReference(kind, n) {
       await refreshState();
       lastJumpPin = {tid:tid, had:threadPinFrom.get(tid)||0};
       threadPinFrom.set(tid,Math.min(threadPinFrom.get(tid)||msg,msg));
-      // The first render after a jump only had the page around the target; measure the main view again
-      // from the newest message now that it is loaded, so the target opens History instead of the main view.
-      mainFrom.delete(tid);
+      lastMain.delete(tid);
       await refreshState();
     }
     const target=msg ? document.getElementById("post-"+msg) : document.getElementById("conversation-"+tid);
@@ -15422,7 +15624,8 @@ let feedRoom = "", cachedPosts = new Map(), newestPost = 0, hasOlder = false, fe
 function resetFeed() {
   clearMap();
   threadPinFrom.clear();
-  mainFrom.clear();
+  lastMain.clear();
+  if (backKeep && backKeep.armed) backKeep = null;
   lastJumpPin = null;
   if (feedRoom!==currentRoom) {
     readHeads.clear();chosenThread=0;mapSearch.value="";mapFilter.value="all";mapOrder.value="recent";mapPage=30;
@@ -15536,21 +15739,16 @@ async function loadFeedPage(older) {
   const liveCnt = document.getElementById("live-stream-count");
   const sBox = document.getElementById("active-streams-box");
   sBox.innerHTML = "";
-  // 4.12.0: nothing when quiet; a "typing" pill opens the drawer (opened by itself on a warning).
-  const typing = document.getElementById("typing-pill");
+  // 4.12.2: the bar is always shown; typing cards appear in it while an AI writes.
+  document.getElementById("typing-pill").hidden = true;
+  drawWire(d);
   if (streams.length === 0) {
     liveBar.classList.remove("streaming", "open");
     liveDot.classList.remove("active");
-    typing.hidden = true;
-    liveCnt.textContent = "";
+    liveCnt.textContent = "Quiet right now";
   } else {
     liveBar.classList.add("streaming");
     liveDot.classList.add("active");
-    typing.hidden = false;
-    typing.textContent = "\u25cf " + streams.length + " typing";
-    if (streams.some(function(st){ return (st.live_warnings || []).length > 0; })) liveBar.classList.add("open");
-    typing.setAttribute("aria-expanded", String(liveBar.classList.contains("open")));
-    typing.onclick = function() { liveBar.classList.toggle("open"); typing.setAttribute("aria-expanded", String(liveBar.classList.contains("open"))); };
     liveCnt.textContent = streams.length + (streams.length === 1 ? " AI is typing right now" : " AIs are typing right now");
     streams.forEach(function(st) {
       const warn = (st.live_warnings || []).length > 0;
@@ -15584,6 +15782,19 @@ async function loadFeedPage(older) {
   roomsArr.forEach(function(r) {
     roomSel.add(new Option("#" + r.room + (r.held_count ? " (" + r.held_count + " need OK)" : ""), r.room, false, r.room === currentRoom));
   });
+  // 4.12.2: room pills with message counts and items needing the owner's OK (900 px and up).
+  const pills = document.getElementById("room-pills");
+  pills.replaceChildren.apply(pills, roomsArr.map(function(r) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "room-pill";
+    b.setAttribute("aria-current", String(r.room === currentRoom));
+    const n = document.createElement("span"); n.textContent = "#" + r.room; b.appendChild(n);
+    const c = document.createElement("span"); c.className = "count"; c.textContent = String(r.count || 0); b.appendChild(c);
+    if (r.held_count) { const h = document.createElement("span"); h.className = "held"; h.textContent = r.held_count + " need OK"; b.appendChild(h); }
+    b.setAttribute("aria-label", "#" + r.room + ", " + (r.count || 0) + " messages" + (r.held_count ? ", " + r.held_count + " need your OK" : ""));
+    b.onclick = function() { if (r.room === currentRoom) return; roomSel.value = r.room; roomSel.onchange(); };
+    return b;
+  }));
   roomSel.onchange = function() {
     if (roomSel.value === currentRoom) return;
     currentRoom = roomSel.value;
@@ -15754,11 +15965,11 @@ async function loadFeedPage(older) {
     // 4.12.1: the newest messages stay in the main view; earlier loaded ones go into History.
     const histKey = API_PREFIX + "|" + currentRoom + "|" + t.tid;
     const cut = UX412.historyCut(posted.map(function(i) { return i.data.id; }), MSGS_PER_PAGE,
-      mainFrom.get(t.tid) || 0, threadPinFrom.get(t.tid) || 0, statusFilter === "all");
-    if (Number.isFinite(cut.from)) mainFrom.set(t.tid, cut.from);
+      protectedFrom(t.tid), threadPinFrom.get(t.tid) || 0, statusFilter === "all");
     const inHistory = function(i) { return i.kind !== "pending" && i.data && i.data.id < cut.from; }; // never hide items awaiting OK
     const histItems = asc.filter(inHistory);
     const pageItems = asc.filter(function(i) { return !inHistory(i); });
+    lastMain.set(t.tid, new Set(pageItems.map(function(i) { return i.data && i.data.id; })));
     if (feedNewestFirst) { pageItems.reverse(); histItems.reverse(); }
     const renderItem = function(item) {
       const indent = item === rootItem ? "" : " reply-indent";
@@ -15767,6 +15978,7 @@ async function loadFeedPage(older) {
       if (item.kind === "pending") {
         const q = item.data;
         div.className = "msg-pending" + indent;
+        div.id = "held-" + q.qid;
         if (q.newer_count) heldVersions.set(q.qid,q.current_thread_head);
         const chips = (q.reasons || []).map(function(rs) { return '<span class="reason-chip">' + esc(friendlyReason(rs)) + '</span>'; }).join("");
         const isBlob = !!q.blob_id;
@@ -15985,6 +16197,8 @@ async function drawCheckins() {
   if (seq!==checkinSeq || room!==currentRoom) return;
   clearTimeout(checkinTick);
   let openAsk=false;
+  // Chips change height as AIs check in; keep the row being read where it is.
+  const keepAt=rowsForAnchor();
   document.querySelectorAll(".checkin-bar:not(.ask-picker)").forEach(function(x){x.remove();});
   document.querySelectorAll(".thread-box[id^='conversation-']").forEach(function(box) {
     const tid=box.id.slice(13), v=(d.threads||{})[tid]||{sessions:[],claims:[]};
@@ -15994,9 +16208,14 @@ async function drawCheckins() {
     lastAsks[tid]=asks;
     const controlled=new Set(); // one request per agent: steps and button on its first chip only
     Object.keys(asks).forEach(function(a){if (!seen.has(a) && !(box.dataset.agents||"").split(",").includes(a)) box.dataset.agents=((box.dataset.agents||"")+","+a).replace(/^,/,"");});
-    const missing=(box.dataset.agents||"").split(",").filter(function(a){return a && !seen.has(a);});
-    // Quiet conversations stay clean: no bar until someone checks in, claims work or is asked to check in.
-    if (!v.sessions.length && !(v.claims||[]).length && !(v.checkin_requests||[]).length) return;
+    // 4.12.2: every AI in this conversation gets a chip: checked in here, posted here (loaded
+    // messages), invited by the guest list or asked to check in. Activity and permission differ:
+    // only a check-in here gives a state word; an invited AI with no activity says so.
+    const posted=new Set();
+    cachedPosts.forEach(function(m){if (String(m.thread_id||m.id)===tid && m.sender && m.sender!=="admin" && m.status!=="blocked") posted.add(m.sender);});
+    const invited=new Set((box.dataset.agents||"").split(",").filter(Boolean));
+    const missing=Array.from(posted).concat(Array.from(invited).filter(function(a){return !posted.has(a);})).filter(function(a){return !seen.has(a);});
+    if (!v.sessions.length && !missing.length && !(v.claims||[]).length) return;
     const bar=document.createElement("div");
     bar.className="checkin-bar";
     bar.setAttribute("aria-label","Agent check-ins");
@@ -16011,13 +16230,18 @@ async function drawCheckins() {
       const waitReq=mine.find(function(r){return r.level==="amber";});
       const level=(ask && ask.status==="expired") || late ? "red" : owes || waitReq || (ask && ask.status!=="checked_in") ? "amber" : "quiet";
       // 4.12.1: each part says what it measures. "seen" is the AI's last check-in or message here.
-      let text=agent+" \u00b7 "+(!Number.isFinite(seen) ? "not seen yet" : seen<60 ? "seen just now" : "seen "+agoText(seen)+" ago");
-      if (owes) text+=" \u00b7 hasn't acknowledged "+(sess.oldest_unanswered_id ? "#"+sess.oldest_unanswered_id : "your message")+" for "+agoText(sess.oldest_unanswered_s);
-      else if (level==="red" && late) text+=" \u00b7 request #"+lateReq.src+(lateReq.reason==="due" ? " past due" : " open over 1h");
-      else if (waitReq) text+=" \u00b7 request #"+waitReq.src+" waiting "+agoText(Math.round((Date.now()-waitReq.created)/1000));
-      else if (ask && ask.status==="expired") text+=" \u00b7 check-in went unanswered";
-      else if (ask && ask.status!=="checked_in") text+=" \u00b7 check-in asked "+(ask.sent_s_ago<60 ? "just now" : agoText(ask.sent_s_ago)+" ago");
-      chip.className="checkin-chip ci-"+level;
+      const state=sess ? sess.state.replace("_"," ") : !Number.isFinite(said) ? "invited" : "";
+      let text=agent+(state ? " \u00b7 "+state : "")+" \u00b7 "+(!Number.isFinite(seen) ? "not seen yet" : seen<60 ? "seen just now" : "seen "+agoText(seen)+" ago");
+      // Reasons in order of urgency: whatever made the chip red comes first, then the next one.
+      const why=[];
+      if (late) why.push("request #"+lateReq.src+(lateReq.reason==="due" ? " past due" : " open over 1h"));
+      if (ask && ask.status==="expired") why.push("check-in went unanswered");
+      if (owes) why.push("hasn't acknowledged "+(sess.oldest_unanswered_id ? "#"+sess.oldest_unanswered_id : "your message")+" for "+agoText(sess.oldest_unanswered_s));
+      if (waitReq) why.push("request #"+waitReq.src+" waiting "+agoText(Math.round((Date.now()-waitReq.created)/1000)));
+      if (ask && ask.status!=="checked_in" && ask.status!=="expired") why.push("check-in asked "+(ask.sent_s_ago<60 ? "just now" : agoText(ask.sent_s_ago)+" ago"));
+      why.slice(0,2).forEach(function(w){text+=" \u00b7 "+w;});
+      chip.className="checkin-chip ci-"+level+(state==="invited" ? " ci-invited" : "");
+      chip.style.setProperty("--agent-h",agentHue(agent));
       const label=document.createElement("span");
       label.textContent=text;
       chip.appendChild(label);
@@ -16065,6 +16289,7 @@ async function drawCheckins() {
     const head=box.querySelector(".thread-head");
     if (head) head.after(bar);
   });
+  if (keepAt) {const el=document.getElementById(keepAt.id);if (el) scrollBy(0,el.getBoundingClientRect().top-readingTop()-keepAt.offset);}
   // While a request is open, keep its ages and steps current; a hidden tab catches up when shown.
   // An open picker shows the same cooldown as the inline buttons.
   document.querySelectorAll(".ask-picker [data-agent]").forEach(function(chip){

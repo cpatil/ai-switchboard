@@ -68,17 +68,28 @@ func TestUX412PageShape(t *testing.T) {
 	f := setup(t)
 	page := f.request(t, "admin", "GET", "/", "", 200)
 	markup, script := dashboardParts(t, page)
-	for _, gone := range []string{`id="power-sidebar"`, `id="rooms-list"`, `id="power-rooms-list"`, `id="wire-tape-box"`,
-		`id="btn-show-all-power"`, "Power UX Active", "Happening Right Now", "quick-reply", `"fold-bar"`} {
+	// 4.12.2 restores the incoming strip ("Happening right now", wire-tape-box), room pills and
+	// filter chips above the feed; the old Power UX sidebar stays gone.
+	for _, gone := range []string{`id="power-sidebar"`, `id="rooms-list"`, `id="power-rooms-list"`,
+		`id="btn-show-all-power"`, "Power UX Active", "quick-reply", `"fold-bar"`} {
 		if strings.Contains(markup, gone) || strings.Contains(script, gone) {
 			t.Errorf("%s is back", gone)
 		}
 	}
 	for _, id := range []string{"compose-fab", "compose-panel", "room-switch", "view-menu", "requests-menu", "needs-ok-chip",
-		"typing-pill", "back-pill", "new-pill", "cp-gone", "cp-more"} {
+		"typing-pill", "back-pill", "new-pill", "cp-gone", "cp-more", "wire-tape-box", "wire-more", "room-pills", "flt-all"} {
 		if !strings.Contains(markup, `id="`+id+`"`) {
 			t.Errorf("%s missing", id)
 		}
+	}
+	// The filters with counts sit above the feed, not inside the View menu.
+	feedHead := markup[strings.Index(markup, `class="feed-head"`):]
+	if !strings.Contains(feedHead[:strings.Index(feedHead, `id="feed"`)], `id="flt-pending"`) {
+		t.Error("the status filters belong in the feed header")
+	}
+	// Strip rows are keyed by room, type and their own id, never by position.
+	if !strings.Contains(script, `row.dataset.key=room+"|"+i.kind+"|"+i.id`) {
+		t.Error("incoming strip rows need stable keys")
 	}
 	if !strings.Contains(markup, `id="needs-ok-chip" hidden`) || !strings.Contains(markup, `id="compose-panel" role="dialog"`) {
 		t.Error("the OK chip must start hidden and the composer must be a dialog")
@@ -279,6 +290,9 @@ out.histShort=UX412.historyCut([5,6,7],10,0,0,true);
 out.histFilter=UX412.historyCut(ids,10,0,0,false).from===-Infinity;
 out.histPin=[UX412.historyCut(ids,10,21,4,true).temp,UX412.historyCut(ids,10,21,25,true).temp];
 out.histEarlier=UX412.historyCut(ids,10,12,0,true).from;
+// #263: with nothing protected, 200 arrivals still leave only the newest 10 in the main view.
+const many=Array.from({length:230},(_,k)=>k+1);
+out.histMany=UX412.historyCut(many,10,0,0,true).from;
 out.notAHeading=who(req([ask10,m(11,"claude-1","EXPECTED results are 6 lines.",1)],2));
 // Review #244: owner/you after an ask prefix; Time sensitive labels; admin recipients; labels before lists.
 out.ownerPrefixes=["Pending: owner approve the plan","Waiting on owner","Waiting on you","Action needed: owner"].map(function(t,i){return req([m(20+i,"claude-1",t,0)],1).open.map(function(x){return x.assignee;}).join();});
@@ -337,6 +351,7 @@ console.log(JSON.stringify(out));`
 		"histFilter":        true,
 		"histPin":           []any{true, false},
 		"histEarlier":       12.0,
+		"histMany":          221.0,
 		"notAHeading":       "10:gemini-1:neutral",
 		"ownerPrefixes":     []any{"owner", "owner", "owner", "owner"},
 		"timeSensitive":     "owner:red:due",
@@ -351,6 +366,54 @@ console.log(JSON.stringify(out));`
 		wj, _ := json.Marshal(w)
 		if string(gj) != string(wj) {
 			t.Errorf("%s = %s, want %s", k, gj, wj)
+		}
+	}
+}
+
+// 4.12.2: the text tokens that replaced fixed pastels meet 7:1 for body text and 4.5:1 for
+// labels on every page surface, in both themes, as served.
+func TestUX412TextTokenContrast(t *testing.T) {
+	f := setup(t)
+	page := f.request(t, "admin", "GET", "/", "", 200)
+	hex := `(#[0-9a-fA-F]{6})`
+	surf := regexp.MustCompile(`--bg:\s*`+hex+`;\s*--surface:\s*`+hex+`;\s*--surface-2:\s*`+hex).FindAllStringSubmatch(page, -1)
+	if len(surf) < 4 {
+		t.Fatalf("expected dark and light surface tokens, found %d sets", len(surf))
+	}
+	tokens := func(start string) map[string]string {
+		i := strings.Index(page, start)
+		if i < 0 {
+			t.Fatalf("%s missing", start)
+		}
+		seg := page[i : i+strings.Index(page[i:], "}")]
+		m := map[string]string{}
+		for _, x := range regexp.MustCompile(`--(tx-[a-z]+):`+hex).FindAllStringSubmatch(seg, -1) {
+			m[x[1]] = x[2]
+		}
+		return m
+	}
+	themes := map[string]struct {
+		tx  map[string]string
+		bgs []string
+	}{
+		"dark":  {tokens(":root {--tx-strong"), surf[1][1:]},
+		"light": {tokens(":root:where([data-theme=light]) {--tx-strong"), surf[len(surf)-1][1:]},
+	}
+	for name, th := range themes {
+		for _, fg := range []string{"tx-strong", "tx-soft", "tx-good", "tx-warn", "tx-bad", "tx-info", "tx-indigo"} {
+			need := 4.5
+			if fg == "tx-strong" || fg == "tx-soft" {
+				need = 7
+			}
+			if th.tx[fg] == "" {
+				t.Fatalf("%s theme lacks --%s", name, fg)
+			}
+			for _, bg := range th.bgs {
+				a, b := hexLum(t, th.tx[fg]), hexLum(t, bg)
+				if r := (math.Max(a, b) + 0.05) / (math.Min(a, b) + 0.05); r < need {
+					t.Errorf("%s: --%s %s on %s is %.2f:1, needs %.1f", name, fg, th.tx[fg], bg, r, need)
+				}
+			}
 		}
 	}
 }
