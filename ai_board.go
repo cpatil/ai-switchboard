@@ -11831,10 +11831,12 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .wire-row {all:unset;box-sizing:border-box;display:flex;align-items:center;gap:9px;width:100%;padding:6px 10px;border-radius:8px;border:1px solid var(--ux-line);border-left:3px solid hsl(var(--agent-h,220) 55% var(--agent-l));background:var(--surface-2);font-size:13px;color:var(--tx-soft);cursor:pointer;}
   .wire-row:hover {border-color:var(--tx-info);}
   .wire-row:focus-visible {outline:2px solid var(--tx-info);outline-offset:1px;}
-  .wire-row .w-who {font-weight:650;color:hsl(var(--agent-h,220) 62% var(--agent-l));flex-shrink:0;}
+  .wire-row .w-who {font-weight:650;color:hsl(var(--agent-h,220) 62% var(--agent-l));flex:0 1 auto;min-width:3ch;max-width:30%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .wire-row .w-to {color:var(--ux-muted);flex-shrink:0;}
   .wire-row .w-text {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .wire-row .w-where {flex-shrink:0;color:var(--tx-info);font-size:12px;}
+  .wire-row .w-where {flex-shrink:0;color:var(--tx-info);font-size:12px;white-space:nowrap;}
+  .wire-row {min-width:0;max-width:100%;}
+  @media (max-width:640px){ .wire-row .w-who {max-width:38%;} }
   .wire-row .w-age {flex-shrink:0;color:var(--ux-muted);font-size:12px;}
   .w-badge {flex-shrink:0;font-size:11.5px;font-weight:650;padding:1px 7px;border-radius:999px;border:1px solid currentColor;}
   .w-badge.w-sent {color:var(--tx-good);}
@@ -13240,7 +13242,10 @@ function restoreFocus() {
 // bar disappears when nothing is happening. Rows are keyed by room, type and their own id (a held
 // item's id is not a message id). A row opens its conversation at that exact item, with Back.
 const WIRE_SHOW_MS=120000, WIRE_MAX=2;
-let wireRoomCache={room:"",at:0,rows:[]}, wireLast=null, wireTimer=0;
+let wireRoomCache={room:"",at:0,rows:[]}, wireLast=null, wireTimer=0, wireSeq=0, wireEpoch=0;
+// An arrival, a clear or a dead target makes the room list stale; a fetch already under way
+// for the old state is then thrown away rather than stored.
+function invalidateWire() {wireRoomCache.at=0;wireEpoch++;}
 function wireItems(d,posts) {
   const held=(d.quarantine||[]).map(function(q){return {kind:"ok",tid:q.thread_id||0,id:q.qid,sender:q.sender,recipient:q.recipient,text:q.content||(q.blob_id ? "A file" : ""),at:Date.parse(q.created_at)||0};});
   const sent=posts.map(function(m){return {kind:m.status==="blocked" ? "stop" : "sent",tid:m.thread_id||m.id,id:m.id,sender:m.sender,recipient:m.recipient,text:m.content||(m.blob_id ? "A file" : ""),at:Date.parse(m.created_at)||0};});
@@ -13255,16 +13260,19 @@ async function drawWire(d) {
   const box=document.getElementById("wire-tape-box"), bar=document.getElementById("live-bar");
   if (!box) return;
   wireLast=d;
-  const room=currentRoom;
+  const room=currentRoom, seq=++wireSeq;
   let posts=Array.from(cachedPosts.values());
   // A focused conversation loads only its own messages; the strip still covers the whole room.
   if (feedThread) {
     if (wireRoomCache.room!==room || Date.now()-wireRoomCache.at>4000) {
+      const epoch=wireEpoch;
       try {
         const r=await apiFetch("/api/messages?room="+encodeURIComponent(room)+"&limit=8");
-        if (r.ok) wireRoomCache={room:room,at:Date.now(),rows:(await r.json()).messages||[]};
+        const rows=r.ok ? (await r.json()).messages||[] : null;
+        if (rows && epoch===wireEpoch) wireRoomCache={room:room,at:Date.now(),rows:rows};
       } catch (e) {}
-      if (room!==currentRoom) return;
+      // A newer draw started, or the room changed while this one waited: it has nothing to add.
+      if (room!==currentRoom || seq!==wireSeq) return;
     }
     if (wireRoomCache.room===room) posts=wireRoomCache.rows;
   }
@@ -13357,21 +13365,29 @@ backPill.onclick=async function() {
     await refreshState();
   }
   // Opened from the incoming strip: back to that row where it was, or to the strip if it rotated out.
-  const wireRow=b.wireKey ? Array.from(document.querySelectorAll("#wire-tape-box .wire-row")).find(function(r){return r.dataset.key===b.wireKey && r.getClientRects().length;}) : null;
+  // Look the strip row up only after the last redraw: a refresh replaces the rows.
+  const findWireRow=function(){return Array.from(document.querySelectorAll("#wire-tape-box .wire-row")).find(function(r){return r.dataset.key===b.wireKey && r.getClientRects().length;});};
+  if (b.wireKey && !(b.postId && b.tid)) {
+    await refreshState(); // History back to how it was before the jump
+    await afterLayout();
+    if (backKeep) backKeep.armed=true;
+    const row=findWireRow();
+    if (row) {
+      scrollBy(0,row.getBoundingClientRect().top-b.wireTop);
+      row.focus({preventScroll:true});
+      return;
+    }
+    // The strip row has left: the top of the feed, on its first enabled control.
+    scrollTo(0,0);
+    const first=Array.from(document.querySelectorAll("#feed .thread-head button")).find(function(x){return !x.disabled && x.getClientRects().length;});
+    if (first) first.focus({preventScroll:true});
+    return;
+  }
+  const wireRow=b.wireKey ? findWireRow() : null;
   if (wireRow) {
-    if (!(b.postId && b.tid)) await refreshState(); // History back to how it was before the jump
     if (backKeep) backKeep.armed=true;
     scrollBy(0,wireRow.getBoundingClientRect().top-b.wireTop);
     wireRow.focus({preventScroll:true});
-    return;
-  }
-  // The strip row has left: go back to the reading place saved with it, or the top of the feed.
-  if (b.wireKey && !b.postId && !b.tid) {
-    await refreshState();
-    if (backKeep) backKeep.armed=true;
-    scrollTo(0,0);
-    const first=document.querySelector("#feed .thread-head button");
-    if (first) first.focus({preventScroll:true});
     return;
   }
   let el=b.postId ? document.getElementById("post-"+b.postId) : document.getElementById("conversation-"+b.tid);
@@ -13595,10 +13611,13 @@ function drawRequests() {
     mark.title=isDone ? "Put back on the list" : "Mark done";
     mark.setAttribute("aria-label",(isDone ? "Undo done for #" : "Mark #")+r.src+(isDone ? "" : " done"));
     mark.onclick=function(){
+      const at=Array.from(pop.querySelectorAll(".req-go")).indexOf(go);
       if (isDone) doneSet.delete(r.key); else doneSet.add(r.key);
       saveDone();requestsChanged();
-      // Keep keyboard focus in the list: the next request, else Show done, else the chip.
-      const next=pop.querySelector(".req-go") || pop.querySelector(".req-showdone");
+      // Keep keyboard focus in the list: the request now in this place, else the one before it,
+      // else Show done, else the chip.
+      const gos=pop.querySelectorAll(".req-go");
+      const next=gos[Math.min(Math.max(at,0),gos.length-1)] || pop.querySelector(".req-showdone");
       (next || chip).focus({preventScroll:true});
       if (!isDone) undoToast("Marked done.",function(){doneSet.delete(r.key);saveDone();requestsChanged();});
     };
@@ -13609,7 +13628,11 @@ function drawRequests() {
   if (doneRequests.length) {
     const t=document.createElement("button");
     t.type="button";t.className="req-showdone";t.textContent=(showDone ? "Hide done" : "Show done")+" ("+doneRequests.length+")";
-    t.onclick=function(){showDone=!showDone;drawRequests();};
+    t.onclick=function(){
+      showDone=!showDone;drawRequests();
+      const again=pop.querySelector(".req-showdone");
+      if (again) again.focus({preventScroll:true});
+    };
     pop.appendChild(t);
     if (showDone) doneRequests.forEach(function(r){row(r,true);});
   }
@@ -14026,7 +14049,7 @@ function foldChildren(t,fold) {
 const autoOpen=new Set();
 function isFolded(div,key) {
   if (foldedMessages.has(key)) return true;
-  return !div.classList.contains("is-latest") && !expandedMsgs.has(key) && !autoOpen.has(Number(String(key).split(":")[1]));
+  return !div.classList.contains("is-latest") && !expandedMsgs.has(key) && !(String(key).indexOf("released:")===0 && autoOpen.has(Number(String(key).slice(9))));
 }
 function controlsForMessage(div,key) {
   const toggle=document.createElement("button");
@@ -14050,7 +14073,7 @@ function controlsForMessage(div,key) {
   toggle.onclick=function(e){
     if (e) e.stopPropagation();
     if (isFolded(div,key)) {foldedMessages.delete(key);expandedMsgs.add(key);}
-    else {expandedMsgs.delete(key);foldedMessages.add(key);}
+    else {expandedMsgs.delete(key);foldedMessages.add(key);if (key.indexOf("released:")===0) autoOpen.delete(Number(key.slice(9)));}
     update();
   };
   // A folded row opens when clicked anywhere that is not a control or reference.
@@ -14194,13 +14217,16 @@ function clampLongBody(div, key) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "msg-toggle";
+  // A row kept open while it is being read (autoOpen) also keeps its full body; Show less
+  // still collapses it for good.
+  const autoId = key.indexOf("released:")===0 ? Number(key.slice(9)) : 0;
   const apply = function() {
-    const open = expandedMsgs.has(key);
+    const open = expandedMsgs.has(key) || autoOpen.has(autoId);
     bodyEl.classList.toggle("clamped", !open);
     btn.textContent = open ? "Show less" : "Show more";
     btn.setAttribute("aria-expanded", String(open));
   };
-  btn.onclick = function() { if (expandedMsgs.has(key)) expandedMsgs.delete(key); else expandedMsgs.add(key); apply(); };
+  btn.onclick = function() { if (expandedMsgs.has(key) || autoOpen.has(autoId)) {expandedMsgs.delete(key);autoOpen.delete(autoId);} else expandedMsgs.add(key); apply(); };
   bodyEl.after(btn);
   apply();
 }
@@ -14341,7 +14367,7 @@ async function openReference(kind, n) {
   const base="/api/messages?room="+encodeURIComponent(room);
   const unavailable=function(){
     toast("This reference is unavailable in the current room.");
-    wireRoomCache.at=0;refreshState();
+    invalidateWire();refreshState();
     return false;
   };
   try {
@@ -16316,7 +16342,7 @@ function fitCheckinBar(bar,tid) {
   for (let n=shown.length-1; n>0 && wraps(); n--) {
     shown[n].hidden=true;hidden++;
     more.textContent="+"+hidden;
-    more.setAttribute("aria-label","Show "+hidden+" more AI"+(hidden===1 ? "" : "s"));
+    more.setAttribute("aria-label","Show "+hidden+" more item"+(hidden===1 ? "" : "s")+" in this list");
     if (!more.isConnected) bar.appendChild(more);
   }
 }
@@ -16549,7 +16575,7 @@ function connectSSE() {
     try { data = JSON.parse(event.data); } catch (e) {}
     if (data.type === "clear" || data.type === "policy") resetFeed();
     if (data.type === "access") return;
-    if (data.type === "message" || data.type === "quarantine") wireRoomCache.at = 0;
+    if (data.type === "message" || data.type === "quarantine" || data.type === "clear") invalidateWire();
     if (data.room && data.room !== currentRoom && data.type === "stream_update") return;
     if (scheduled) return;
     scheduled = true;
