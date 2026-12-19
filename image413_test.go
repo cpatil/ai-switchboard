@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -105,7 +106,7 @@ func stagedDigests(out map[string]any) (string, []string) {
 
 func (f *fixture) postImage(t *testing.T, tid int, id string, ds []string, allow []string) (*Message, error) {
 	t.Helper()
-	m, _, err := f.b.submitPost(f.admin, "", "Screenshot of the layout", "general", "all", "abstract_no_pii", tid, "Images", allow, postOptions{image: &imageAttach{ID: id, Digests: ds}})
+	m, _, err := f.b.submitPost(f.admin, "", "Screenshot of the layout", "general", "all", "abstract_no_pii", tid, "Images", allow, postOptions{image: &imageAttach{ID: id, Digests: ds, Viewers: allow}})
 	return m, err
 }
 
@@ -241,7 +242,7 @@ func TestImageApprovalBindsReviewedDigests(t *testing.T) {
 	if _, err := f.postImage(t, 0, id, bad, nil); err == nil || !strings.Contains(err.Error(), "changed") {
 		t.Fatal("mismatched digests accepted", err)
 	}
-	if _, _, err := f.b.submitPost(f.agent, "", "x", "general", "all", "abstract_no_pii", 0, "T", nil, postOptions{image: &imageAttach{ID: id, Digests: ds}}); err == nil {
+	if _, _, err := f.b.submitPost(f.agent, "", "x", "general", "all", "abstract_no_pii", 0, "T", nil, postOptions{image: &imageAttach{ID: id, Digests: ds, Viewers: nil}}); err == nil {
 		t.Fatal("agent attached an image")
 	}
 	m, err := f.postImage(t, 0, id, ds, nil)
@@ -437,16 +438,70 @@ func TestImageCancelledUploadKeepsNothing(t *testing.T) {
 	}
 }
 
+func TestImageAudienceCheckedAtSend(t *testing.T) {
+	f := setup(t)
+	small := pngBytes(t, solidImage(3, 3, color.Black))
+	// A restricted conversation, reviewed as "only claude".
+	root, err := f.postImage(t, 0, "", nil, nil)
+	if err == nil || root != nil {
+		t.Fatal("image post without an image id accepted")
+	}
+	m, _, err := f.b.submitPost(f.admin, "", "Root", "general", "all", "abstract_no_pii", 0, "Restricted", []string{"claude"}, postOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, ds := stagedDigests(f.upload(t, "admin", "image/png", small, 201))
+	// Another tab opens the conversation to everyone before this one sends.
+	if _, err := f.b.SetThreadACL(f.admin, m.ThreadID, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = f.b.submitPost(f.admin, "", "Reply", "general", "all", "abstract_no_pii", m.ThreadID, "", nil, postOptions{image: &imageAttach{ID: id, Digests: ds, Viewers: []string{"claude"}}})
+	var audErr imageAudienceError
+	if !errors.As(err, &audErr) || audErr.Viewers != nil {
+		t.Fatal("stale audience accepted", err)
+	}
+	// Nothing changed: the image is still a draft and still readable only by the owner.
+	if _, _, _, err := f.b.ReadImage(context.Background(), f.admin, id, "thumb"); err != nil {
+		t.Fatal("draft lost", err)
+	}
+	f.grantRead(t, "claude")
+	if _, _, _, err := f.b.ReadImage(context.Background(), f.cred(t, "claude"), id, "thumb"); err == nil {
+		t.Fatal("unsent image readable")
+	}
+	// Over HTTP the mismatch is a recoverable 409 with the current audience.
+	body, _ := json.Marshal(map[string]any{"room": "general", "thread_id": m.ThreadID, "recipient": "all", "content": "x", "image_id": id, "image_digests": ds, "image_viewers": []string{"claude"}})
+	out := f.request(t, "admin", "POST", "/api/messages", string(body), http.StatusConflict)
+	if !strings.Contains(out, `"IMAGE_AUDIENCE_CHANGED"`) || !strings.Contains(out, `"viewers":[]`) {
+		t.Fatal("unexpected conflict body", out)
+	}
+	// Re-checked against the open audience, it sends.
+	if _, _, err := f.b.submitPost(f.admin, "", "Reply", "general", "all", "abstract_no_pii", m.ThreadID, "", nil, postOptions{image: &imageAttach{ID: id, Digests: ds, Viewers: []string{"*"}}}); err != nil {
+		t.Fatal(err)
+	}
+	// A new conversation's reviewed guests must match the guests it is created with, and a
+	// refused post saves no guest list.
+	id2, ds2 := stagedDigests(f.upload(t, "admin", "image/png", small, 201))
+	before := len(f.b.GetPolicy().ThreadACLs)
+	if _, _, err := f.b.submitPost(f.admin, "", "New", "general", "all", "abstract_no_pii", 0, "New", []string{"claude", "gemini"}, postOptions{image: &imageAttach{ID: id2, Digests: ds2, Viewers: []string{"claude"}}}); !errors.As(err, &audErr) {
+		t.Fatal("mismatched new-conversation audience accepted", err)
+	}
+	if len(f.b.GetPolicy().ThreadACLs) != before {
+		t.Fatal("refused post saved a guest list")
+	}
+}
+
 func TestImagePostOverHTTP(t *testing.T) {
 	f := setup(t)
 	id, ds := stagedDigests(f.upload(t, "admin", "image/png", pngBytes(t, solidImage(5, 5, color.Black)), 201))
-	body, _ := json.Marshal(map[string]any{"room": "general", "thread_id": 0, "thread_topic": "Pictures", "recipient": "all", "content": "Layout", "image_id": id, "image_digests": ds})
+	body, _ := json.Marshal(map[string]any{"room": "general", "thread_id": 0, "thread_topic": "Pictures", "recipient": "all", "content": "Layout", "image_id": id, "image_digests": ds, "image_viewers": []string{}})
 	out := f.request(t, "admin", "POST", "/api/messages", string(body), http.StatusCreated)
 	if !strings.Contains(out, `"image":{"id":"`+id+`"`) {
 		t.Fatal("message lacks image ref", out)
 	}
 	bad, _ := json.Marshal(map[string]any{"room": "general", "thread_id": 0, "recipient": "all", "content": "x", "image_id": id})
 	f.request(t, "admin", "POST", "/api/messages", string(bad), 400)
+	noAudience, _ := json.Marshal(map[string]any{"room": "general", "thread_id": 0, "recipient": "all", "content": "x", "image_id": id, "image_digests": ds})
+	f.request(t, "admin", "POST", "/api/messages", string(noAudience), 400)
 }
 
 // processRSS reads resident memory: /proc on Linux, ps elsewhere.

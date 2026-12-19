@@ -4114,6 +4114,17 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 				return err
 			}
 		}
+		if options.image != nil {
+			// Under the same lock as the post, before any guest list is saved: the audience the
+			// owner reviewed must be the conversation's audience now, or nothing changes (#322).
+			cur := normAllow
+			if len(reqAllowedAgents) > 0 {
+				cur = normalizeAgentAllowlist(reqAllowedAgents, effectiveSender, "admin")
+			}
+			if c := imageViewerSet(cur); !slices.Equal(c, imageViewerSet(options.image.Viewers)) {
+				return imageAudienceError{Viewers: c}
+			}
+		}
 		if reqThreadID <= 0 && len(reqAllowedAgents) > 0 {
 			normAllow = normalizeAgentAllowlist(reqAllowedAgents, effectiveSender, cred.Role)
 			if len(normAllow) > 0 {
@@ -10294,21 +10305,22 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 
 			case http.MethodPost:
 				var in struct {
-					DueAt            string   `json:"due_at"`
-					Flags            []string `json:"flags"`
-					SummaryRequestID *int     `json:"summary_request_id"`
-					ResolvesID       int      `json:"resolves_id"`
-					ExpectedHead     int      `json:"expected_thread_head"`
-					Room             string   `json:"room"`
-					ThreadID         int      `json:"thread_id"`
-					ThreadTopic      string   `json:"thread_topic"`
-					AllowedAgents    []string `json:"allowed_agents"`
-					Sender           string   `json:"sender"`
-					Recipient        string   `json:"recipient"`
-					Content          string   `json:"content"`
-					Attestation      string   `json:"privacy_attestation"`
-					ImageID          string   `json:"image_id"`
-					ImageDigests     []string `json:"image_digests"`
+					DueAt            string    `json:"due_at"`
+					Flags            []string  `json:"flags"`
+					SummaryRequestID *int      `json:"summary_request_id"`
+					ResolvesID       int       `json:"resolves_id"`
+					ExpectedHead     int       `json:"expected_thread_head"`
+					Room             string    `json:"room"`
+					ThreadID         int       `json:"thread_id"`
+					ThreadTopic      string    `json:"thread_topic"`
+					AllowedAgents    []string  `json:"allowed_agents"`
+					Sender           string    `json:"sender"`
+					Recipient        string    `json:"recipient"`
+					Content          string    `json:"content"`
+					Attestation      string    `json:"privacy_attestation"`
+					ImageID          string    `json:"image_id"`
+					ImageDigests     []string  `json:"image_digests"`
+					ImageViewers     *[]string `json:"image_viewers"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON"})
@@ -10320,7 +10332,11 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 						writeJSON(w, 400, map[string]any{"ok": false, "error": "an image needs its id and the three reviewed digests"})
 						return
 					}
-					att = &imageAttach{ID: in.ImageID, Digests: in.ImageDigests}
+					if in.ImageViewers == nil {
+						writeJSON(w, 400, map[string]any{"ok": false, "error": "an image needs the audience you checked"})
+						return
+					}
+					att = &imageAttach{ID: in.ImageID, Digests: in.ImageDigests, Viewers: *in.ImageViewers}
 				}
 				var intent *summaryPost
 				if in.SummaryRequestID != nil {
@@ -10347,6 +10363,15 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					var formatError summaryFormatError
 					if errors.As(err, &formatError) {
 						writeJSON(w, 400, map[string]any{"ok": false, "code": "SUMMARY_FORMAT", "error": err.Error()})
+						return
+					}
+					var audErr imageAudienceError
+					if errors.As(err, &audErr) {
+						v := audErr.Viewers
+						if v == nil {
+							v = []string{}
+						}
+						writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "code": "IMAGE_AUDIENCE_CHANGED", "audience_changed": true, "viewers": v, "error": err.Error()})
 						return
 					}
 					if writeMissingThread(w, err) || writeReplyConflict(w, err) {
@@ -16732,6 +16757,25 @@ function imageViewers(d){
   if (list.indexOf("*")>=0) return [];
   return list.filter(function(h){return h && h!=="admin";}).slice().sort();
 }
+// Re-read the guest lists from the server (policy events and reconnects, #322). Only the
+// conversation guest lists are taken, so unsaved settings on screen are left alone.
+let audienceFetch=null;
+async function refreshImageAudience(force){
+  if (!force && !imgAttach && !(imgEd && imgEd.step!=="edit")) return;
+  if (audienceFetch) return audienceFetch;
+  audienceFetch=(async function(){
+    try {
+      const res=await apiFetch("/api/policy");
+      if (!res.ok) return;
+      const data=await res.json();
+      if (data.policy) {policy.thread_acls=data.policy.thread_acls||{};policy.room_acls=data.policy.room_acls||policy.room_acls;}
+    } catch (err) {return;}
+    finally {audienceFetch=null;}
+    if (imgAttach) renderAttach();
+    if (imgEd && imgEd.step!=="edit" && imgEd.audience!==audienceKey(composeDest)) edAudienceMoved();
+  })();
+  return audienceFetch;
+}
 function audienceKey(d){return d ? destKey(d)+"|"+imageViewers(d).join(",") : "";}
 function destText(d){
   if (!d) return "";
@@ -16786,13 +16830,19 @@ function edStep(step){
 function edShowAudience(){
   if (!imgEd) return;
   imgEd.audience=audienceKey(composeDest);
+  imgEd.viewers=imageViewers(composeDest);
   document.getElementById("img-ed-dest").textContent=destText(composeDest);
 }
 function edAudienceMoved(){
   if (!imgEd || audienceKey(composeDest)===imgEd.audience) return false;
   edShowAudience();
   edNote("Who can see this image just changed. Check the line above, then choose again.");
-  document.getElementById("img-ed-go").focus();
+  // A click already on its way when a background refresh lands must not accept the new
+  // audience unseen (#323): the button pauses briefly after every change.
+  const go=document.getElementById("img-ed-go"), ed=imgEd;
+  go.disabled=true;
+  setTimeout(function(){if (imgEd===ed && !ed.abort) go.disabled=false;}, 1200);
+  go.focus();
   return true;
 }
 function edRect(){return imgEd.crop || {x:0,y:0,w:imgEd.src.width,h:imgEd.src.height};}
@@ -16867,7 +16917,7 @@ async function edPrepare(){
   if (!ed) return;
   if ((ed.step==="server" || ed.step==="recheck") && edAudienceMoved()) return;
   if (ed.step==="server") {attachStaged();return;}
-  if (ed.step==="recheck") {imgAttach.audience=ed.audience;ed.opener=document.getElementById("msg-input");closeImageEditor();renderAttach();return;}
+  if (ed.step==="recheck") {imgAttach.audience=ed.audience;imgAttach.viewers=ed.viewers;ed.opener=document.getElementById("msg-input");closeImageEditor();renderAttach();return;}
   if (ed.step==="edit") {
     go.disabled=true;
     edNote("Preparing the preview…");
@@ -16941,6 +16991,7 @@ function attachStaged(){
   const s=imgEd.staged, full=s.variants.find(function(v){return v.name==="full";});
   imgAttach={id:s.id,digests:["full","agent","thumb"].map(function(n){return s.variants.find(function(v){return v.name===n;}).sha256;}),audience:audienceKey(composeDest),w:full.w,h:full.h,mime:full.mime,out:s};
   imgAttach.audience=imgEd.audience;
+  imgAttach.viewers=imgEd.viewers;
   imgEd.staged=null;
   imgEd.opener=document.getElementById("msg-input");
   closeImageEditor();
@@ -17143,7 +17194,8 @@ async function sendMsg(e) {
         recipient: d.recipient,
         content: txt || "Image",
         image_id: att ? att.id : undefined,
-        image_digests: att ? att.digests : undefined
+        image_digests: att ? att.digests : undefined,
+        image_viewers: att ? att.viewers : undefined
       })
     });
   } catch (err) { res = null; }
@@ -17154,6 +17206,12 @@ async function sendMsg(e) {
       goneKey = convKey(d);
       renderDestination();
       toast("Conversation #" + d.tid + " no longer exists. Your draft is kept. Choose another conversation.");
+    } else if (fail.code === "IMAGE_AUDIENCE_CHANGED" && imgAttach) {
+      // The server compared the checked audience with the current one as part of the send (#322).
+      imgAttach.audience = "";
+      await refreshImageAudience(true);
+      toast("Who can see this conversation changed, so nothing was sent. Your draft is kept. Choose Check again.");
+      document.getElementById("cp-attach-check").focus();
     } else toast(fail.error || "Message was not sent. Your draft is kept.");
     return;
   }
@@ -17198,7 +17256,7 @@ function connectSSE() {
   es = new EventSource((API_PREFIX || "") + "/api/events");
   let opened=false;
   es.onopen=function() {
-    if (opened) resetFeed();
+    if (opened) {resetFeed();refreshImageAudience();}
     opened=true;
     refreshState();
   };
@@ -17207,6 +17265,7 @@ function connectSSE() {
     let data = {};
     try { data = JSON.parse(event.data); } catch (e) {}
     if (data.type === "clear" || data.type === "policy") resetFeed();
+    if (data.type === "policy") refreshImageAudience();
     if (data.type === "access") return;
     if (data.type === "message" || data.type === "quarantine" || data.type === "clear") invalidateWire();
     if (data.room && data.room !== currentRoom && data.type === "stream_update") return;
@@ -17742,6 +17801,28 @@ type ImageRef struct {
 type imageAttach struct {
 	ID      string
 	Digests []string
+	Viewers []string // the conversation guest list the owner reviewed; empty means unrestricted
+}
+
+// imageAudienceError: who may view the conversation changed after the owner checked the image.
+// The post is refused whole and the draft is kept, so the owner can re-check and send (#322).
+type imageAudienceError struct{ Viewers []string }
+
+func (e imageAudienceError) Error() string {
+	return "who can see this conversation changed after you checked the image; check it again before sending"
+}
+
+// imageViewerSet normalizes a guest list the way resolveThreadAllowlist reads it: "*" or an
+// empty list means unrestricted (nil); otherwise a sorted, de-duplicated list without "admin".
+func imageViewerSet(list []string) []string {
+	if slices.Contains(list, "*") {
+		return nil
+	}
+	out := normalizeAgentAllowlist(list, "", "admin")
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (r ImageRecord) variant(name string) *ImageVariant {
