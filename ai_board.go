@@ -12401,7 +12401,7 @@ function agentHue(name) {
 }
 function renderReferences(body,refMs) {
   const text=body.textContent;
-  const tokens=/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|\s?UTC|[+-]\d{2}:?\d{2})\b|\b\d{1,2}:\d{2}(?::\d{2})?\s?UTC\b|\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|$)|\*\*[^*\n]{1,200}\*\*|(?:https?:\/\/|www\.)\S+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|(?:^|(?<=[\s([{"',>|]))(?:thread:\d+|msg:\d+|#\d+|ai:[a-zA-Z0-9_-]+|@[a-zA-Z0-9_-]+|PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High|FINISHED|EXPECTED|OUTSTANDING|DEPLOYED|CONFIRMED|SIGN-OFF|WITHDRAWN?|BLOCKER|FOLLOW-UP|REVIEW)(?![\w-])/g;
+  const tokens=/(?<![\w./:+-])\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|\s?UTC(?:[+-]\d{2}:?\d{2})?|[+-]\d{2}:?\d{2})(?![\w/:+-]|\.\w)|(?<![\w./:+-])\d{1,2}:\d{2}(?::\d{2})?\s?UTC(?:[+-]\d{2}:?\d{2})?(?![\w/:+-]|\.\w)|\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|$)|\*\*[^*\n]{1,200}\*\*|(?:https?:\/\/|www\.)\S+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|(?:^|(?<=[\s([{"',>|]))(?:thread:\d+|msg:\d+|#\d+|ai:[a-zA-Z0-9_-]+|@[a-zA-Z0-9_-]+|PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High|FINISHED|EXPECTED|OUTSTANDING|DEPLOYED|CONFIRMED|SIGN-OFF|WITHDRAWN?|BLOCKER|FOLLOW-UP|REVIEW)(?![\w-])/g;
   let start=0, match;
   const nodes=document.createDocumentFragment();
   while ((match=tokens.exec(text))!==null) {
@@ -13376,28 +13376,37 @@ function compactLabels(container) {
 
 
 // Local timestamps and navigation use only the current authorized feed page(s).
+const clockDateYear=new Intl.DateTimeFormat(undefined,{year:"numeric",month:"short",day:"numeric"});
 const clockDate=new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric"});
 const clockTime=new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const clockExact=new Intl.DateTimeFormat(undefined,{dateStyle:"full",timeStyle:"long"});
 const clockZone=new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit",timeZoneName:"short"});
-// A time written in a post ("14:36 UTC", "2026-12-19T07:27:22Z", "...+05:30") is shown in the reader's
-// own time zone, with the original kept in the tooltip. A bare time has no date: it takes the UTC day
-// (before, of or after the post) that puts it nearest the post. Text that is not a valid time stays as written.
-function localTimeElement(word,refMs) {
-  let ms=NaN;
-  const bare=/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s?UTC$/.exec(word);
-  if (bare) {
-    const h=Number(bare[1]),mi=Number(bare[2]),se=Number(bare[3]||0);
-    if (h<24 && mi<60 && se<60) {
-      const ref=Number.isFinite(refMs) ? refMs : Date.now(), d=new Date(ref);
-      [-1,0,1].forEach(function(off){
-        const c=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()+off,h,mi,se);
-        if (!Number.isFinite(ms) || Math.abs(c-ref)<Math.abs(ms-ref)) ms=c;
-      });
-    }
-  } else {
-    ms=Date.parse(word.replace(" ","T").replace(/\s?UTC$/,"Z").replace(/([+-]\d{2})(\d{2})$/,"$1:$2"));
+// A time written in a post ("14:36 UTC", "2026-12-19T07:27:22Z", "... UTC+05:30") is shown in the reader's
+// own time zone, with the original kept in the tooltip. Every field is checked: an impossible date or time,
+// or an offset that is not whole, leaves the text as written. A bare time has no date: it takes the UTC day
+// (before, of or after the post) that puts it nearest the post. Returns the instant in ms, or NaN.
+function parseWrittenTime(word,refMs) {
+  const m=/^(?:(\d{4})-(\d{2})-(\d{2})[T ])?(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|\s?UTC(?:([+-])(\d{2}):?(\d{2}))?|([+-])(\d{2}):?(\d{2}))$/.exec(word);
+  if (!m) return NaN;
+  const h=Number(m[4]),mi=Number(m[5]),se=Number(m[6]||0);
+  const sign=m[7]||m[10],oh=Number(m[8]||m[11]||0),om=Number(m[9]||m[12]||0);
+  if (h>23 || mi>59 || se>59 || oh>14 || om>59) return NaN;
+  const off=(sign==="-"?-1:1)*(oh*60+om)*60000;
+  if (m[1]) {
+    const y=Number(m[1]),mo=Number(m[2])-1,d=Number(m[3]),at=new Date(Date.UTC(y,mo,d,h,mi,se));
+    if (at.getUTCFullYear()!==y || at.getUTCMonth()!==mo || at.getUTCDate()!==d) return NaN;
+    return at.getTime()-off;
   }
+  const ref=Number.isFinite(refMs) ? refMs : Date.now(), day=new Date(ref);
+  let best=NaN;
+  [-1,0,1].forEach(function(k){
+    const c=Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()+k,h,mi,se)-off;
+    if (!Number.isFinite(best) || Math.abs(c-ref)<Math.abs(best-ref)) best=c;
+  });
+  return best;
+}
+function localTimeElement(word,refMs) {
+  const ms=parseWrittenTime(word,refMs);
   if (!Number.isFinite(ms)) return document.createTextNode(word);
   const el=document.createElement("time");
   el.className="local-time";el.dateTime=new Date(ms).toISOString();
@@ -13419,7 +13428,7 @@ function localDay(ms,now) {
   if (key(ms)===key(now)) return "Today";
   if (key(ms)===key(date.setDate(date.getDate()-1))) return "Yesterday";
   if (key(ms)===key(date.setDate(date.getDate()+2))) return "Tomorrow";
-  return clockDate.format(ms);
+  return new Date(ms).getFullYear()===date.getFullYear() ? clockDate.format(ms) : clockDateYear.format(ms);
 }
 function updateAge(button,now) {
   const ms=Number(button.dataset.when);
