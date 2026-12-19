@@ -75,7 +75,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.12.2"
+	boardVersion         = "4.12.3"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -11806,7 +11806,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .req-badge.req-amber {color:var(--ux-amber);border-color:var(--ux-amber);}
   .req-badge.req-red {color:var(--ux-red);border-color:var(--ux-red);}
   /* 4.12.2: "Happening right now" is back at the top: typing cards, then the newest messages. */
-  .live-bar {display:block;margin:0 0 12px;padding:8px 14px;}
+  .live-bar {display:block;margin:0;padding:8px 14px;}
   .live-head {display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
   .live-title {display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--tx-strong);}
   .live-count {font-size:13px;color:var(--ux-muted);}
@@ -13279,6 +13279,7 @@ async function drawWire(d) {
   const items=wireItems(d,posts);
   const label={ok:"Needs OK",sent:"New",stop:"Stopped"};
   const had=document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.key : "";
+  const hadAt=had ? Array.from(box.children).findIndex(function(r){return r.dataset.key===had;}) : -1;
   const old=new Set(Array.from(box.children).map(function(r){return r.dataset.key;}));
   const rows=items.map(function(i) {
     const row=document.createElement("button");
@@ -13296,7 +13297,15 @@ async function drawWire(d) {
     return row;
   });
   box.replaceChildren.apply(box,rows);
-  if (had) { const same=rows.find(function(r){return r.dataset.key===had;}); if (same) same.focus({preventScroll:true}); }
+  if (had) {
+    // 4.12.3: the row stays focused if it is still here; if it expired, the row now in its place
+    // (or the one before); if the strip is empty, the first visible enabled control in the feed.
+    const same=rows.find(function(r){return r.dataset.key===had;}) || rows[Math.min(Math.max(hadAt,0),rows.length-1)];
+    const top=scrollY, inView=function(x){const b=x.getBoundingClientRect();return x.getClientRects().length && !x.disabled && b.bottom>0 && b.top<innerHeight;};
+    const to=same || Array.from(document.querySelectorAll("#feed .thread-head button,#feed .msg-head button")).find(inView);
+    if (to) to.focus({preventScroll:true});
+    if (scrollY!==top) scrollTo(0,top);
+  }
   // Nothing new and nobody typing: no bar at all.
   bar.hidden=!rows.length && !(d.active_streams||[]).length;
   // Redraw when the oldest shown item is due to leave.
@@ -13587,12 +13596,17 @@ function drawRequests() {
   chip.setAttribute("aria-label","Open requests: "+openRequests.length);
   chip.className="btn bar-chip"+(worst ? " req-"+worst : "");
   const keepOpen=menu.open;
+  // 4.12.3: a background redraw keeps keyboard focus on the same request and the same button.
+  const act=document.activeElement, inPop=act && pop.contains(act);
+  const focusWas=inPop ? {key:act.closest(".req-row") ? act.closest(".req-row").dataset.key : "",
+    cls:act.className, at:Array.from(pop.querySelectorAll("button")).indexOf(act)} : null;
   pop.replaceChildren();
   const note=document.createElement("div");
   note.className="pop-label";note.textContent="Waiting for a reply";
   pop.appendChild(note);
   function row(r,isDone) {
     const line=document.createElement("div");
+    line.dataset.key=(isDone ? "done|" : "open|")+r.key;
     line.className="req-row"+(r.level && !isDone ? " req-"+r.level : "");
     // 4.12.2: one quiet row: who and how long, then which message and what it asked.
     const go=document.createElement("button");
@@ -13637,6 +13651,14 @@ function drawRequests() {
     if (showDone) doneRequests.forEach(function(r){row(r,true);});
   }
   menu.open=keepOpen;
+  if (focusWas && !pop.contains(document.activeElement)) {
+    const sameRow=focusWas.key ? Array.from(pop.querySelectorAll(".req-row")).find(function(x){return x.dataset.key===focusWas.key;}) : null;
+    const btns=Array.from(pop.querySelectorAll("button"));
+    const to=(sameRow && Array.from(sameRow.querySelectorAll("button")).find(function(b){return b.className===focusWas.cls;}))
+      || (!focusWas.key && pop.querySelector("."+focusWas.cls.split(" ")[0]))
+      || btns[Math.min(Math.max(focusWas.at,0),btns.length-1)] || chip;
+    to.focus({preventScroll:true});
+  }
 }
 let policy = { watchwords: [], allowed_link_prefixes: [], room_acls: {}, thread_acls: {}, frozen_agents: {}, notify_enabled: true, notify_scope: "all", require_blob_approval: true };
 let editingACLThreadId = 0;
