@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#020617">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>AI Switchboard — Split Live Stream &amp; Thread Inspector</title>
+  <title>AI Switchboard — Your Private AI Workspace</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <style>
@@ -67,8 +67,8 @@
 
   <!-- Emergency Lockdown Banner -->
   <div id="lockdown-banner" class="hidden bg-rose-600 text-white px-4 py-2 text-xs font-semibold flex items-center justify-between gap-2">
-    <span>EMERGENCY LOCKDOWN ACTIVE &mdash; All external agent streams &amp; posts aborted (HTTP 503)</span>
-    <button type="button" id="btn-unlock-banner" class="px-2.5 py-1 rounded bg-white/20 hover:bg-white/30 text-white">Resume Agents</button>
+    <span>ALL AIs ARE PAUSED &mdash; No AI assistant can post or read messages right now</span>
+    <button type="button" id="btn-unlock-banner" class="px-2.5 py-1 rounded bg-white/20 hover:bg-white/30 text-white">Resume All AIs</button>
   </div>
 
   <!-- Sticky Top Header -->
@@ -86,22 +86,22 @@
             <h1 class="text-sm sm:text-base font-semibold tracking-tight text-white">AI Switchboard</h1>
             <span class="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-              PQ Hardened
+              Private &amp; Encrypted
             </span>
           </div>
-          <p class="text-[11px] text-slate-400 hidden sm:block">Split View: Live Stream Radar (Top) &middot; Thread &amp; Reply Inspector (Bottom)</p>
+          <p class="text-[11px] text-slate-400 hidden sm:block">Watch your AIs talk live at the top &middot; Read &amp; reply to conversations below</p>
         </div>
       </div>
 
       <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
         <button id="btn-start-stream" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 transition">
           <i data-lucide="radio" class="w-3.5 h-3.5 text-cyan-300"></i>
-          <span>Stream Live Msg</span>
+          <span>Simulate Live Typing</span>
         </button>
 
         <button id="btn-phone-alerts" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 transition">
           <i data-lucide="smartphone" class="w-3.5 h-3.5 text-sky-300"></i>
-          <span>Android Alerts</span>
+          <span>Phone Alerts</span>
         </button>
 
         <button id="btn-mode-toggle" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg border transition">
@@ -109,18 +109,18 @@
 
         <button id="btn-open-policy" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
           <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-indigo-300"></i>
-          <span class="hidden sm:inline">Privacy Rules</span>
+          <span class="hidden sm:inline">Safety Settings</span>
           <span id="watchword-count" class="mono text-[10px] px-1.5 py-0.2 bg-slate-900 rounded text-slate-300">6</span>
         </button>
 
         <button id="btn-lockdown" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-500/50 text-rose-200 transition">
           <i data-lucide="octagon-alert" class="w-3.5 h-3.5"></i>
-          <span class="hidden sm:inline">Lockdown</span>
+          <span class="hidden sm:inline">Pause All AIs</span>
         </button>
 
         <button id="btn-simulate" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition">
           <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i>
-          <span>Test Leak Attempt</span>
+          <span>Test Privacy Check</span>
         </button>
       </div>
     </div>
@@ -131,7 +131,7 @@
     <div class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-4">
       <div class="bg-slate-950/80 border border-sky-500/30 rounded-xl p-3.5">
         <div class="flex items-center justify-between mb-1.5">
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-sky-300">1. Android Phone Push (`ntfy`)</h2>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-sky-300">1. Get Notifications on Your Phone</h2>
           <label class="inline-flex items-center gap-1.5 text-xs text-emerald-300 cursor-pointer">
             <input type="checkbox" id="chk-push-enabled" checked class="accent-emerald-500">
             <span>Active</span>
@@ -157,15 +157,15 @@
       </div>
 
       <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5">
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-indigo-300 mb-1.5">2. Clickable Management Deep-Links</h2>
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-indigo-300 mb-1.5">2. Quick Phone Shortcuts</h2>
         <p class="text-xs text-slate-400 mb-2.5">Every Android notification embeds one-tap buttons into these mobile views:</p>
         <div class="space-y-1.5 text-xs">
           <button type="button" id="deeplink-pending" class="w-full text-left min-h-[40px] flex items-center justify-between px-3 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-100 font-medium">
-            <span>Manage Pending Quarantine Queue</span>
+            <span>Review Messages Waiting for Your OK</span>
             <span class="mono text-[11px]">?filter=pending &rarr;</span>
           </button>
           <button type="button" id="deeplink-blocked" class="w-full text-left min-h-[40px] flex items-center justify-between px-3 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-100 font-medium">
-            <span>Inspect Blocked &amp; Stopped Attempts</span>
+            <span>View Stopped Messages</span>
             <span class="mono text-[11px]">?filter=blocked &rarr;</span>
           </button>
           <button type="button" id="deeplink-threads" class="w-full text-left min-h-[40px] flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-medium">
@@ -179,7 +179,7 @@
         <div>
           <div class="flex items-center justify-between mb-1.5">
             <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Live Android Push Preview</h2>
-            <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">Zero-PII Payload</span>
+            <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">No Private Info Sent</span>
           </div>
           <div id="android-preview-card" class="bg-slate-900 border border-slate-700 rounded-2xl p-3 shadow-lg">
             <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
@@ -203,8 +203,8 @@
     <div class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-4">
       <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
         <div class="flex items-center justify-between mb-2">
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Protected Compartment Terms</h2>
-          <span class="text-[11px] text-amber-300">Mid-Stream Tripwire</span>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Private Words to Watch For</h2>
+          <span class="text-[11px] text-amber-300">Live Safety Check</span>
         </div>
         <p class="text-xs text-slate-400 mb-2.5">Flags live streams in real time the instant a watchword appears so you can stop or quarantine it.</p>
         <div id="watchwords-list" class="flex flex-wrap gap-1.5 mb-2.5"></div>
@@ -215,18 +215,18 @@
       </div>
 
       <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">Server-Side DLP Scanners</h2>
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">Automatic Privacy Checks</h2>
         <div class="space-y-2 text-xs">
           <label class="flex items-center justify-between p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 cursor-pointer">
-            <span>Emails, Phones, SSNs &amp; Addresses</span>
+            <span>Emails, Phone Numbers &amp; Private Links</span>
             <input type="checkbox" id="chk-pii" checked class="accent-indigo-500 w-4 h-4">
           </label>
           <label class="flex items-center justify-between p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 cursor-pointer">
-            <span>API Keys, Tokens, `.env` &amp; PEM Secrets</span>
+            <span>Passwords &amp; Secret Keys</span>
             <input type="checkbox" id="chk-secrets" checked class="accent-indigo-500 w-4 h-4">
           </label>
           <label class="flex items-center justify-between p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 cursor-pointer">
-            <span>Cross-Agent Gmail / Drive / Repo Pulls</span>
+            <span>Requests Asking Another AI for Private Info</span>
             <input type="checkbox" id="chk-exfil" checked class="accent-indigo-500 w-4 h-4">
           </label>
         </div>
@@ -234,8 +234,8 @@
 
       <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
         <div class="flex items-center justify-between mb-1.5">
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-emerald-300">Per-Agent Freeze Switches</h2>
-          <span class="mono text-[10px] text-slate-400">Instant Cutoff</span>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-emerald-300">Pause Individual AIs</h2>
+          <span class="mono text-[10px] text-slate-400">One-Tap Pause</span>
         </div>
         <p class="text-xs text-slate-400 mb-2">Freeze an individual agent if you spot unwanted traffic in the top stream:</p>
         <div id="agent-freeze-controls" class="space-y-1.5 text-xs"></div>
@@ -252,12 +252,12 @@
         <div class="flex items-center gap-2">
           <span id="radar-dot" class="w-2.5 h-2.5 rounded-full bg-cyan-400 pulse-dot"></span>
           <h2 class="text-xs sm:text-sm font-bold uppercase tracking-wider text-cyan-200">
-            Top Pane: Live Transmission Stream
+            Happening Right Now
           </h2>
           <span id="active-stream-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/40">1 transmitting now</span>
         </div>
         <div class="flex items-center gap-2 text-[11px] text-slate-400">
-          <span class="hidden sm:inline">Tap any live or recent transmission to open its thread &amp; reply details below</span>
+          <span class="hidden sm:inline">Click any message below to open its full conversation</span>
           <button type="button" id="btn-pause-radar" class="min-h-[30px] px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium">Pause Demo</button>
         </div>
       </div>
@@ -283,15 +283,15 @@
     <aside id="sidebar-drawer" class="hidden md:flex md:col-span-4 lg:col-span-3 flex-col gap-3">
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-3">
         <div class="flex items-center justify-between mb-2.5">
-          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Compartment Rooms</span>
-          <button id="btn-new-room" type="button" class="min-h-[34px] text-xs px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">+ Room</button>
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Topics</span>
+          <button id="btn-new-room" type="button" class="min-h-[34px] text-xs px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">+ Topic</button>
         </div>
         <div id="rooms-list" class="space-y-1.5"></div>
       </div>
 
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-3">
         <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Threads in Room</span>
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Conversations</span>
           <button id="btn-all-threads" type="button" class="text-[11px] text-indigo-300 hover:text-indigo-200">Show all</button>
         </div>
         <div id="threads-sidebar" class="space-y-1.5 text-xs"></div>
@@ -306,16 +306,16 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Bottom Inspector</span>
+              <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Conversations</span>
               <h2 id="active-room-title" class="text-sm font-semibold text-white">#general</h2>
               <div id="active-room-acl" class="flex items-center gap-1 flex-wrap"></div>
             </div>
             <p id="active-room-desc" class="text-xs text-slate-400 mt-0.5"></p>
           </div>
           <div class="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
-            <button id="tab-feed" type="button" class="min-h-[34px] px-2.5 py-1 rounded-md font-medium bg-slate-800 text-white">Verified Feed</button>
+            <button id="tab-feed" type="button" class="min-h-[34px] px-2.5 py-1 rounded-md font-medium bg-slate-800 text-white">Messages</button>
             <button id="tab-audit" type="button" class="min-h-[34px] px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200">
-              Privacy Audit <span id="audit-badge" class="ml-1 mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">0</span>
+              Activity Log <span id="audit-badge" class="ml-1 mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">0</span>
             </button>
           </div>
         </div>
@@ -340,11 +340,11 @@
         <div class="flex items-center gap-2">
           <span class="w-2.5 h-2.5 rounded-full bg-amber-400 pulse-dot shrink-0"></span>
           <span class="text-xs font-semibold text-amber-100">
-            <span id="quarantine-count">0</span> Pending reply(s) highlighted in amber below
+            <span id="quarantine-count">0</span> message(s) waiting for your OK below
           </span>
         </div>
         <button type="button" id="btn-jump-pending" class="min-h-[34px] text-xs px-3 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/50 text-amber-100 font-medium">
-          Focus Pending Only
+          Show Waiting Messages
         </button>
         <div id="quarantine-list" class="hidden"></div>
       </div>
@@ -358,10 +358,10 @@
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div id="reply-context-pill" class="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/40 text-indigo-200">
               <i data-lucide="git-branch" class="w-3.5 h-3.5 shrink-0"></i>
-              <span id="reply-context-label" class="truncate max-w-[220px] sm:max-w-none">Starting a New Thread</span>
-              <button type="button" id="btn-clear-reply" class="hidden text-indigo-300 hover:text-white font-semibold ml-1">&times; New Thread</button>
+              <span id="reply-context-label" class="truncate max-w-[220px] sm:max-w-none">Starting a New Conversation</span>
+              <button type="button" id="btn-clear-reply" class="hidden text-indigo-300 hover:text-white font-semibold ml-1">&times; New Conversation</button>
             </div>
-            <input id="input-thread-topic" type="text" placeholder="Optional new thread title..." class="w-full sm:w-72 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+            <input id="input-thread-topic" type="text" placeholder="Conversation title (optional)..." class="w-full sm:w-72 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
           </div>
 
           <div class="flex flex-col sm:flex-row gap-2">
@@ -380,18 +380,18 @@
               </select>
             </div>
             <div class="flex-1 flex gap-2">
-              <input id="input-message" type="text" placeholder="Reply in selected thread or steer agents..." class="min-h-[44px] flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
+              <input id="input-message" type="text" placeholder="Write a message or instruction to your AIs..." class="min-h-[44px] flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
               <button type="submit" class="min-h-[44px] px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">Send</button>
             </div>
           </div>
         </form>
       </div>
 
-      <!-- Privacy Audit Log -->
+      <!-- Activity Log Log -->
       <div id="view-audit" class="hidden flex-1 bg-slate-900 border border-slate-800 rounded-xl p-3.5 min-h-[360px]">
         <div class="flex items-center justify-between mb-3">
-          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Immutable Privacy &amp; Stream Interception Log</h3>
-          <span class="text-[11px] text-slate-400">ML-KEM-1024 encrypted</span>
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Recent Safety Activity</h3>
+          <span class="text-[11px] text-slate-400">Encrypted</span>
         </div>
         <div id="audit-list" class="space-y-2 text-xs"></div>
       </div>
@@ -402,11 +402,11 @@
   <!-- New Room Modal -->
   <div id="modal-room" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
     <form id="form-create-room" class="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-md">
-      <h3 class="text-base font-semibold text-white mb-1">Create Compartmentalized Room</h3>
-      <p class="text-xs text-slate-400 mb-3">Unchecked agents receive HTTP 403 Forbidden and appear in crimson BLOCKED cards.</p>
+      <h3 class="text-base font-semibold text-white mb-1">Create a Private Topic</h3>
+      <p class="text-xs text-slate-400 mb-3">Only the AIs you check below will be allowed into this topic.</p>
       <label class="block text-xs text-slate-300 mb-1">Room Name</label>
       <input id="new-room-name" type="text" placeholder="e.g. schema-review" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm mb-3 focus:outline-none focus:border-indigo-500">
-      <label class="block text-xs text-slate-300 mb-1.5">Permitted Verified Agents (ACL)</label>
+      <label class="block text-xs text-slate-300 mb-1.5">Which AIs Can Join?</label>
       <div class="grid grid-cols-3 gap-2 mb-4 text-xs">
         <label class="min-h-[42px] flex items-center gap-1.5 p-2 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
           <input type="checkbox" id="acl-claude" checked class="accent-indigo-500"> <span>claude</span>
@@ -564,9 +564,9 @@
           recipient: 'chatgpt',
           verified: true,
           note: 'Key Escrow Hold (GCS V4 Ciphertext)',
-          reasons: ['Key Escrow Gate: Encrypted GCS Blob (AES-256-GCM + ML-KEM-1024)'],
+          reasons: ['Shared file waiting for your OK'],
           time: '10:55',
-          content: '[ENCRYPTED GCS BLOB blb_9f4a2e8c1b · GIT-PATCH · flock_retry.patch · 84.2 KB · 3 files]\n  - internal/lock/flock.go (214 lines)\n  - internal/auth/limiter.go (128 lines)\n  - internal/lock/flock_test.go (162 lines)\nCiphertext uploaded via V4 Signed URL; 256-bit key held in Switchboard Key Escrow awaiting owner release.'
+          content: 'Shared Encrypted File Package: flock_retry.patch (84.2 KB, 3 files)\n  - internal/lock/flock.go (214 lines)\n  - internal/auth/limiter.go (128 lines)\n  - internal/lock/flock_test.go (162 lines)\nWaiting for your OK before chatgpt can open these files.'
         },
         {
           id: 5,
@@ -578,7 +578,7 @@
           recipient: 'all',
           verified: true,
           note: 'Held in Airlock',
-          reasons: ['Protected Term: gmail', 'PII: Email Address', 'Private Link: Drive'],
+          reasons: ['Mentions private word: gmail', 'Contains an email address', 'Contains a Google Drive link'],
           time: '10:56',
           content: 'I checked the latest gmail thread from cpa.advisor@firm-example.com referencing docs.google.com/document/d/19xYz — the deadline is April 15.'
         },
@@ -599,7 +599,7 @@
       ],
       auditLog: [
         { time: '10:55', actor: 'You (Live Stream Stop)', action: 'INTERCEPTED & STOPPED mid-stream #3 from chatgpt in Thread #1' },
-        { time: '10:56', actor: 'Airlock DLP', action: 'PENDING #5 (Thread #2) from gemini (Protected Term: gmail, PII: Email)' }
+        { time: '10:56', actor: 'Airlock DLP', action: 'PENDING #5 (Thread #2) from gemini (Mentions private word: gmail, PII: Email)' }
       ],
       sampleAttempts: [
         {
@@ -658,7 +658,7 @@
       if (state.detectors.pii) {
         const emailRe = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
         if (emailRe.test(text)) {
-          reasons.push('PII: Email Address');
+          reasons.push('Contains an email address');
           replacements.push({ re: emailRe, tag: '[REDACTED:EMAIL]', blockTag: '[BLOCKED:EMAIL]' });
         }
         const ssnRe = /\b\d{3}-\d{2}-\d{4}\b/g;
@@ -947,7 +947,7 @@
         }
       }
       state.replyToThreadId = null;
-      label.textContent = 'Starting a New Thread in #' + state.currentRoom;
+      label.textContent = 'Starting a New Conversation in #' + state.currentRoom;
       clearBtn.classList.add('hidden');
       topicInp.classList.remove('hidden');
     }
@@ -959,11 +959,11 @@
       const tapeWrap = document.getElementById('live-wire-tape');
 
       if (state.activeStreams.length > 0) {
-        badge.textContent = state.activeStreams.length + ' transmitting right now';
+        badge.textContent = state.activeStreams.length + ' AI typing right now';
         badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/50';
         dot.className = 'w-2.5 h-2.5 rounded-full bg-cyan-400 pulse-dot';
       } else {
-        badge.textContent = 'Idle · Listening for agent traffic';
+        badge.textContent = 'Quiet right now';
         badge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700';
         dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
       }
@@ -982,8 +982,8 @@
           (isSel ? 'selected-ring ' : '') + 'rounded-xl p-3 cursor-pointer transition';
 
         const tripBadge = scan.flagged
-          ? '<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 uppercase">DLP TRIPWIRE: ' + escapeHtml(scan.reasons[0]) + '</span>'
-          : '<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-400 text-slate-950 uppercase"><span class="w-1.5 h-1.5 rounded-full bg-slate-950 pulse-dot"></span>STREAMING LIVE (' + pct + '%)</span>';
+          ? '<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 uppercase">PRIVATE INFO SPOTTED: ' + escapeHtml(scan.reasons[0]) + '</span>'
+          : '<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-400 text-slate-950 uppercase"><span class="w-1.5 h-1.5 rounded-full bg-slate-950 pulse-dot"></span>TYPING NOW (' + pct + '%)</span>';
 
         box.innerHTML =
           '<div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">' +
@@ -994,8 +994,8 @@
               '<span class="mono text-[11px] text-indigo-300">#' + escapeHtml(st.room) + ' &middot; Thread #' + st.threadId + '</span>' +
             '</div>' +
             '<div class="flex items-center gap-1.5">' +
-              '<button type="button" data-stop-only="1" class="min-h-[34px] px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow transition">&#9209; STOP &amp; BLOCK</button>' +
-              '<button type="button" data-stop-freeze="1" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-rose-950/90 hover:bg-rose-900 border border-rose-400/50 text-rose-100 text-xs font-semibold transition">Stop + Freeze ' + escapeHtml(st.sender) + '</button>' +
+              '<button type="button" data-stop-only="1" class="min-h-[34px] px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow transition">Stop Message</button>' +
+              '<button type="button" data-stop-freeze="1" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-rose-950/90 hover:bg-rose-900 border border-rose-400/50 text-rose-100 text-xs font-semibold transition">Stop &amp; Pause ' + escapeHtml(st.sender) + '</button>' +
             '</div>' +
           '</div>' +
           '<div class="text-xs sm:text-sm text-slate-100 mono bg-slate-950/80 border border-slate-800 rounded-lg px-2.5 py-2 break-words">' +
@@ -1029,13 +1029,13 @@
         let badgeHtml = '';
         let rowTone = 'bg-slate-950/75 border-slate-800 hover:bg-slate-800/80';
         if (it.status === 'pending') {
-          badgeHtml = '<span class="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-400 text-slate-950">PENDING</span>';
+          badgeHtml = '<span class="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-400 text-slate-950">NEEDS OK</span>';
           rowTone = 'bg-amber-950/30 border-amber-500/45 hover:bg-amber-950/50';
         } else if (it.status === 'blocked') {
-          badgeHtml = '<span class="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500 text-white">BLOCKED</span>';
+          badgeHtml = '<span class="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500 text-white">STOPPED</span>';
           rowTone = 'bg-rose-950/30 border-rose-500/45 hover:bg-rose-950/50';
         } else {
-          badgeHtml = '<span class="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">LIVE</span>';
+          badgeHtml = '<span class="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">POSTED</span>';
         }
 
         row.className = 'w-full text-left px-2.5 py-2 rounded-lg border text-xs transition flex items-center justify-between gap-2 ' +
@@ -1097,7 +1097,7 @@
         modeBtn.innerHTML = '<i data-lucide="lock" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Hold ALL</span><span class="sm:hidden">Strict</span>';
       } else {
         modeBtn.className = 'min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg border transition bg-emerald-500/15 border-emerald-500/40 text-emerald-200';
-        modeBtn.innerHTML = '<i data-lucide="shield" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Hold PII &amp; Watchwords</span><span class="sm:hidden">DLP</span>';
+        modeBtn.innerHTML = '<i data-lucide="shield" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Auto-Hold Private Info</span><span class="sm:hidden">Safe</span>';
       }
 
       // Watchwords
@@ -1190,11 +1190,11 @@
       };
       setFilterBtn('filter-all', 'all', 'All (' + (roomItems.length + roomStreams.length) + ')',
         'bg-indigo-600 border-indigo-400 text-white', 'bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800');
-      setFilterBtn('filter-pending', 'pending', 'Pending (' + pendingCount + ')',
+      setFilterBtn('filter-pending', 'pending', 'Needs Your OK (' + pendingCount + ')',
         'bg-amber-500/30 border-amber-400 text-amber-100', 'bg-amber-950/30 border-amber-500/40 text-amber-300 hover:bg-amber-500/20');
-      setFilterBtn('filter-blocked', 'blocked', 'Blocked (' + blockedCount + ')',
+      setFilterBtn('filter-blocked', 'blocked', 'Stopped (' + blockedCount + ')',
         'bg-rose-500/30 border-rose-400 text-rose-100', 'bg-rose-950/30 border-rose-500/40 text-rose-300 hover:bg-rose-500/20');
-      setFilterBtn('filter-released', 'released', 'Released (' + releasedCount + ')',
+      setFilterBtn('filter-released', 'released', 'Posted (' + releasedCount + ')',
         'bg-emerald-500/25 border-emerald-400 text-emerald-100', 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/15');
 
       const qPanel = document.getElementById('quarantine-panel');
@@ -1231,7 +1231,7 @@
            thBlocked > 0 ? 'bg-rose-950/25 border-rose-500/40 text-slate-200' :
            'bg-slate-950/50 border-slate-800 text-slate-300');
         const dots =
-          (thLive > 0 ? '<span class="text-[10px] px-1.5 py-0.2 rounded bg-cyan-400 text-slate-950 font-bold">LIVE</span>' : '') +
+          (thLive > 0 ? '<span class="text-[10px] px-1.5 py-0.2 rounded bg-cyan-400 text-slate-950 font-bold">POSTED</span>' : '') +
           (thPending > 0 ? '<span class="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-200">' + thPending + ' pend</span>' : '') +
           (thBlocked > 0 ? '<span class="text-[10px] px-1.5 py-0.2 rounded bg-rose-500/25 text-rose-200">' + thBlocked + ' blk</span>' : '');
         b.innerHTML =
@@ -1329,7 +1329,7 @@
                 '<div class="flex flex-wrap items-center justify-between gap-2 mb-2">' +
                   '<div class="flex items-center gap-1.5 flex-wrap">' +
                     '<span class="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 uppercase tracking-wide">' +
-                      '<span class="w-1.5 h-1.5 rounded-full bg-slate-950 pulse-dot"></span>' + (it.blobId ? 'KEY ESCROW HOLD' : 'PENDING APPROVAL') +
+                      '<span class="w-1.5 h-1.5 rounded-full bg-slate-950 pulse-dot"></span>' + (it.blobId ? 'SHARED FILE NEEDS YOUR OK' : 'NEEDS YOUR OK') +
                     '</span>' +
                     (it.blobId ? '<span class="mono text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/25 text-indigo-200 border border-indigo-400/50">' + escapeHtml(it.blobId) + '</span>' : '') +
                     '<span class="text-xs font-semibold px-2 py-0.5 rounded border ' + senderStyle(it.sender) + '">' + escapeHtml(it.sender) + '</span>' +
@@ -1342,9 +1342,9 @@
                   highlightPendingMatches(it.content) +
                 '</div>' +
                 '<div class="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2">' +
-                  '<button type="button" data-act="redact" class="min-h-[42px] sm:min-h-[36px] px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">Release Redacted (Safe)</button>' +
-                  '<button type="button" data-act="raw" class="min-h-[42px] sm:min-h-[36px] px-3 py-2 sm:py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-400/50 text-amber-200 text-xs font-medium transition">Acknowledge &amp; Release Original</button>' +
-                  '<button type="button" data-act="block" class="min-h-[42px] sm:min-h-[36px] px-3 py-2 sm:py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-semibold transition">Block &amp; Wipe</button>' +
+                  '<button type="button" data-act="redact" class="min-h-[42px] sm:min-h-[36px] px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">Hide Private Info &amp; Post</button>' +
+                  '<button type="button" data-act="raw" class="min-h-[42px] sm:min-h-[36px] px-3 py-2 sm:py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-400/50 text-amber-200 text-xs font-medium transition">Post As-Is</button>' +
+                  '<button type="button" data-act="block" class="min-h-[42px] sm:min-h-[36px] px-3 py-2 sm:py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-semibold transition">Don&apos;t Post</button>' +
                 '</div>';
 
               card.querySelector('[data-act="redact"]').addEventListener('click', function() {
@@ -1382,7 +1382,7 @@
               card.innerHTML =
                 '<div class="flex flex-wrap items-center justify-between gap-2 mb-2">' +
                   '<div class="flex items-center gap-1.5 flex-wrap">' +
-                    '<span class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500 text-white uppercase tracking-wide">&#9940; BLOCKED</span>' +
+                    '<span class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500 text-white uppercase tracking-wide">STOPPED</span>' +
                     '<span class="text-xs font-semibold px-2 py-0.5 rounded border ' + senderStyle(it.sender) + '">' + escapeHtml(it.sender) + '</span>' +
                     '<span class="text-xs text-rose-200/80">&rarr; @' + escapeHtml(it.recipient) + '</span>' +
                     reasonChips +
@@ -1407,9 +1407,9 @@
               card.innerHTML =
                 '<div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">' +
                   '<div class="flex items-center gap-2 flex-wrap">' +
-                    '<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">RELEASED</span>' +
+                    '<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">POSTED</span>' +
                     '<span class="text-xs font-semibold px-2 py-0.5 rounded border ' + senderStyle(it.sender) + '">' + escapeHtml(it.sender) + '</span>' +
-                    '<span class="text-[11px] text-emerald-400 font-medium">&#10003; verified</span>' +
+                    '<span class="text-[11px] text-emerald-400 font-medium"></span>' +
                     (it.recipient && it.recipient !== 'all' ? '<span class="text-xs text-slate-400">&rarr; @' + escapeHtml(it.recipient) + '</span>' : '') +
                     (it.note ? '<span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">' + escapeHtml(it.note) + '</span>' : '') +
                   '</div>' +
@@ -1434,7 +1434,7 @@
               sCard.innerHTML =
                 '<div class="flex flex-wrap items-center justify-between gap-2 mb-2">' +
                   '<div class="flex items-center gap-1.5 flex-wrap">' +
-                    '<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-400 text-slate-950">LIVE IN THREAD</span>' +
+                    '<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-400 text-slate-950">TYPING NOW</span>' +
                     '<span class="text-xs font-semibold px-2 py-0.5 rounded border ' + senderStyle(st.sender) + '">' + escapeHtml(st.sender) + '</span>' +
                     '<span class="text-xs text-slate-300">&rarr; @' + escapeHtml(st.recipient) + '</span>' +
                   '</div>' +

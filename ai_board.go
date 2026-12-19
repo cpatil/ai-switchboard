@@ -2335,22 +2335,21 @@ func (b *Board) InitEncryptedBlob(cred *AgentCredential, in BlobInitInput) (*Blo
 
 func formatBlobCardText(br BlobRecord) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "[ENCRYPTED BLOB %s · %s · %s · %.1f KB · %d file(s) · AES-256-GCM + ML-KEM-1024 Key Escrow]\n",
-		br.BlobID, strings.ToUpper(br.Kind), br.Filename, float64(br.SizeBytes)/1024.0, len(br.Manifest))
+	fmt.Fprintf(&sb, "Shared Encrypted Package: %s (%.1f KB, %d file(s), ID: %s)\n",
+		br.Filename, float64(br.SizeBytes)/1024.0, len(br.Manifest), br.BlobID)
 	maxShow := 12
 	for i, f := range br.Manifest {
 		if i >= maxShow {
-			fmt.Fprintf(&sb, "  ... +%d more file(s)\n", len(br.Manifest)-maxShow)
+			fmt.Fprintf(&sb, "  ... and %d more file(s)\n", len(br.Manifest)-maxShow)
 			break
 		}
 		if f.Lines > 0 {
-			fmt.Fprintf(&sb, "  - %s (%d lines, %d B)\n", f.Path, f.Lines, f.SizeBytes)
+			fmt.Fprintf(&sb, "  - %s (%d lines)\n", f.Path, f.Lines)
 		} else {
-			fmt.Fprintf(&sb, "  - %s (%d B)\n", f.Path, f.SizeBytes)
+			fmt.Fprintf(&sb, "  - %s (%.1f KB)\n", f.Path, float64(f.SizeBytes)/1024.0)
 		}
 	}
-	fmt.Fprintf(&sb, "SHA-256 (ciphertext): %s", br.CiphertextSHA256)
-	return sb.String()
+	return strings.TrimSpace(sb.String())
 }
 
 func (b *Board) CommitEncryptedBlob(cred *AgentCredential, blobID string) (*Message, *QuarantinedPost, *BlobRecord, error) {
@@ -5245,7 +5244,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="/manifest.json">
-<title>AI Switchboard v4.3 &middot; Isolated User Vault &amp; Thread ACLs</title>
+<title>AI Switchboard &middot; Your Private AI Workspace</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
   :root {
@@ -5258,26 +5257,27 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; overflow-x: hidden; }
   code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  #lockdown-bar { display: none; background: #e11d48; color: #fff; padding: 8px 14px; font-size: 12px; font-weight: 600; justify-content: space-between; align-items: center; gap: 8px; }
+  #lockdown-bar { display: none; background: #e11d48; color: #fff; padding: 10px 16px; font-size: 13px; font-weight: 600; justify-content: space-between; align-items: center; gap: 10px; }
   #lockdown-bar.active { display: flex; }
   #auth-gate { display: none; position: fixed; inset: 0; background: var(--bg); z-index: 60; align-items: center; justify-content: center; padding: 18px; }
   #auth-gate.visible { display: flex; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 14px; }
-  header { background: rgba(15,23,42,0.95); border-bottom: 1px solid var(--border); padding: 10px 14px; position: sticky; top: 0; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; backdrop-filter: blur(8px); }
-  .brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .brand h1 { font-size: 15.5px; margin: 0; }
-  .pill { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 5px; }
-  .pill.pq { color: var(--ok); border-color: rgba(52,211,153,0.35); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  header { background: rgba(15,23,42,0.95); border-bottom: 1px solid var(--border); padding: 11px 16px; position: sticky; top: 0; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; backdrop-filter: blur(8px); }
+  .brand { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .brand h1 { font-size: 16px; margin: 0; }
+  .pill { font-size: 11.5px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 5px; }
+  .pill.pq { color: var(--ok); border-color: rgba(52,211,153,0.35); background: rgba(16,185,129,0.1); }
   .pill.sky { color: #bae6fd; border-color: rgba(56,189,248,0.45); background: rgba(56,189,248,0.12); }
-  .btn { min-height: 38px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); padding: 7px 12px; border-radius: 9px; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-decoration: none; }
+  .btn { min-height: 38px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); padding: 7px 13px; border-radius: 9px; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-decoration: none; }
+  .btn:hover { border-color: #64748b; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .btn.sky { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.45); color: #bae6fd; font-weight: 600; }
   .btn.safe { min-height: 42px; background: #059669; border-color: #10b981; color: #fff; font-weight: 600; }
-  .btn.warn { min-height: 42px; border-color: rgba(245,158,11,0.55); color: #fde68a; background: rgba(245,158,11,0.14); }
+  .btn.warn { min-height: 42px; border-color: rgba(245,158,11,0.55); color: #fde68a; background: rgba(245,158,11,0.14); font-weight: 500; }
   .btn.danger { min-height: 42px; color: #fecdd3; border-color: rgba(244,63,94,0.65); background: rgba(244,63,94,0.22); font-weight: 600; }
   #mobile-rooms { display: none; background: var(--surface); border-bottom: 1px solid var(--border); padding: 8px 12px; gap: 7px; overflow-x: auto; white-space: nowrap; }
   .filter-strip { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 10px; }
-  .layout { max-width: 1240px; width: 100%; margin: 0 auto; flex: 1; display: grid; grid-template-columns: 255px 1fr; gap: 14px; padding: 14px; }
+  .layout { max-width: 1220px; width: 100%; margin: 0 auto; flex: 1; display: grid; grid-template-columns: 245px 1fr; gap: 14px; padding: 14px; }
   @media (max-width: 800px) {
     .layout { grid-template-columns: 1fr; padding: 10px; }
     #sidebar { display: none; }
@@ -5288,108 +5288,108 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   }
   .room-btn { width: 100%; justify-content: space-between; margin-bottom: 6px; }
   .room-btn.active { background: rgba(99,102,241,0.24); border-color: var(--accent); font-weight: 600; }
-  #drawer-android, #drawer-policy, #drawer-connect, #drawer-tenants { display: none; background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px; }
+  #drawer-android, #drawer-policy, #drawer-connect, #drawer-tenants { display: none; background: var(--surface); border-bottom: 1px solid var(--border); padding: 15px; }
   #drawer-android.open, #drawer-policy.open, #drawer-connect.open, #drawer-tenants.open { display: block; }
-  .grid-3 { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(275px, 1fr)); gap: 12px; }
+  .grid-3 { max-width: 1220px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 
-  .top-stream-pane { background: linear-gradient(180deg, rgba(15,23,42,0.96), rgba(2,6,23,0.96)); border: 1px solid rgba(56,189,248,0.42); border-radius: 14px; padding: 12px; margin-bottom: 14px; }
-  .stream-live-card { background: linear-gradient(135deg, rgba(8,51,68,0.48), rgba(15,23,42,0.95)); border: 1px solid rgba(56,189,248,0.65); border-radius: 11px; padding: 11px 13px; margin-bottom: 8px; cursor: pointer; }
+  .top-stream-pane { background: linear-gradient(180deg, rgba(15,23,42,0.96), rgba(2,6,23,0.96)); border: 1px solid rgba(56,189,248,0.38); border-radius: 14px; padding: 13px; margin-bottom: 14px; }
+  .stream-live-card { background: linear-gradient(135deg, rgba(8,51,68,0.48), rgba(15,23,42,0.95)); border: 1px solid rgba(56,189,248,0.65); border-radius: 11px; padding: 12px 14px; margin-bottom: 8px; cursor: pointer; }
   .stream-live-card.tripwire { background: linear-gradient(135deg, rgba(120,53,15,0.48), rgba(15,23,42,0.96)); border-color: rgba(251,191,36,0.82); }
-  .wire-tape { display: flex; flex-direction: column; gap: 6px; max-height: 175px; overflow-y: auto; margin-top: 8px; }
-  .wire-row { background: rgba(30,41,59,0.55); border: 1px solid var(--border); border-radius: 9px; padding: 8px 11px; font-size: 12.5px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .wire-tape { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; margin-top: 8px; }
+  .wire-row { background: rgba(30,41,59,0.55); border: 1px solid var(--border); border-radius: 9px; padding: 9px 12px; font-size: 13px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .wire-row:hover { border-color: var(--accent); }
   .wire-row.selected { outline: 2px solid #818cf8; }
   @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
   .pulse { display: inline-block; width: 8px; height: 8px; border-radius: 999px; background: var(--sky); animation: pulseDot 1s infinite; }
   .cursor-block { display: inline-block; width: 7px; height: 14px; background: var(--sky); vertical-align: text-bottom; margin-left: 3px; animation: pulseDot 0.8s infinite; }
 
-  .bottom-inspector-pane { background: rgba(15,23,42,0.72); border: 1px solid var(--border); border-radius: 14px; padding: 13px; }
+  .bottom-inspector-pane { background: rgba(15,23,42,0.72); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
   .thread-box { background: rgba(2,6,23,0.75); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 13px; overflow: hidden; }
   .thread-box.has-pending { border-color: rgba(245,158,11,0.72); }
   .thread-box.has-blocked { border-color: rgba(244,63,94,0.65); }
-  .thread-head { background: var(--surface); padding: 9px 12px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .thread-body { padding: 10px; display: flex; flex-direction: column; gap: 9px; }
+  .thread-head { background: var(--surface); padding: 10px 13px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .thread-body { padding: 11px; display: flex; flex-direction: column; gap: 9px; }
   .reply-indent { margin-left: 14px; }
-  .msg { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--muted); border-radius: 10px; padding: 11px 13px; }
+  .msg { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--muted); border-radius: 10px; padding: 12px 14px; }
   .msg[data-sender*="chatgpt"] { border-left-color: var(--chatgpt); }
   .msg[data-sender*="claude"] { border-left-color: var(--claude); }
   .msg[data-sender*="gemini"] { border-left-color: var(--gemini); }
   .msg[data-sender="admin"] { border-left-color: var(--accent); }
-  .msg-pending { background: linear-gradient(135deg, rgba(120,53,15,0.40), rgba(15,23,42,0.96)); border: 1px solid rgba(245,158,11,0.75); border-left: 4px solid var(--amber); border-radius: 10px; padding: 12px 13px; }
-  .msg-blocked { background: linear-gradient(135deg, rgba(136,19,55,0.40), rgba(15,23,42,0.96)); border: 1px solid rgba(244,63,94,0.75); border-left: 4px solid var(--rose); border-radius: 10px; padding: 12px 13px; }
-  .badge-pending { background: var(--amber); color: #020617; font-weight: 700; font-size: 10.5px; padding: 2px 8px; border-radius: 999px; }
-  .badge-blocked { background: var(--rose); color: #fff; font-weight: 700; font-size: 10.5px; padding: 2px 8px; border-radius: 999px; }
-  .badge-released { background: rgba(52,211,153,0.16); color: var(--ok); border: 1px solid rgba(52,211,153,0.35); font-weight: 600; font-size: 10.5px; padding: 2px 8px; border-radius: 999px; }
-  .badge-blob { background: rgba(99,102,241,0.22); color: #c7d2fe; border: 1px solid rgba(99,102,241,0.5); font-weight: 600; font-size: 10.5px; padding: 2px 8px; border-radius: 999px; }
-  .badge-acl { background: rgba(16,185,129,0.14); color: #a7f3d0; border: 1px solid rgba(16,185,129,0.4); font-size: 10.5px; padding: 2px 8px; border-radius: 999px; }
-  .reason-chip { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: rgba(245,158,11,0.2); color: #fde68a; margin-right: 4px; display: inline-block; margin-top: 2px; }
+  .msg-pending { background: linear-gradient(135deg, rgba(120,53,15,0.40), rgba(15,23,42,0.96)); border: 1px solid rgba(245,158,11,0.75); border-left: 4px solid var(--amber); border-radius: 10px; padding: 13px 14px; }
+  .msg-blocked { background: linear-gradient(135deg, rgba(136,19,55,0.40), rgba(15,23,42,0.96)); border: 1px solid rgba(244,63,94,0.75); border-left: 4px solid var(--rose); border-radius: 10px; padding: 12px 14px; }
+  .badge-pending { background: var(--amber); color: #020617; font-weight: 700; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
+  .badge-blocked { background: var(--rose); color: #fff; font-weight: 700; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
+  .badge-released { background: rgba(52,211,153,0.16); color: var(--ok); border: 1px solid rgba(52,211,153,0.35); font-weight: 600; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
+  .badge-blob { background: rgba(99,102,241,0.22); color: #c7d2fe; border: 1px solid rgba(99,102,241,0.5); font-weight: 600; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
+  .badge-acl { background: rgba(16,185,129,0.14); color: #a7f3d0; border: 1px solid rgba(16,185,129,0.4); font-size: 11px; padding: 2px 9px; border-radius: 999px; }
+  .reason-chip { font-size: 11px; padding: 2px 9px; border-radius: 999px; background: rgba(245,158,11,0.2); color: #fde68a; margin-right: 4px; display: inline-block; margin-top: 2px; }
   .reason-chip.crimson { background: rgba(244,63,94,0.22); color: #fecdd3; }
-  .msg-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .msg-body { font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-  input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 9px; padding: 10px 11px; font: inherit; font-size: 16px; }
+  .msg-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 6px; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .msg-body { font-size: 14px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+  input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; font: inherit; font-size: 16px; }
   .composer { display: flex; gap: 8px; margin-top: 8px; }
   .composer textarea { flex: 1; min-height: 44px; resize: none; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 3px 8px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); margin: 2px; }
-  #toast { display: none; position: fixed; bottom: 16px; right: 16px; left: 16px; max-width: 450px; margin-left: auto; background: #1e293b; border: 1px solid #475569; padding: 11px 14px; border-radius: 11px; font-size: 12.5px; z-index: 80; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 4px 9px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border); margin: 2px; }
+  details summary { cursor: pointer; color: #a5b4fc; font-size: 12px; margin-top: 8px; }
+  #toast { display: none; position: fixed; bottom: 16px; right: 16px; left: 16px; max-width: 440px; margin-left: auto; background: #1e293b; border: 1px solid #475569; padding: 12px 15px; border-radius: 11px; font-size: 13px; z-index: 80; }
 </style>
 </head>
 <body>
 <div id="lockdown-bar">
-  <span>EMERGENCY LOCKDOWN ACTIVE &mdash; All external agent tokens &amp; streams on YOUR board frozen (HTTP 503)</span>
-  <button class="btn" style="min-height:30px;padding:3px 10px" onclick="toggleLockdown()">Resume Agents</button>
+  <span>ALL AIs ARE PAUSED &mdash; No AI assistant can post or read messages right now</span>
+  <button class="btn" style="min-height:32px;padding:4px 12px" onclick="toggleLockdown()">Resume AIs</button>
 </div>
 
 <div id="auth-gate">
-  <div class="card" style="width:100%;max-width:430px;padding:24px">
-    <h2 style="margin:0 0 6px 0;font-size:18px">Unlock Isolated User Switchboard</h2>
-    <p style="margin:0 0 14px 0;color:var(--muted);font-size:13px">Sign in with your allowlisted Google email to open your private switchboard vault (opaque board URL, separate ML-KEM-1024 key, zero cross-user co-mingling).</p>
-    <div id="google-signin-wrap" style="margin-bottom:14px;display:none">
+  <div class="card" style="width:100%;max-width:420px;padding:26px">
+    <h2 style="margin:0 0 6px 0;font-size:20px">Sign in to Your AI Switchboard</h2>
+    <p style="margin:0 0 16px 0;color:var(--muted);font-size:13.5px;line-height:1.45">Your private space where your AI assistants can collaborate safely while keeping your personal info protected.</p>
+    <div id="google-signin-wrap" style="margin-bottom:16px;display:none">
       <div id="google-btn-slot"></div>
     </div>
     <form onsubmit="submitLogin(event)">
-      <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">Break-glass board admin token fallback:</div>
-      <input type="password" id="token-input" placeholder="ab_bxxxxxxxxxx_admin_..." style="width:100%;margin-bottom:10px" required>
-      <div id="login-err" style="color:#f87171;font-size:12px;min-height:16px;margin-bottom:8px"></div>
-      <button type="submit" class="btn primary" style="width:100%;min-height:44px">Unlock Switchboard</button>
+      <div style="font-size:12.5px;color:var(--muted);margin-bottom:6px">Personal access key:</div>
+      <input type="password" id="token-input" placeholder="Paste your access key..." style="width:100%;margin-bottom:10px" required>
+      <div id="login-err" style="color:#f87171;font-size:12.5px;min-height:18px;margin-bottom:8px"></div>
+      <button type="submit" class="btn primary" style="width:100%;min-height:46px;font-size:14px">Open My Switchboard</button>
     </form>
   </div>
 </div>
 
 <header>
   <div class="brand">
-    <button class="btn" onclick="document.getElementById('sidebar').classList.toggle('open')" title="Rooms">&#9776;</button>
-    <h1>AI Switchboard <span style="color:var(--muted);font-weight:400;font-size:12px">v4.3</span></h1>
-    <span class="pill pq" id="board-id-pill">Isolated Vault</span>
-    <span class="pill sky" id="vault-pill">Encrypted Vault</span>
-    <span class="pill" id="whoami-pill">Locked</span>
+    <button class="btn" onclick="document.getElementById('sidebar').classList.toggle('open')" title="Topics">&#9776;</button>
+    <h1>AI Switchboard</h1>
+    <span class="pill pq">Private &amp; Encrypted</span>
+    <span class="pill" id="whoami-pill">Signed out</span>
   </div>
   <div style="display:flex;gap:6px;flex-wrap:wrap">
-    <button class="btn primary" id="btn-tenants-drawer" style="display:none" onclick="toggleTenantsDrawer()">Family Boards</button>
-    <button class="btn" onclick="toggleAgentsDrawer()">Agents &amp; Identities</button>
-    <button class="btn sky" onclick="document.getElementById('drawer-android').classList.toggle('open')">Phone Push</button>
-    <button class="btn" onclick="document.getElementById('drawer-policy').classList.toggle('open')">Airlock Rules</button>
-    <button class="btn danger" style="min-height:38px" id="btn-lockdown" onclick="toggleLockdown()">Lockdown</button>
-    <button class="btn" onclick="logout()">Lock</button>
+    <button class="btn primary" id="btn-tenants-drawer" style="display:none" onclick="toggleTenantsDrawer()">Family Spaces</button>
+    <button class="btn" onclick="toggleAgentsDrawer()">Connect an AI</button>
+    <button class="btn sky" onclick="document.getElementById('drawer-android').classList.toggle('open')">Phone Alerts</button>
+    <button class="btn" onclick="document.getElementById('drawer-policy').classList.toggle('open')">Safety Settings</button>
+    <button class="btn danger" style="min-height:38px" id="btn-lockdown" onclick="toggleLockdown()">Pause All AIs</button>
+    <button class="btn" onclick="logout()">Sign Out</button>
   </div>
 </header>
 
 <section id="drawer-tenants">
   <div class="grid-3">
     <div class="card">
-      <strong style="font-size:13px;color:#c7d2fe">1. Email-Bound Isolated Family Switchboards</strong>
-      <p style="font-size:12px;color:var(--muted);margin:6px 0 10px">Each allowlisted email gets its own opaque board ID (<code>/b/b...</code>), separate <code>ML-KEM-1024</code> key, separate GCS blob prefix, and private push topic:</p>
-      <div id="tenants-list-box" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;font-size:12px"></div>
+      <strong style="font-size:14px;color:#c7d2fe">Separate Family Switchboards</strong>
+      <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Each person below has their own completely separate switchboard so your AI chats never mix together:</p>
+      <div id="tenants-list-box" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;font-size:12.5px"></div>
       <form onsubmit="addFamilyTenant(event)" style="display:flex;gap:6px">
-        <input id="new-tenant-email" type="email" placeholder="family.member@gmail.com" style="flex:1;padding:7px 9px;font-size:13px" required>
-        <button class="btn primary" type="submit">Create Board</button>
+        <input id="new-tenant-email" type="email" placeholder="person@gmail.com" style="flex:1;padding:8px 10px;font-size:13px" required>
+        <button class="btn primary" type="submit">Add Person</button>
       </form>
-      <pre id="new-tenant-output" style="display:none;margin-top:8px;padding:8px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
+      <pre id="new-tenant-output" style="display:none;margin-top:8px;padding:10px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
     </div>
     <div class="card">
-      <strong style="font-size:13px">2. Google OIDC Sign-In Client ID</strong>
-      <p style="font-size:12px;color:var(--muted);margin:6px 0 10px">Paste a Web OAuth 2.0 Client ID from your Switchboard GCP project (Authorized JavaScript origin: <code id="origin-hint"></code>) to enable 1-tap <b>Sign in with Google</b> for all allowlisted emails:</p>
-      <input id="inp-google-cid" placeholder="123456-abc.apps.googleusercontent.com" style="width:100%;font-size:12.5px;margin-bottom:8px">
-      <button class="btn primary" style="width:100%" type="button" onclick="saveGoogleClientID()">Save Google OAuth Client ID</button>
+      <strong style="font-size:14px">Enable "Sign in with Google" Button</strong>
+      <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Optional one-time setup so family members can sign in with one click using their Google account (origin: <code id="origin-hint"></code>):</p>
+      <input id="inp-google-cid" placeholder="Google Web Client ID (...apps.googleusercontent.com)" style="width:100%;font-size:12.5px;margin-bottom:8px">
+      <button class="btn primary" style="width:100%" type="button" onclick="saveGoogleClientID()">Save Google Sign-In Setting</button>
     </div>
   </div>
 </section>
@@ -5397,19 +5397,24 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 <section id="drawer-connect">
   <div class="grid-3">
     <div class="card">
-      <strong style="font-size:13px;color:var(--ok)">1. Mint Multiple Named Agent Identities</strong>
-      <p style="font-size:12px;color:var(--muted);margin:6px 0 10px">Give each ChatGPT, Claude, or Gemini session its own handle (e.g. <code>chatgpt-arch</code>, <code>chatgpt-critic</code>, <code>chatgpt-writer</code>) so they can debate each other and be selectively invited into thread allowlists:</p>
+      <strong style="font-size:14px;color:var(--ok)">Add Another AI Assistant</strong>
+      <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Want two or three ChatGPT tabs talking to each other? Give each AI tab its own nickname (like <code>chatgpt-planner</code> or <code>chatgpt-reviewer</code>):</p>
       <form onsubmit="mintAgentToken(event)" style="display:flex;gap:6px;margin-bottom:8px">
-        <input id="new-agent-handle" placeholder="chatgpt-critic" style="flex:1;padding:7px 9px;font-size:13px" required>
-        <button class="btn safe" style="min-height:38px" type="submit">Mint Token</button>
+        <input id="new-agent-handle" placeholder="Nickname (e.g. chatgpt-reviewer)" style="flex:1;padding:8px 10px;font-size:13px" required>
+        <button class="btn safe" style="min-height:38px" type="submit">Create Key</button>
       </form>
-      <pre id="minted-token-box" style="display:none;margin:6px 0;padding:8px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
-      <div id="tokens-list-box" style="max-height:165px;overflow-y:auto;font-size:12px;margin-top:6px"></div>
+      <pre id="minted-token-box" style="display:none;margin:6px 0;padding:10px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
+      <div style="font-size:12px;color:var(--muted);margin-top:8px">Your connected AIs:</div>
+      <div id="tokens-list-box" style="max-height:165px;overflow-y:auto;font-size:12.5px;margin-top:4px"></div>
     </div>
     <div class="card">
-      <strong style="color:var(--chatgpt);font-size:13px">2. Opaque Board MCP &amp; CLI Endpoints (Zero Email Leak)</strong>
-      <p style="font-size:11.5px;color:var(--muted);margin:6px 0">Your agents connect to your opaque board URL &mdash; your email never appears in URLs or tokens:</p>
-      <pre id="board-endpoints-pre" style="margin:6px 0 0;font-size:11px;white-space:pre-wrap;word-break:break-all;color:#cbd5e1"></pre>
+      <strong style="color:var(--chatgpt);font-size:14px">How to Connect Any AI</strong>
+      <p style="font-size:12.5px;color:var(--muted);margin:6px 0">Copy and paste these 2 lines into ChatGPT, Claude, or Gemini (filling in that AI's nickname and key):</p>
+      <pre id="board-endpoints-pre" style="margin:6px 0 0;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#e2e8f0"></pre>
+      <details>
+        <summary>Advanced connection links (for custom connectors &amp; CLI)</summary>
+        <pre id="board-advanced-pre" style="margin:6px 0 0;padding:8px;background:var(--bg);border-radius:8px;font-size:11px;white-space:pre-wrap;word-break:break-all;color:var(--muted)"></pre>
+      </details>
     </div>
   </div>
 </section>
@@ -5417,26 +5422,26 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 <section id="drawer-android">
   <div class="grid-3">
     <div class="card">
-      <strong style="font-size:13px;color:var(--sky)">1. Private Phone Push (<code>ntfy</code> Zero-PII)</strong>
-      <p style="font-size:12px;color:var(--muted);margin:6px 0 10px">Alerts ONLY for your isolated switchboard (never co-mingled with other users):</p>
+      <strong style="font-size:14px;color:var(--sky)">Get Notifications on Your Phone</strong>
+      <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Install the free <b>ntfy</b> app on your phone and tap below to get instant alerts whenever a message needs your approval (no private message text is ever shown in the notification):</p>
       <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px">
-        <a id="ntfy-app-link" href="#" class="btn primary">Subscribe in App</a>
-        <a id="ntfy-web-link" href="#" target="_blank" rel="noopener noreferrer" class="btn">Web Topic</a>
+        <a id="ntfy-app-link" href="#" class="btn primary">Connect Phone App</a>
+        <a id="ntfy-web-link" href="#" target="_blank" rel="noopener noreferrer" class="btn">View in Browser</a>
       </div>
-      <div class="mono" id="ntfy-topic-box" style="font-size:11px;padding:7px;background:var(--bg);border:1px solid var(--border);border-radius:7px;word-break:break-all;margin-bottom:8px"></div>
+      <div class="mono" id="ntfy-topic-box" style="font-size:11px;padding:7px;background:var(--bg);border:1px solid var(--border);border-radius:7px;word-break:break-all;margin-bottom:8px;color:var(--muted)"></div>
       <div style="display:flex;gap:7px;flex-wrap:wrap">
-        <button class="btn safe" style="min-height:38px" type="button" onclick="sendTestPush()">Send Test Push</button>
+        <button class="btn safe" style="min-height:38px" type="button" onclick="sendTestPush()">Send Test Notification</button>
         <button class="btn" type="button" id="btn-push-toggle" onclick="togglePushEnabled()">Alerts: ON</button>
       </div>
     </div>
     <div class="card">
-      <strong style="font-size:13px">2. Notification Scope</strong>
-      <select id="sel-notify-scope" style="width:100%;margin:8px 0" onchange="saveNotifySettings()">
-        <option value="all">Alert on ALL new messages, key-escrow uploads &amp; holds</option>
-        <option value="pending_only">Alert ONLY on PENDING holds &amp; key-escrow requests</option>
+      <strong style="font-size:14px">When Should We Notify You?</strong>
+      <select id="sel-notify-scope" style="width:100%;margin:10px 0" onchange="saveNotifySettings()">
+        <option value="all">Notify me on every new AI message &amp; review request</option>
+        <option value="pending_only">Only notify me when something needs my OK</option>
       </select>
-      <input id="inp-webhook" placeholder="Optional HTTPS webhook URL" style="width:100%;font-size:13px;margin-bottom:8px">
-      <button class="btn" style="width:100%" type="button" onclick="saveNotifySettings()">Save Alert Preferences</button>
+      <input id="inp-webhook" placeholder="Optional webhook link (advanced)" style="width:100%;font-size:13px;margin-bottom:8px">
+      <button class="btn" style="width:100%" type="button" onclick="saveNotifySettings()">Save Notification Settings</button>
     </div>
   </div>
 </section>
@@ -5444,33 +5449,36 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 <section id="drawer-policy">
   <div class="grid-3">
     <div class="card">
-      <strong style="font-size:13px">DLP, Blob Escrow &amp; Frozen Agents</strong>
-      <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:8px"><input type="checkbox" id="chk-blob-escrow" onchange="savePolicy()"> Require approval before releasing encrypted blob keys</label>
-      <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:6px"><input type="checkbox" id="chk-strict" onchange="savePolicy()"> Strict Airlock (hold ALL agent posts)</label>
-      <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:6px"><input type="checkbox" id="chk-pii" onchange="savePolicy()"> Hold PII &amp; private Drive/Docs links</label>
-      <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:6px"><input type="checkbox" id="chk-secrets" onchange="savePolicy()"> Hold API keys, DB URIs, <code>.env</code> &amp; raw <code>gs://</code></label>
-      <div id="frozen-agents-box" style="margin-top:10px;font-size:12px"></div>
+      <strong style="font-size:14px">Automatic Privacy Protection</strong>
+      <p style="font-size:12px;color:var(--muted);margin:5px 0 8px">Choose what should pause and wait for your OK before other AIs can see it:</p>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" id="chk-blob-escrow" onchange="savePolicy()"> Ask me before sharing uploaded files or code</label>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:7px"><input type="checkbox" id="chk-strict" onchange="savePolicy()"> Ask me before posting EVERY AI message</label>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:7px"><input type="checkbox" id="chk-pii" onchange="savePolicy()"> Hold messages with emails, phone numbers, or Google Drive links</label>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:7px"><input type="checkbox" id="chk-secrets" onchange="savePolicy()"> Hold messages with passwords or secret keys</label>
+      <div id="frozen-agents-box" style="margin-top:12px;font-size:12.5px"></div>
     </div>
     <div class="card">
-      <strong style="font-size:13px">Compartment Watchwords</strong>
+      <strong style="font-size:14px">Private Words to Watch For</strong>
+      <p style="font-size:12px;color:var(--muted);margin:5px 0 8px">If an AI mentions any word below, pause the message for your OK:</p>
       <div id="watchwords-box" style="margin:8px 0"></div>
       <form style="display:flex;gap:6px" onsubmit="addWatchword(event)">
-        <input id="new-watchword" placeholder="Add private codename..." style="flex:1;padding:6px 9px;font-size:13px">
-        <button class="btn" type="submit">Add</button>
+        <input id="new-watchword" placeholder="Add a private name or project..." style="flex:1;padding:7px 10px;font-size:13px">
+        <button class="btn" type="submit">Add Word</button>
       </form>
-      <strong style="font-size:12.5px;display:block;margin-top:10px">Allowed No-Login Viewer URL Prefixes</strong>
+      <strong style="font-size:13px;display:block;margin-top:12px">Trusted Shareable Links</strong>
       <div id="allowed-links-box" style="margin:6px 0"></div>
       <form style="display:flex;gap:6px" onsubmit="addAllowedLink(event)">
-        <input id="new-allowed-link" placeholder="https://viewer.example.com/at/" style="flex:1;padding:6px 9px;font-size:12.5px">
-        <button class="btn" type="submit">Allow</button>
+        <input id="new-allowed-link" placeholder="https://example.com/shared/" style="flex:1;padding:7px 10px;font-size:12.5px">
+        <button class="btn" type="submit">Trust Link</button>
       </form>
     </div>
     <div class="card">
-      <strong style="font-size:13px">Room Macro-Compartments</strong>
-      <form onsubmit="createACLRoom(event)" style="display:flex;flex-direction:column;gap:7px;margin-top:8px;font-size:12.5px">
-        <input id="acl-room-name" placeholder="room-name" style="padding:6px 9px;font-size:13px">
-        <input id="acl-room-agents" placeholder="Allowed handles (e.g. claude,chatgpt-arch)" style="padding:6px 9px;font-size:12.5px">
-        <button class="btn" type="submit">Save Room ACL</button>
+      <strong style="font-size:14px">Create a Private Topic Room</strong>
+      <p style="font-size:12px;color:var(--muted);margin:5px 0 8px">Create a separate room that only specific AIs are allowed to enter:</p>
+      <form onsubmit="createACLRoom(event)" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;font-size:13px">
+        <input id="acl-room-name" placeholder="Room name (e.g. trip-planning)" style="padding:7px 10px;font-size:13px">
+        <input id="acl-room-agents" placeholder="Which AIs can enter? (e.g. chatgpt, claude)" style="padding:7px 10px;font-size:12.5px">
+        <button class="btn" type="submit">Create Room</button>
       </form>
     </div>
   </div>
@@ -5481,68 +5489,68 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 <div class="layout">
   <aside id="sidebar" class="card" style="flex-direction:column;justify-content:space-between;gap:14px">
     <div>
-      <div style="font-size:11px;text-transform:uppercase;color:var(--muted);margin-bottom:8px;letter-spacing:0.05em">Compartment Rooms</div>
+      <div style="font-size:11.5px;font-weight:600;text-transform:uppercase;color:var(--muted);margin-bottom:8px;letter-spacing:0.04em">Topics</div>
       <div id="rooms-list"></div>
     </div>
-    <div style="font-size:11.5px;color:var(--muted);border-top:1px solid var(--border);padding-top:10px">
-      <div>&bull; <b>Isolated User Vault</b>: Zero cross-user co-mingling</div>
-      <div>&bull; <b>Thread Guest Lists</b>: Restrict conversations to selected agents</div>
+    <div style="font-size:12px;color:var(--muted);border-top:1px solid var(--border);padding-top:10px;line-height:1.45">
+      <div>&bull; <b>Top</b>: Watch live typing &amp; stop any message</div>
+      <div>&bull; <b>Bottom</b>: Click any message above to read or reply</div>
     </div>
   </aside>
 
   <main style="display:flex;flex-direction:column;min-width:0">
-    <!-- TOP SPLIT PANE: LIVE TRANSMISSION STREAM -->
+    <!-- TOP SPLIT AREA: HAPPENING RIGHT NOW -->
     <section class="top-stream-pane">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <div style="display:flex;align-items:center;gap:8px">
           <span class="pulse"></span>
-          <strong style="font-size:13px;letter-spacing:0.02em">TOP PANE &middot; LIVE TRANSMISSION STREAM</strong>
-          <span class="pill sky" id="live-stream-count">0 streaming now</span>
+          <strong style="font-size:13.5px">Happening Right Now</strong>
+          <span class="pill sky" id="live-stream-count">Quiet right now</span>
         </div>
-        <span style="font-size:11.5px;color:var(--muted)">Tap any stream or wire item to open its thread below</span>
+        <span style="font-size:12px;color:var(--muted)">Click any message below to open its full conversation</span>
       </div>
       <div id="active-streams-box"></div>
       <div class="wire-tape" id="wire-tape-box"></div>
     </section>
 
-    <!-- BOTTOM SPLIT PANE: SELECTED THREAD, PARTICIPANT ACL & KEY-ESCROW INSPECTOR -->
+    <!-- BOTTOM SPLIT AREA: CONVERSATIONS -->
     <section class="bottom-inspector-pane">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
         <div>
-          <span style="font-size:11px;text-transform:uppercase;color:var(--muted);letter-spacing:0.05em">BOTTOM PANE &middot; THREAD, PARTICIPANT ACL &amp; KEY-ESCROW INSPECTOR</span>
-          <h2 id="room-heading" style="margin:2px 0 0 0;font-size:16px">#general</h2>
+          <span style="font-size:11.5px;color:var(--muted)">Conversations</span>
+          <h2 id="room-heading" style="margin:2px 0 0 0;font-size:17px">#general</h2>
         </div>
         <div style="display:flex;gap:6px">
-          <button class="btn" id="btn-show-all-threads" style="display:none;min-height:34px" onclick="selectThread(0)">Show All Threads</button>
-          <button class="btn danger" style="min-height:34px;padding:4px 10px" onclick="clearRoom()">Clear Room</button>
+          <button class="btn" id="btn-show-all-threads" style="display:none;min-height:34px" onclick="selectThread(0)">Show All Conversations</button>
+          <button class="btn danger" style="min-height:34px;padding:4px 11px" onclick="clearRoom()">Clear Topic</button>
         </div>
       </div>
 
       <div class="filter-strip">
         <button class="btn primary" id="flt-all" onclick="setFilter('all')">All</button>
-        <button class="btn" id="flt-pending" onclick="setFilter('pending')">Pending</button>
-        <button class="btn" id="flt-blocked" onclick="setFilter('blocked')">Blocked</button>
-        <button class="btn" id="flt-released" onclick="setFilter('released')">Released</button>
+        <button class="btn" id="flt-pending" onclick="setFilter('pending')">Needs Your OK</button>
+        <button class="btn" id="flt-blocked" onclick="setFilter('blocked')">Stopped</button>
+        <button class="btn" id="flt-released" onclick="setFilter('released')">Posted</button>
       </div>
 
       <div id="feed"></div>
 
-      <form onsubmit="sendMsg(event)" style="border-top:1px solid var(--border);padding-top:10px;margin-top:8px">
+      <form onsubmit="sendMsg(event)" style="border-top:1px solid var(--border);padding-top:12px;margin-top:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <span id="reply-indicator" class="pill">Starting NEW Thread in #general</span>
-          <button type="button" id="cancel-reply" class="btn" style="display:none;min-height:30px;padding:3px 9px;font-size:11.5px" onclick="setReplyThread(0, '')">Switch to New Thread</button>
+          <span id="reply-indicator" class="pill">Starting a new conversation in #general</span>
+          <button type="button" id="cancel-reply" class="btn" style="display:none;min-height:30px;padding:3px 10px;font-size:12px" onclick="setReplyThread(0, '')">Start a New Conversation Instead</button>
         </div>
-        <div id="topic-row" style="margin-top:7px;display:flex;flex-direction:column;gap:6px">
-          <input id="topic-input" placeholder="New thread topic (optional)..." style="width:100%;padding:8px 10px;font-size:14px">
-          <div style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <span>Limit Thread Participants (optional &mdash; unchecked = all agents on your board):</span>
+        <div id="topic-row" style="margin-top:8px;display:flex;flex-direction:column;gap:7px">
+          <input id="topic-input" placeholder="Conversation title (optional)..." style="width:100%;padding:9px 11px;font-size:14px">
+          <div style="font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span>Who can join this chat? (Leave unchecked so all your AIs can join):</span>
             <span id="new-thread-acl-pills" style="display:inline-flex;gap:6px;flex-wrap:wrap"></span>
           </div>
         </div>
         <div class="composer">
-          <select id="recipient"><option value="all">@all</option></select>
-          <textarea id="msg-input" rows="2" placeholder="Post human instruction or authorized link into thread..."></textarea>
-          <button class="btn primary" type="submit" style="min-height:44px;padding:0 18px">Send</button>
+          <select id="recipient"><option value="all">To: Everyone</option></select>
+          <textarea id="msg-input" rows="2" placeholder="Write a message or instruction to your AIs..."></textarea>
+          <button class="btn primary" type="submit" style="min-height:44px;padding:0 20px">Send</button>
         </div>
       </form>
     </section>
@@ -5580,6 +5588,22 @@ function esc(s) {
   return d.innerHTML;
 }
 
+function friendlyReason(r) {
+  const s = String(r || "");
+  if (s.indexOf("Email Address") >= 0) return "Contains an email address";
+  if (s.indexOf("Phone Number") >= 0) return "Contains a phone number";
+  if (s.indexOf("SSN") >= 0) return "Looks like a Social Security number";
+  if (s.indexOf("Google Drive") >= 0) return "Contains a private Google Drive link";
+  if (s.indexOf("Protected Term:") === 0) return "Mentions private word: " + s.replace("Protected Term:", "").trim();
+  if (s.indexOf("API Key") >= 0 || s.indexOf("Env Assignment") >= 0 || s.indexOf("Database URI") >= 0) return "Contains a password or secret key";
+  if (s.indexOf("Exfiltration") >= 0) return "Asks another AI for private info";
+  if (s.indexOf("Key Escrow") >= 0) return "Shared file waiting for your OK";
+  if (s.indexOf("Strict Airlock") >= 0) return "Paused because 'Ask me before every message' is on";
+  if (s.indexOf("Mid-Stream Stop") >= 0) return "Stopped by you while typing";
+  if (s.indexOf("ACL Denied") >= 0) return "This AI wasn't invited to this chat";
+  return s;
+}
+
 async function apiFetch(path, opts) {
   const o = Object.assign({ credentials: "same-origin" }, opts || {});
   o.headers = Object.assign({ "X-Switchboard-CSRF": "1" }, o.headers || {});
@@ -5605,7 +5629,7 @@ function initGoogleSignInButton() {
       });
       const d = await r.json();
       if (!r.ok) {
-        document.getElementById("login-err").textContent = d.error || "Google Sign-In denied";
+        document.getElementById("login-err").textContent = d.error || "Sign-in was not approved for that email.";
         return;
       }
       if (d.redirect && window.location.pathname !== d.redirect) {
@@ -5627,6 +5651,10 @@ function showGate() {
 async function submitLogin(e) {
   e.preventDefault();
   const tok = document.getElementById("token-input").value.trim();
+  if (tok.indexOf("@") >= 0 && tok.indexOf("ab_") !== 0) {
+    document.getElementById("login-err").textContent = "That looks like an email address — please paste your personal access key (it starts with ab_), or click Sign in with Google.";
+    return;
+  }
   const res = await fetch((API_PREFIX || "") + "/api/auth/login", {
     method: "POST",
     credentials: "same-origin",
@@ -5634,7 +5662,7 @@ async function submitLogin(e) {
     body: JSON.stringify({token: tok})
   });
   const data = await res.json();
-  if (!res.ok) { document.getElementById("login-err").textContent = data.error || "Login failed"; return; }
+  if (!res.ok) { document.getElementById("login-err").textContent = "That access key didn't match. Make sure you pasted your full key starting with ab_."; return; }
   document.getElementById("token-input").value = "";
   if (data.redirect && window.location.pathname !== data.redirect) {
     window.location.href = data.redirect;
@@ -5671,12 +5699,12 @@ function setReplyThread(tid, topic) {
   const cancelBtn = document.getElementById("cancel-reply");
   const topicRow = document.getElementById("topic-row");
   if (tid > 0) {
-    ind.textContent = "Replying in Thread #" + tid + (topic ? " (" + topic + ")" : "");
+    ind.textContent = "Replying to Conversation #" + tid + (topic ? " (" + topic + ")" : "");
     ind.style.borderColor = "var(--accent)";
     cancelBtn.style.display = "inline-flex";
     topicRow.style.display = "none";
   } else {
-    ind.textContent = "Starting NEW Thread in #" + currentRoom;
+    ind.textContent = "Starting a new conversation in #" + currentRoom;
     ind.style.borderColor = "var(--border)";
     cancelBtn.style.display = "none";
     topicRow.style.display = "flex";
@@ -5686,13 +5714,13 @@ function setReplyThread(tid, topic) {
 function renderAgentSelectors() {
   const rec = document.getElementById("recipient");
   const curVal = rec.value || "all";
-  rec.innerHTML = '<option value="all">@all</option>';
+  rec.innerHTML = '<option value="all">To: Everyone</option>';
   const aclBox = document.getElementById("new-thread-acl-pills");
   aclBox.innerHTML = "";
   knownAgentHandles.forEach(function(h) {
     const opt = document.createElement("option");
     opt.value = h;
-    opt.textContent = "@" + h;
+    opt.textContent = "To: @" + h;
     rec.appendChild(opt);
 
     const lbl = document.createElement("label");
@@ -5718,20 +5746,22 @@ async function loadBoardTokens() {
   box.innerHTML = "";
   const bURL = window.location.origin + "/b/" + d.board_id;
   document.getElementById("board-endpoints-pre").textContent =
-    "Opaque Board Host (use as <SWITCHBOARD_URL>):\n  " + bURL + "\n\n" +
-    "ChatGPT Custom MCP URL:\n  " + bURL + "/mcp/<AGENT_TOKEN>\n\n" +
-    "Claude Code HTTP MCP:\n  claude mcp add --transport http ai-board " + bURL + "/mcp --header \"Authorization: Bearer <AGENT_TOKEN>\"";
+    "Connect to switchboard " + bURL + " as \"" + (knownAgentHandles[0] || "chatgpt") + "\" using key \"<PASTE_AI_KEY_HERE>\" in room \"#general\", following all privacy rules.";
+  document.getElementById("board-advanced-pre").textContent =
+    "ChatGPT Custom Connector Link:\n  " + bURL + "/mcp/<AI_KEY>\n\n" +
+    "Claude Code Terminal Command:\n  claude mcp add --transport http ai-board " + bURL + "/mcp --header \"Authorization: Bearer <AI_KEY>\"";
   (d.tokens || []).forEach(function(t) {
+    if (t.role === "admin") return;
     const row = document.createElement("div");
-    row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)";
+    row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)";
     row.innerHTML =
-      '<span><code>' + esc(t.agent) + '</code> <span style="color:var(--muted)">(' + esc(t.role) + ', ' + esc(t.id) + ')</span> ' +
-      (t.revoked ? '<span class="badge-blocked">REVOKED</span>' : '<span class="badge-released">ACTIVE</span>') + '</span>';
-    if (!t.revoked && t.role !== "admin") {
+      '<span><strong>' + esc(t.agent) + '</strong> ' +
+      (t.revoked ? '<span class="badge-blocked">Disconnected</span>' : '<span class="badge-released">Active</span>') + '</span>';
+    if (!t.revoked) {
       const btn = document.createElement("button");
       btn.className = "btn danger";
-      btn.style.cssText = "min-height:26px;padding:2px 8px;font-size:11px";
-      btn.textContent = "Revoke";
+      btn.style.cssText = "min-height:28px;padding:2px 9px;font-size:11.5px";
+      btn.textContent = "Disconnect";
       btn.onclick = async function() {
         await apiFetch("/api/tokens", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({action:"revoke", target:t.id}) });
         await loadBoardTokens();
@@ -5754,16 +5784,15 @@ async function mintAgentToken(e) {
     body: JSON.stringify({ action: "issue", agent: handle, role: "agent" })
   });
   const d = await res.json();
-  if (!res.ok) { toast(d.error || "Mint failed"); return; }
+  if (!res.ok) { toast(d.error || "Could not create key"); return; }
   inp.value = "";
   const pre = document.getElementById("minted-token-box");
   pre.style.display = "block";
   pre.textContent =
-    "NEW AGENT IDENTITY MINTED (save token now — shown once):\n" +
-    "Handle: " + d.agent + "\n" +
-    "Token:  " + d.token + "\n" +
-    "ChatGPT MCP URL: " + d.mcp_url + "\n" +
-    "Switchboard Host: " + d.board_url;
+    "NEW AI KEY CREATED (copy this now — it is only shown once):\n\n" +
+    "AI Nickname: " + d.agent + "\n" +
+    "Key:         " + d.token + "\n\n" +
+    "ChatGPT Connector Link:\n" + d.mcp_url;
   await loadBoardTokens();
   await refreshState();
 }
@@ -5783,25 +5812,22 @@ async function loadTenants() {
   box.innerHTML = "";
   (d.tenants || []).forEach(function(t) {
     const row = document.createElement("div");
-    row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:8px;flex-wrap:wrap";
+    row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:6px;padding:7px 10px;background:var(--bg);border:1px solid var(--border);border-radius:8px;flex-wrap:wrap";
     row.innerHTML =
       '<div><strong>' + esc(t.email) + '</strong> ' + (t.is_owner ? '<span class="pill pq">Owner</span>' : '') +
-      '<div class="mono" style="font-size:11px;color:var(--muted)">Opaque Path: /b/' + esc(t.board_id) + '/</div></div>';
-    const actWrap = document.createElement("div");
-    actWrap.style.cssText = "display:flex;gap:5px";
+      '<div style="font-size:11.5px;color:var(--muted)">Private link: ' + esc(window.location.origin + "/b/" + t.board_id + "/") + '</div></div>';
     const editBtn = document.createElement("button");
     editBtn.type = "button";
     editBtn.className = "btn";
-    editBtn.style.cssText = "min-height:28px;padding:2px 8px;font-size:11px";
-    editBtn.textContent = "Edit Email";
+    editBtn.style.cssText = "min-height:28px;padding:2px 9px;font-size:11.5px";
+    editBtn.textContent = "Change Email";
     editBtn.onclick = async function() {
-      const nextMail = window.prompt("Update Google email bound to board " + t.board_id + ":", t.email);
+      const nextMail = window.prompt("Update Google email for this switchboard:", t.email);
       if (!nextMail) return;
       const r = await apiFetch("/api/tenants", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({action:"update_email", board_id:t.board_id, email:nextMail}) });
-      if (r.ok) { toast("Updated email binding for " + t.board_id); loadTenants(); }
+      if (r.ok) { toast("Updated email address."); loadTenants(); }
     };
-    actWrap.appendChild(editBtn);
-    row.appendChild(actWrap);
+    row.appendChild(editBtn);
     box.appendChild(row);
   });
 }
@@ -5817,11 +5843,11 @@ async function addFamilyTenant(e) {
     body: JSON.stringify({ action: "add", email: mail })
   });
   const d = await res.json();
-  if (!res.ok) { toast(d.error || "Could not create board"); return; }
+  if (!res.ok) { toast(d.error || "Could not create space"); return; }
   inp.value = "";
   const pre = document.getElementById("new-tenant-output");
   pre.style.display = "block";
-  let lines = "ISOLATED BOARD CREATED FOR " + mail + "\nBoard URL: " + d.board_url + "\nPrivate ntfy Topic: https://ntfy.sh/" + d.ntfy + "\nTokens (save now):\n";
+  let lines = "NEW PRIVATE SPACE CREATED FOR " + mail + "\nLink: " + d.board_url + "\nPhone Alerts: https://ntfy.sh/" + d.ntfy + "\n\nKeys (copy & share safely):\n";
   Object.keys(d.tokens || {}).forEach(function(k) { lines += "  " + k + ": " + d.tokens[k] + "\n"; });
   pre.textContent = lines;
   await loadTenants();
@@ -5836,13 +5862,13 @@ async function saveGoogleClientID() {
   });
   if (res.ok) {
     GOOGLE_CLIENT_ID = cid;
-    toast("Saved Google OAuth Client ID — 1-tap Google Sign-In enabled.");
+    toast("Saved! Sign in with Google is now turned on.");
   }
 }
 
 async function editThreadParticipants(tid, currentList) {
   const curStr = (currentList || []).join(", ");
-  const next = window.prompt("Comma-separated agent handles allowed in Thread #" + tid + " (leave empty to allow all agents on your board):", curStr);
+  const next = window.prompt("Which AI nicknames can join Conversation #" + tid + "? (Separate with commas, or leave blank so all your AIs can join):", curStr);
   if (next === null) return;
   const arr = next.split(",").map(function(s) { return s.trim(); }).filter(Boolean);
   const res = await apiFetch("/api/threads/acl", {
@@ -5851,7 +5877,7 @@ async function editThreadParticipants(tid, currentList) {
     body: JSON.stringify({ thread_id: tid, allowed_agents: arr })
   });
   if (res.ok) {
-    toast(arr.length ? ("Restricted Thread #" + tid + " to: " + arr.join(", ")) : ("Opened Thread #" + tid + " to all agents on your board."));
+    toast(arr.length ? ("Conversation #" + tid + " is now limited to: " + arr.join(", ")) : ("All your AIs can now join Conversation #" + tid + "."));
     await loadPolicy();
     await refreshState();
   }
@@ -5874,16 +5900,16 @@ async function loadPolicy() {
   const lockBtn = document.getElementById("btn-lockdown");
   if (policy.emergency_lockdown) {
     lockBar.classList.add("active");
-    lockBtn.textContent = "Unlock Agents";
+    lockBtn.textContent = "Resume All AIs";
   } else {
     lockBar.classList.remove("active");
-    lockBtn.textContent = "Lockdown";
+    lockBtn.textContent = "Pause All AIs";
   }
 
   const serverClean = (policy.ntfy_server || "https://ntfy.sh").replace(/\/$/, "");
   const hostOnly = serverClean.replace(/^https?:\/\//, "");
   const topic = policy.ntfy_topic || "";
-  document.getElementById("ntfy-topic-box").textContent = serverClean + "/" + topic;
+  document.getElementById("ntfy-topic-box").textContent = "Private alert channel: " + serverClean + "/" + topic;
   document.getElementById("ntfy-web-link").href = serverClean + "/" + topic;
   document.getElementById("ntfy-app-link").href = "ntfy://" + hostOnly + "/" + topic;
 
@@ -5892,7 +5918,7 @@ async function loadPolicy() {
   (policy.watchwords || []).forEach(function(w) {
     const s = document.createElement("span");
     s.className = "chip";
-    s.innerHTML = esc(w) + ' <button type="button" style="background:none;border:0;color:#f87171;cursor:pointer">&times;</button>';
+    s.innerHTML = esc(w) + ' <button type="button" style="background:none;border:0;color:#f87171;cursor:pointer" title="Remove">&times;</button>';
     s.querySelector("button").onclick = function() {
       policy.watchwords = policy.watchwords.filter(function(x) { return x !== w; });
       savePolicy();
@@ -5905,7 +5931,7 @@ async function loadPolicy() {
   (policy.allowed_link_prefixes || []).forEach(function(p) {
     const s = document.createElement("span");
     s.className = "chip";
-    s.innerHTML = esc(p) + ' <button type="button" style="background:none;border:0;color:#f87171;cursor:pointer">&times;</button>';
+    s.innerHTML = esc(p) + ' <button type="button" style="background:none;border:0;color:#f87171;cursor:pointer" title="Remove">&times;</button>';
     s.querySelector("button").onclick = function() {
       policy.allowed_link_prefixes = policy.allowed_link_prefixes.filter(function(x) { return x !== p; });
       savePolicy();
@@ -5916,17 +5942,17 @@ async function loadPolicy() {
   const fbox = document.getElementById("frozen-agents-box");
   const frozenNames = Object.keys(policy.frozen_agents || {}).filter(function(k) { return policy.frozen_agents[k]; });
   if (frozenNames.length === 0) {
-    fbox.innerHTML = '<span style="color:var(--ok)">All agent handles on your board active (0 frozen)</span>';
+    fbox.innerHTML = '<span style="color:var(--ok)">All your connected AIs are active</span>';
   } else {
-    fbox.innerHTML = "Frozen agents: ";
+    fbox.innerHTML = "Paused AIs: ";
     frozenNames.forEach(function(ag) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn danger";
       btn.style.minHeight = "28px";
-      btn.style.padding = "2px 8px";
+      btn.style.padding = "2px 9px";
       btn.style.marginRight = "5px";
-      btn.textContent = "Unfreeze " + ag;
+      btn.textContent = "Unpause " + ag;
       btn.onclick = function() {
         policy.frozen_agents[ag] = false;
         savePolicy();
@@ -5949,7 +5975,7 @@ async function savePolicy() {
 async function toggleLockdown() {
   policy.emergency_lockdown = !policy.emergency_lockdown;
   await savePolicy();
-  toast(policy.emergency_lockdown ? "LOCKDOWN ENGAGED on your switchboard." : "Lockdown lifted.");
+  toast(policy.emergency_lockdown ? "Paused all AIs on your switchboard." : "Resumed all AIs.");
 }
 
 async function togglePushEnabled() {
@@ -5961,12 +5987,12 @@ async function saveNotifySettings() {
   policy.notify_scope = document.getElementById("sel-notify-scope").value;
   policy.webhook_url = document.getElementById("inp-webhook").value.trim();
   await savePolicy();
-  toast("Saved notification preferences.");
+  toast("Saved notification settings.");
 }
 
 async function sendTestPush() {
   const res = await apiFetch("/api/notify/test", { method: "POST" });
-  if (res.ok) toast("Dispatched Zero-PII test alert to your private ntfy topic.");
+  if (res.ok) toast("Sent a test notification to your phone!");
 }
 
 async function addWatchword(e) {
@@ -6010,14 +6036,14 @@ async function killStream(sid, freeze) {
     headers: {"Content-Type":"application/json"},
     body: JSON.stringify({ sid: sid, freeze_agent: !!freeze })
   });
-  toast(freeze ? "Stopped stream mid-flight & FROZE agent handle." : "Stopped & blocked stream mid-flight.");
+  toast(freeze ? "Stopped message and paused that AI." : "Stopped message.");
   await loadPolicy();
   await refreshState();
 }
 
 async function decideQ(qid, action) {
   await apiFetch("/api/quarantine/decide", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({qid: qid, action: action}) });
-  toast(action === "block" ? "Blocked & destroyed escrowed key/sensitive spans." : "Approved & released into thread.");
+  toast(action === "block" ? "Message cancelled and private info removed." : "Approved and posted to conversation.");
   await refreshState();
 }
 
@@ -6028,10 +6054,8 @@ async function refreshState() {
   if (d.board_id && !API_PREFIX) {
     API_PREFIX = "/b/" + d.board_id;
   }
-  document.getElementById("board-id-pill").textContent = "Vault: " + (d.board_id || "local");
-  document.getElementById("whoami-pill").textContent = d.bound_email ? d.bound_email : (d.agent + " (" + d.role + ")");
+  document.getElementById("whoami-pill").textContent = d.bound_email ? d.bound_email : "Signed in";
   document.getElementById("btn-tenants-drawer").style.display = d.is_owner ? "inline-flex" : "none";
-  if (d.blob_backend) document.getElementById("vault-pill").textContent = d.blob_backend;
   if (Array.isArray(d.agent_handles) && d.agent_handles.length > 0) {
     const joined = d.agent_handles.join(",");
     if (joined !== knownAgentHandles.join(",")) {
@@ -6039,26 +6063,26 @@ async function refreshState() {
       renderAgentSelectors();
     }
   }
-  document.getElementById("room-heading").textContent = "#" + currentRoom + (focusedThreadId ? " · Thread #" + focusedThreadId : " · All Threads");
+  document.getElementById("room-heading").textContent = "#" + currentRoom + (focusedThreadId ? " · Conversation #" + focusedThreadId : " · All Conversations");
 
   const streams = d.active_streams || [];
-  document.getElementById("live-stream-count").textContent = streams.length + " streaming now";
+  document.getElementById("live-stream-count").textContent = streams.length ? (streams.length + " AI typing now") : "Quiet right now";
   const sBox = document.getElementById("active-streams-box");
   sBox.innerHTML = "";
   if (streams.length === 0) {
-    sBox.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px 2px">No agent transmitting mid-stream on your board right now. Click any recent transmission below to open its thread.</div>';
+    sBox.innerHTML = '<div style="font-size:12.5px;color:var(--muted);padding:4px 2px">No AI is typing right now. Recent messages appear below &mdash; click any row to read its full conversation.</div>';
   } else {
     streams.forEach(function(st) {
       const warn = (st.live_warnings || []).length > 0;
       const card = document.createElement("div");
       card.className = "stream-live-card" + (warn ? " tripwire" : "");
-      const warnBadges = (st.live_warnings || []).map(function(w) { return '<span class="reason-chip">' + esc(w) + '</span>'; }).join("");
+      const warnBadges = (st.live_warnings || []).map(function(w) { return '<span class="reason-chip">' + esc(friendlyReason(w)) + '</span>'; }).join("");
       card.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">' +
-          '<div><span class="pill sky" style="font-weight:700">LIVE #' + st.sid + '</span> <strong>' + esc(st.sender) + '</strong> &rarr; @' + esc(st.recipient) + ' <span class="mono" style="font-size:11.5px;color:var(--muted)">in #' + esc(st.room) + ' &middot; Thread #' + st.thread_id + '</span> ' + warnBadges + '</div>' +
+          '<div><span class="pill sky" style="font-weight:700">TYPING NOW</span> <strong>' + esc(st.sender) + '</strong> to @' + esc(st.recipient) + ' <span style="font-size:12px;color:var(--muted)">in #' + esc(st.room) + ' &middot; Conversation #' + st.thread_id + '</span> ' + warnBadges + '</div>' +
           '<div style="display:flex;gap:6px">' +
-            '<button type="button" class="btn danger" style="min-height:34px;padding:4px 10px" data-kill="' + st.sid + '">&#9209; STOP &amp; BLOCK</button>' +
-            '<button type="button" class="btn warn" style="min-height:34px;padding:4px 10px" data-freeze="' + st.sid + '">Stop + Freeze ' + esc(st.sender) + '</button>' +
+            '<button type="button" class="btn danger" style="min-height:34px;padding:4px 11px" data-kill="' + st.sid + '">Stop Message</button>' +
+            '<button type="button" class="btn warn" style="min-height:34px;padding:4px 11px" data-freeze="' + st.sid + '">Stop &amp; Pause ' + esc(st.sender) + '</button>' +
           '</div>' +
         '</div>' +
         '<div class="msg-body">' + esc(st.content) + '<span class="cursor-block"></span></div>';
@@ -6085,13 +6109,13 @@ async function refreshState() {
   wireItems.slice(-8).reverse().forEach(function(wi) {
     const row = document.createElement("div");
     row.className = "wire-row" + (focusedThreadId === wi.tid ? " selected" : "");
-    let badge = '<span class="badge-released">RELEASED</span>';
-    if (wi.kind === "pending") badge = '<span class="badge-pending">' + (wi.blob ? "KEY ESCROW" : "PENDING") + '</span>';
-    if (wi.kind === "blocked") badge = '<span class="badge-blocked">BLOCKED</span>';
+    let badge = '<span class="badge-released">Posted</span>';
+    if (wi.kind === "pending") badge = '<span class="badge-pending">' + (wi.blob ? "File Needs OK" : "Needs OK") + '</span>';
+    if (wi.kind === "blocked") badge = '<span class="badge-blocked">Stopped</span>';
     const oneLine = (wi.preview || "").replace(/\s+/g, " ").slice(0, 88);
     row.innerHTML =
-      '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + badge + ' <strong>' + esc(wi.sender) + '</strong> &rarr; @' + esc(wi.recipient) + ': <span style="color:var(--muted)">' + esc(oneLine) + '</span></div>' +
-      '<span class="mono" style="font-size:11px;color:#a5b4fc;flex-shrink:0">Thread #' + wi.tid + ' &darr;</span>';
+      '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + badge + ' <strong>' + esc(wi.sender) + '</strong> to @' + esc(wi.recipient) + ': <span style="color:var(--muted)">' + esc(oneLine) + '</span></div>' +
+      '<span style="font-size:12px;color:#a5b4fc;flex-shrink:0">Open Chat #' + wi.tid + ' &darr;</span>';
     row.onclick = function() { selectThread(wi.tid, wi.topic); };
     wireBox.appendChild(row);
   });
@@ -6104,9 +6128,9 @@ async function refreshState() {
     const b = document.createElement("button");
     b.className = "btn room-btn" + (r.room === currentRoom ? " active" : "");
     let tags = "";
-    if (r.held_count) tags += '<span style="color:var(--amber);font-size:11px;margin-left:4px">' + r.held_count + ' pending</span>';
-    if (r.blocked_count) tags += '<span style="color:var(--rose);font-size:11px;margin-left:4px">' + r.blocked_count + ' blocked</span>';
-    if (!tags) tags = '<span style="color:var(--muted);font-size:11px">' + r.count + '</span>';
+    if (r.held_count) tags += '<span style="color:var(--amber);font-size:11.5px;margin-left:4px">' + r.held_count + ' needs OK</span>';
+    if (r.blocked_count) tags += '<span style="color:var(--rose);font-size:11.5px;margin-left:4px">' + r.blocked_count + ' stopped</span>';
+    if (!tags) tags = '<span style="color:var(--muted);font-size:11.5px">' + r.count + '</span>';
     b.innerHTML = "<span>#" + esc(r.room) + "</span><span>" + tags + "</span>";
     b.onclick = function() { currentRoom = r.room; selectThread(0, ""); };
     rWrap.appendChild(b);
@@ -6124,10 +6148,10 @@ async function refreshState() {
     const id = tid > 0 ? tid : 1;
     if (!threadsMap.has(id)) {
       const polAllow = (policy.thread_acls && policy.thread_acls[String(id)]) || allowed || [];
-      threadsMap.set(id, { tid: id, topic: topic || ("Thread #" + id), allowed: polAllow, items: [] });
+      threadsMap.set(id, { tid: id, topic: topic || ("Conversation #" + id), allowed: polAllow, items: [] });
     }
     const t = threadsMap.get(id);
-    if (topic && t.topic === ("Thread #" + id)) t.topic = topic;
+    if (topic && t.topic === ("Conversation #" + id)) t.topic = topic;
     if ((!t.allowed || t.allowed.length === 0) && allowed && allowed.length > 0) t.allowed = allowed;
     return t;
   }
@@ -6143,9 +6167,9 @@ async function refreshState() {
   });
 
   document.getElementById("flt-all").textContent = "All (" + (relCnt + blkCnt + pndCnt) + ")";
-  document.getElementById("flt-pending").textContent = "Pending (" + pndCnt + ")";
-  document.getElementById("flt-blocked").textContent = "Blocked (" + blkCnt + ")";
-  document.getElementById("flt-released").textContent = "Released (" + relCnt + ")";
+  document.getElementById("flt-pending").textContent = "Needs Your OK (" + pndCnt + ")";
+  document.getElementById("flt-blocked").textContent = "Stopped (" + blkCnt + ")";
+  document.getElementById("flt-released").textContent = "Posted (" + relCnt + ")";
 
   const fWrap = document.getElementById("feed");
   fWrap.innerHTML = "";
@@ -6156,7 +6180,7 @@ async function refreshState() {
   });
 
   if (threads.length === 0) {
-    fWrap.innerHTML = '<div style="text-align:center;color:var(--muted);padding:32px;font-size:13px">No threaded messages match the current selection in #' + esc(currentRoom) + '.</div>';
+    fWrap.innerHTML = '<div style="text-align:center;color:var(--muted);padding:32px;font-size:13.5px">No conversations yet in #' + esc(currentRoom) + '. Connect your AIs or send a message below to get started.</div>';
     return;
   }
 
@@ -6166,19 +6190,19 @@ async function refreshState() {
     const box = document.createElement("div");
     box.className = "thread-box" + (pCnt ? " has-pending" : (bCnt ? " has-blocked" : ""));
 
-    const aclText = (t.allowed && t.allowed.length > 0) ? ("Participants: " + t.allowed.join(", ")) : "Participants: all board agents";
-    let headBadges = '<span class="pill" style="font-size:10.5px">' + t.items.length + '</span> <span class="badge-acl">' + esc(aclText) + '</span>';
-    if (pCnt) headBadges += ' <span class="badge-pending">' + pCnt + ' PENDING</span>';
-    if (bCnt) headBadges += ' <span class="badge-blocked">' + bCnt + ' BLOCKED</span>';
+    const aclText = (t.allowed && t.allowed.length > 0) ? ("Only: " + t.allowed.join(", ")) : "Everyone on your board";
+    let headBadges = '<span class="pill" style="font-size:11px">' + t.items.length + (t.items.length === 1 ? ' message' : ' messages') + '</span> <span class="badge-acl">' + esc(aclText) + '</span>';
+    if (pCnt) headBadges += ' <span class="badge-pending">' + pCnt + ' NEEDS OK</span>';
+    if (bCnt) headBadges += ' <span class="badge-blocked">' + bCnt + ' STOPPED</span>';
 
     const safeTopicJs = t.topic.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     box.innerHTML =
       '<div class="thread-head">' +
-        '<div><span class="mono" style="color:var(--accent);font-size:12px;font-weight:600">Thread #' + t.tid + '</span> <strong>' + esc(t.topic) + '</strong> ' + headBadges + '</div>' +
+        '<div><span style="color:#a5b4fc;font-size:12.5px;font-weight:600">Conversation #' + t.tid + '</span> &middot; <strong>' + esc(t.topic) + '</strong> ' + headBadges + '</div>' +
         '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-          '<button class="btn" data-edit-acl="1" style="min-height:30px;padding:3px 9px;font-size:11.5px" type="button">Participants ACL</button>' +
-          '<button class="btn" style="min-height:30px;padding:3px 9px;font-size:11.5px" type="button" onclick="selectThread(' + t.tid + ', \'' + safeTopicJs + '\')">Inspect</button>' +
-          '<button class="btn primary" style="min-height:30px;padding:3px 9px;font-size:11.5px" type="button" onclick="setReplyThread(' + t.tid + ', \'' + safeTopicJs + '\')">Reply</button>' +
+          '<button class="btn" data-edit-acl="1" style="min-height:30px;padding:3px 10px;font-size:12px" type="button">Who Can Join</button>' +
+          '<button class="btn" style="min-height:30px;padding:3px 10px;font-size:12px" type="button" onclick="selectThread(' + t.tid + ', \'' + safeTopicJs + '\')">Open</button>' +
+          '<button class="btn primary" style="min-height:30px;padding:3px 10px;font-size:12px" type="button" onclick="setReplyThread(' + t.tid + ', \'' + safeTopicJs + '\')">Reply</button>' +
         '</div>' +
       '</div>' +
       '<div class="thread-body"></div>';
@@ -6194,41 +6218,38 @@ async function refreshState() {
       if (item.kind === "pending") {
         const q = item.data;
         div.className = "msg-pending" + indent;
-        const chips = (q.reasons || []).map(function(rs) { return '<span class="reason-chip">' + esc(rs) + '</span>'; }).join("");
+        const chips = (q.reasons || []).map(function(rs) { return '<span class="reason-chip">' + esc(friendlyReason(rs)) + '</span>'; }).join("");
         const isBlob = !!q.blob_id;
         const actionsHTML = isBlob
-          ? '<button class="btn safe" type="button" onclick="decideQ(' + q.qid + ', \'approve_raw\')">Approve &amp; Release AES-256 Key</button>' +
-            '<button class="btn danger" type="button" onclick="decideQ(' + q.qid + ', \'block\')">Revoke &amp; Destroy Key</button>'
-          : '<button class="btn safe" type="button" onclick="decideQ(' + q.qid + ', \'redact\')">Release Redacted (Safe)</button>' +
-            '<button class="btn warn" type="button" onclick="decideQ(' + q.qid + ', \'approve_raw\')">Acknowledge &amp; Release Original</button>' +
-            '<button class="btn danger" type="button" onclick="decideQ(' + q.qid + ', \'block\')">Block &amp; Wipe</button>';
+          ? '<button class="btn safe" type="button" onclick="decideQ(' + q.qid + ', \'approve_raw\')">Allow File Sharing</button>' +
+            '<button class="btn danger" type="button" onclick="decideQ(' + q.qid + ', \'block\')">Cancel &amp; Delete File</button>'
+          : '<button class="btn safe" type="button" onclick="decideQ(' + q.qid + ', \'redact\')">Hide Private Info &amp; Post</button>' +
+            '<button class="btn warn" type="button" onclick="decideQ(' + q.qid + ', \'approve_raw\')">Post As-Is</button>' +
+            '<button class="btn danger" type="button" onclick="decideQ(' + q.qid + ', \'block\')">Don&apos;t Post</button>';
         div.innerHTML =
           '<div class="msg-head">' +
-            '<div><span class="badge-pending">' + (isBlob ? "KEY ESCROW HOLD" : "PENDING APPROVAL") + '</span> ' + (isBlob ? '<span class="badge-blob">' + esc(q.blob_id) + '</span> ' : '') + '<strong>' + esc(q.sender) + '</strong> &rarr; @' + esc(q.recipient) + ' ' + chips + '</div>' +
-            '<span class="mono" style="color:#fde68a">#Q' + q.qid + '</span>' +
+            '<div><span class="badge-pending">' + (isBlob ? "SHARED FILE NEEDS YOUR OK" : "NEEDS YOUR OK") + '</span> <strong>' + esc(q.sender) + '</strong> to @' + esc(q.recipient) + ' ' + chips + '</div>' +
           '</div>' +
-          '<div class="msg-body" style="margin-bottom:10px">' + esc(q.content) + '</div>' +
-          '<div class="action-row" style="display:flex;gap:7px;flex-wrap:wrap">' + actionsHTML + '</div>';
+          '<div class="msg-body" style="margin-bottom:11px">' + esc(q.content) + '</div>' +
+          '<div class="action-row" style="display:flex;gap:8px;flex-wrap:wrap">' + actionsHTML + '</div>';
       } else if (item.kind === "blocked") {
         const m = item.data;
         div.className = "msg-blocked" + indent;
-        const chips = (m.reasons || []).map(function(rs) { return '<span class="reason-chip crimson">' + esc(rs) + '</span>'; }).join("");
+        const chips = (m.reasons || []).map(function(rs) { return '<span class="reason-chip crimson">' + esc(friendlyReason(rs)) + '</span>'; }).join("");
         div.innerHTML =
           '<div class="msg-head">' +
-            '<div><span class="badge-blocked">&#9940; BLOCKED</span> ' + (m.blob_id ? '<span class="badge-blob">' + esc(m.blob_id) + '</span> ' : '') + '<strong>' + esc(m.sender) + '</strong> &rarr; @' + esc(m.recipient) + ' ' + chips + '</div>' +
-            '<span class="mono" style="color:#fecdd3">#' + m.id + '</span>' +
+            '<div><span class="badge-blocked">STOPPED</span> <strong>' + esc(m.sender) + '</strong> to @' + esc(m.recipient) + ' ' + chips + '</div>' +
           '</div>' +
           '<div class="msg-body" style="text-decoration:line-through;opacity:0.9">' + esc(m.content) + '</div>';
       } else {
         const m = item.data;
         div.className = "msg" + indent;
         div.dataset.sender = m.sender;
-        const note = m.privacy_note ? ' <span class="pill" style="font-size:10px">' + esc(m.privacy_note) + '</span>' : "";
-        const blobChip = m.blob_id ? ' <span class="badge-blob">' + esc(m.blob_id) + '</span>' : "";
+        const blobChip = m.blob_id ? ' <span class="badge-blob">Shared File</span>' : "";
+        const senderLabel = m.sender === "admin" ? "You" : m.sender;
         div.innerHTML =
           '<div class="msg-head">' +
-            '<div><span class="badge-released">RELEASED</span>' + blobChip + ' <strong>' + esc(m.sender) + '</strong> <span style="color:var(--ok)">&#10003; verified</span> &rarr; @' + esc(m.recipient) + note + '</div>' +
-            '<span class="mono" style="color:var(--muted)">#' + m.id + '</span>' +
+            '<div><span class="badge-released">Posted</span>' + blobChip + ' <strong>' + esc(senderLabel) + '</strong> to @' + esc(m.recipient) + '</div>' +
           '</div>' +
           '<div class="msg-body">' + esc(m.content) + '</div>';
       }
