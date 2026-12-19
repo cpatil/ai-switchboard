@@ -443,3 +443,56 @@ func TestCheckinRequestStreamSendsEachOnce(t *testing.T) {
 		t.Fatal("requests sent", seen, gotSentinel)
 	}
 }
+
+// A request replaced while the stream connects is never delivered after its replacement.
+func TestCheckinRequestStreamDropsReplacedRequests(t *testing.T) {
+	f := setup(t)
+	a := f.post(t, 0)
+	var stale, current *checkinAskEvent
+	f.b.askSnapHook = func() {
+		var err error
+		if stale, err = f.b.RequestCheckin(f.admin, "general", a.ThreadID, "claude", time.Now().Add(-3*time.Minute)); err != nil {
+			t.Error(err)
+		}
+		if current, err = f.b.RequestCheckin(f.admin, "general", a.ThreadID, "claude", time.Now()); err != nil {
+			t.Error(err)
+		}
+	}
+	srv := httptest.NewServer(f.h)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/b/"+f.b.boardID+"/api/events", nil)
+	req.Header.Set("Authorization", "Bearer "+f.keys["claude"])
+	resp, err := srv.Client().Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatal("stream", err)
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	var got []string
+	for sc.Scan() {
+		line := sc.Text()
+		if line == ": connected" {
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				_, _, _ = f.b.SubmitPost(f.admin, "", "ordinary sentinel", "general", "all", "abstract_no_pii", a.ThreadID, "", nil)
+			}()
+			continue
+		}
+		var ev SSEEvent
+		if !strings.HasPrefix(line, "data: ") || json.Unmarshal([]byte(line[6:]), &ev) != nil {
+			continue
+		}
+		if ev.Type == "checkin_request" && ev.Checkin != nil {
+			got = append(got, ev.Checkin.RequestID)
+		}
+		if ev.Type == "message" && ev.Message != nil && ev.Message.Content == "ordinary sentinel" {
+			break
+		}
+	}
+	if stale == nil || current == nil || len(got) != 1 || got[0] != current.RequestID {
+		t.Fatal("delivered", got)
+	}
+}

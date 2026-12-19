@@ -7196,6 +7196,23 @@ func (b *Board) openAsksFor(cred *AgentCredential, now time.Time) []*checkinAskE
 	return out
 }
 
+// askCurrent reports whether id is still the open, unanswered request for cred's agent
+// in the thread: queued stream events for replaced or answered requests are dropped.
+func (b *Board) askCurrent(cred *AgentCredential, room string, tid int, id string, now time.Time) bool {
+	b.checkinMu.Lock()
+	defer b.checkinMu.Unlock()
+	store, err := b.checkinsLocked()
+	if err != nil {
+		return false
+	}
+	t := store.Threads[checkinKey(room, tid)]
+	if t == nil {
+		return false
+	}
+	q := t.Asks[cred.Agent]
+	return q != nil && q.ID == id && q.AckMs == 0 && askOpen(q, now.UnixMilli())
+}
+
 // takeAskForWait hands an open request to a board_wait(states=true) caller once per
 // (session, request): later waits do not return early for it again. With take false
 // it only reports whether one is waiting.
@@ -10509,14 +10526,16 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					lastSent = resume
 				}
 			}
-			sentAsks := map[string]bool{} // snapshot and live delivery may overlap: send each request once
+			// Requests sent in the connect snapshot; a live copy queued during the snapshot is
+			// skipped once. Bounded by the open requests at connect, not the stream's lifetime.
+			snapAsks := map[string]bool{}
 			if cred.Role != "admin" {
 				if b.askSnapHook != nil {
 					b.askSnapHook()
 				}
 				for _, ask := range b.openAsksFor(cred, time.Now()) {
 					if ev := (SSEEvent{Type: "checkin_request", Room: ask.Room, Checkin: ask}); matches(ev) {
-						sentAsks[ask.RequestID] = true
+						snapAsks[ask.RequestID] = true
 						send(ev)
 					}
 				}
@@ -10544,10 +10563,14 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 						continue
 					}
 					if ev.Type == "checkin_request" && ev.Checkin != nil && cred.Role != "admin" {
-						if sentAsks[ev.Checkin.RequestID] {
+						c := ev.Checkin
+						if snapAsks[c.RequestID] {
+							delete(snapAsks, c.RequestID)
 							continue
 						}
-						sentAsks[ev.Checkin.RequestID] = true
+						if !b.askCurrent(cred, c.Room, c.ThreadID, c.RequestID, time.Now()) {
+							continue // replaced, answered or expired while queued
+						}
 					}
 					send(ev)
 					flusher.Flush()
@@ -14209,7 +14232,7 @@ async function showAskPicker(box) {
   (d.agents||[]).forEach(function(a){
     const chip=document.createElement("span");
     chip.className="checkin-chip";chip.textContent=a;
-    chip.appendChild(askButton(room,tid,a,null));
+    chip.appendChild(askButton(room,tid,a,(lastAsks[tid]||{})[a]));
     bar.appendChild(chip);
   });
   const close=document.createElement("button");
@@ -14731,6 +14754,7 @@ function agoText(s) {
 // Listener: the agent's listener answered (it is connected). Session: the agent read the
 // thread and checked in. Colour only where it means something: amber when late.
 let checkinTick=null;
+const lastAsks={}; // thread id → {agent: request view} from the latest draw, shared with the picker
 function askSteps(r) {
   const wrap=document.createElement("span");
   wrap.className="ci-steps";
@@ -14786,10 +14810,12 @@ function askButton(room,tid,agent,r) {
       let msg="Could not ask "+agent+" to check in.";
       try { const d=await res.json(); if (d && d.error) msg=d.error; } catch (e) {}
       toast(msg);
+      btn.disabled=false;
     } else {
       toast("Asked "+agent+" to check in. Nothing was posted.");
-      const picker=btn.closest(".ask-picker");
-      if (picker) picker.remove();
+      // Close any picker on this conversation, so no stale enabled copy stays beside the inline control.
+      const box=btn.closest(".thread-box");
+      if (box) box.querySelectorAll(".ask-picker").forEach(function(p){p.remove();});
     }
     drawCheckins();
   };
@@ -14812,6 +14838,7 @@ async function drawCheckins() {
     const seen=new Set(v.sessions.map(function(s){return s.agent;}));
     const asks={};
     (v.checkin_requests||[]).forEach(function(r){asks[r.agent]=r;if (r.status!=="checked_in" && r.status!=="expired") openAsk=true;});
+    lastAsks[tid]=asks;
     const controlled=new Set(); // one request per agent: steps and button on its first chip only
     Object.keys(asks).forEach(function(a){if (!seen.has(a) && !(box.dataset.agents||"").split(",").includes(a)) box.dataset.agents=((box.dataset.agents||"")+","+a).replace(/^,/,"");});
     const missing=(box.dataset.agents||"").split(",").filter(function(a){return a && !seen.has(a);});
