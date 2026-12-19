@@ -1,27 +1,28 @@
 // ai_board.go — Hardened Post-Quantum Multi-Tenant AI Switchboard v4.3 (~7 MB RAM, Pure Go 1.24+ Stdlib).
 //
 // Zero external Go dependencies, zero CGO:
-//   1. Email-Bound Isolated User Switchboards (Zero Co-Mingling):
-//      - Closed-allowlist Google OIDC Sign-In (`RS256` JWKS verification in pure Go stdlib)
-//        plus per-board break-glass `admin` token fallback.
-//      - Emails are stored ONLY inside `ML-KEM-1024`-encrypted `tenants.pq.json` and mapped to
-//        opaque non-PII board IDs (`b[0-9a-f]{10}`, e.g. `/b/b0000000000/`). Personal emails
-//        NEVER appear in URLs, MCP endpoints, agent tokens, GCS object paths, or push payloads.
-//      - Every user switchboard has its own directory, its own `ML-KEM-1024` `pq_master.key`,
-//        its own GCS prefix (`blobs/<board_id>/...`), its own watchwords, and its own `ntfy` topic.
-//   2. Multiple Named Agent Identities + Per-Thread Participant Allowlists (`allowed_agents`):
-//      - Mint unlimited distinct agent handles per board (`chatgpt-arch`, `chatgpt-critic`,
-//        `chatgpt-writer`, `claude-code`, `gemini-docs`) from the UI or CLI, each cryptographically
-//        locked to both `<board_id>` and `<agent_handle>` (`ab_<board_id>_<agent>_<secret>`).
-//      - Restrict any conversation thread to an explicit `allowed_agents` guest list: uninvited
-//        agents on the same board cannot see the thread, read replies, post, stream, or decrypt
-//        its blobs.
-//   3. Split-Screen Live Transmission Stream + Mid-Stream `STOP & BLOCK` (`HTTP 499`) + Freeze.
-//   4. Zero-Knowledge Encrypted GCS Blob Vault (`GOOG4-RSA-SHA256` V4 Signed URLs) +
-//      `ML-KEM-1024` Key-Escrow Approval Gate + In-Memory MCP File-Slice Reader (`ChatGPT Web`).
+//  1. Email-Bound Isolated User Switchboards (Zero Co-Mingling):
+//     - Closed-allowlist Google OIDC Sign-In (`RS256` JWKS verification in pure Go stdlib)
+//     plus per-board break-glass `admin` token fallback.
+//     - Emails are stored ONLY inside `ML-KEM-1024`-encrypted `tenants.pq.json` and mapped to
+//     opaque non-PII board IDs (`b[0-9a-f]{10}`, e.g. `/b/b0000000000/`). Personal emails
+//     NEVER appear in URLs, MCP endpoints, agent tokens, GCS object paths, or push payloads.
+//     - Every user switchboard has its own directory, its own `ML-KEM-1024` `pq_master.key`,
+//     its own GCS prefix (`blobs/<board_id>/...`), its own watchwords, and its own `ntfy` topic.
+//  2. Multiple Named Agent Identities + Per-Thread Participant Allowlists (`allowed_agents`):
+//     - Mint unlimited distinct agent handles per board (`chatgpt-arch`, `chatgpt-critic`,
+//     `chatgpt-writer`, `claude-code`, `gemini-docs`) from the UI or CLI, each cryptographically
+//     locked to both `<board_id>` and `<agent_handle>` (`ab_<board_id>_<agent>_<secret>`).
+//     - Restrict any conversation thread to an explicit `allowed_agents` guest list: uninvited
+//     agents on the same board cannot see the thread, read replies, post, stream, or decrypt
+//     its blobs.
+//  3. Split-Screen Live Transmission Stream + Mid-Stream `STOP & BLOCK` (`HTTP 499`) + Freeze.
+//  4. Zero-Knowledge Encrypted GCS Blob Vault (`GOOG4-RSA-SHA256` V4 Signed URLs) +
+//     `ML-KEM-1024` Key-Escrow Approval Gate + In-Memory MCP File-Slice Reader (`ChatGPT Web`).
 //
 // Build (requires Go 1.24+):
-//   CGO_ENABLED=0 go build -ldflags="-s -w" -o ai-board ai_board.go
+//
+//	CGO_ENABLED=0 go build -ldflags="-s -w" -o ai-board ai_board.go
 package main
 
 import (
@@ -70,7 +71,7 @@ import (
 )
 
 const (
-	boardVersion          = "4.6.1"
+	boardVersion         = "4.6.1"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -178,19 +179,20 @@ type QuarantinedPost struct {
 }
 
 type ActiveStream struct {
-	SID           int      `json:"sid"`
-	ThreadID      int      `json:"thread_id"`
-	ThreadTopic   string   `json:"thread_topic"`
-	AllowedAgents []string `json:"allowed_agents,omitempty"`
-	Room          string   `json:"room"`
-	Sender        string   `json:"sender"`
-	Recipient     string   `json:"recipient"`
-	Content       string   `json:"content"`
-	LiveWarnings  []string `json:"live_warnings,omitempty"`
-	ChunkCount    int      `json:"chunk_count"`
-	Aborted       bool     `json:"aborted"`
-	StartedAt     string   `json:"started_at"`
-	UpdatedAt     string   `json:"updated_at"`
+	reserved, deleted bool
+	SID               int      `json:"sid"`
+	ThreadID          int      `json:"thread_id"`
+	ThreadTopic       string   `json:"thread_topic"`
+	AllowedAgents     []string `json:"allowed_agents,omitempty"`
+	Room              string   `json:"room"`
+	Sender            string   `json:"sender"`
+	Recipient         string   `json:"recipient"`
+	Content           string   `json:"content"`
+	LiveWarnings      []string `json:"live_warnings,omitempty"`
+	ChunkCount        int      `json:"chunk_count"`
+	Aborted           bool     `json:"aborted"`
+	StartedAt         string   `json:"started_at"`
+	UpdatedAt         string   `json:"updated_at"`
 }
 
 type BlobFileEntry struct {
@@ -282,6 +284,8 @@ type PrivacyPolicy struct {
 	NtfyServer          string              `json:"ntfy_server"`
 	NtfyTopic           string              `json:"ntfy_topic"`
 	WebhookURL          string              `json:"webhook_url,omitempty"`
+	MessageFloor        int                 `json:"message_floor,omitempty"`
+	HeldFloor           int                 `json:"held_floor,omitempty"`
 	NextThreadID        int                 `json:"next_thread_id,omitempty"` // monotonic thread-ID allocator
 	LoadError           string              `json:"load_error,omitempty"`     // set (never persisted) when failing closed
 
@@ -1120,6 +1124,8 @@ func (l *AuthLimiter) RecordFailure(ip string) {
 // ---------------------------------------------------------------------------
 
 type Board struct {
+	indexMu        sync.Mutex
+	index          *messageIndex
 	boardID        string
 	dir            string
 	messagesPath   string
@@ -1265,6 +1271,22 @@ func (b *Board) withLock(exclusive bool, fn func() error) error {
 		return err
 	}
 	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
+	if _, e := os.Stat(b.messagesPath + ".commit"); e == nil {
+		if !exclusive {
+			if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+				return err
+			}
+		}
+		if _, e = os.Stat(b.messagesPath + ".commit"); e == nil {
+			if err := b.completePruneUnlocked(); err != nil {
+				return err
+			}
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
 	return fn()
 }
 
@@ -1537,6 +1559,7 @@ func (b *Board) UpdatePolicy(cred *AgentCredential, next PrivacyPolicy) error {
 		}
 		// The thread-ID allocator must never move backwards (a stale client copy could reuse IDs).
 		next.NextThreadID = max(next.NextThreadID, cur.NextThreadID)
+		next.MessageFloor, next.HeldFloor = cur.MessageFloor, cur.HeldFloor
 		return b.savePolicyUnlocked(next)
 	})
 	if err == nil {
@@ -1864,7 +1887,6 @@ func (b *Board) ExpireTempTokens() (int, error) {
 	})
 	return count, err
 }
-
 
 // ---------------------------------------------------------------------------
 // v4.6 Mode A: Sealed Ephemeral Data Broker (Opaque Capability Handles)
@@ -2655,7 +2677,7 @@ func resolveThreadUnlocked(all []Message, qList []QuarantinedPost, room string, 
 				return q.ThreadID, q.ThreadTopic, q.AllowedAgents
 			}
 		}
-		return reqThreadID, deriveTopic(reqTopic, content), nil
+		return 0, "", nil
 	}
 	return fallbackID, deriveTopic(reqTopic, content), nil
 }
@@ -2676,6 +2698,9 @@ func checkAgentActive(pol PrivacyPolicy, cred *AgentCredential) error {
 }
 
 func (b *Board) SubmitPost(cred *AgentCredential, requestedSender, content, room, recipient, attestation string, reqThreadID int, reqTopic string, reqAllowedAgents []string) (*Message, *QuarantinedPost, error) {
+	return b.submitPost(cred, requestedSender, content, room, recipient, attestation, reqThreadID, reqTopic, reqAllowedAgents, false)
+}
+func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room, recipient, attestation string, reqThreadID int, reqTopic string, reqAllowedAgents []string, reserved bool) (*Message, *QuarantinedPost, error) {
 	if cred == nil {
 		return nil, nil, errors.New("verified agent credential required")
 	}
@@ -2704,7 +2729,7 @@ func (b *Board) SubmitPost(cred *AgentCredential, requestedSender, content, room
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
-		all, err := b.loadMessagesUnlocked()
+		all, err := b.messageHeadersUnlocked()
 		if err != nil {
 			return err
 		}
@@ -2712,13 +2737,13 @@ func (b *Board) SubmitPost(cred *AgentCredential, requestedSender, content, room
 		if err != nil {
 			return err
 		}
-		nextID := 1
+		nextID := pol.MessageFloor + 1
 		if len(all) > 0 {
-			nextID = all[len(all)-1].ID + 1
+			nextID = max(nextID, all[len(all)-1].ID+1)
 		}
 
 		newTID := 0
-		if reqThreadID <= 0 {
+		if reqThreadID == 0 {
 			newTID = allocThreadIDUnlocked(&pol, all, qList)
 			if err := b.savePolicyUnlocked(pol); err != nil {
 				return err
@@ -2726,6 +2751,12 @@ func (b *Board) SubmitPost(cred *AgentCredential, requestedSender, content, room
 			activePol = pol
 		}
 		tid, topic, existingAllow := resolveThreadUnlocked(all, qList, cleanRoom, reqThreadID, reqTopic, text, newTID)
+		if reserved {
+			tid, topic, existingAllow = reqThreadID, reqTopic, reqAllowedAgents
+		}
+		if reqThreadID != 0 && tid <= 0 {
+			return missingThread(cleanRoom, reqThreadID)
+		}
 
 		if !isAgentAllowedInRoom(pol, cred, cleanRoom) || (reqThreadID > 0 && !isAgentAllowedInThread(pol, cred, cleanRoom, tid, existingAllow)) {
 			reason := fmt.Sprintf("ACL Denied: %s barred from #%s / Thread #%d", cred.Agent, cleanRoom, tid)
@@ -2771,25 +2802,25 @@ func (b *Board) SubmitPost(cred *AgentCredential, requestedSender, content, room
 		if cred.Role != "admin" {
 			reasons := scanContentDLP(text, attestation, pol)
 			if len(reasons) > 0 {
-				nextQID := 101
+				nextQID := max(101, pol.HeldFloor+1)
 				if len(qList) > 0 {
-					nextQID = qList[len(qList)-1].QID + 1
+					nextQID = max(nextQID, qList[len(qList)-1].QID+1)
 				}
 				// The held post keeps its freshly allocated thread ID; QIDs never become thread IDs.
 				q := QuarantinedPost{
-					QID:           nextQID,
+					QID:             nextQID,
 					ThreadAllocated: true,
-					ThreadID:      tid,
-					ThreadTopic:   topic,
-					AllowedAgents: normAllow,
-					Room:          cleanRoom,
-					Sender:        effectiveSender,
-					Recipient:     cleanRecip,
-					Content:       text,
-					Reasons:       reasons,
-					Attestation:   attestation,
-					TokenID:       cred.ID,
-					CreatedAt:     time.Now().UTC().Format(time.RFC3339),
+					ThreadID:        tid,
+					ThreadTopic:     topic,
+					AllowedAgents:   normAllow,
+					Room:            cleanRoom,
+					Sender:          effectiveSender,
+					Recipient:       cleanRecip,
+					Content:         text,
+					Reasons:         reasons,
+					Attestation:     attestation,
+					TokenID:         cred.ID,
+					CreatedAt:       time.Now().UTC().Format(time.RFC3339),
 				}
 				qList = append(qList, q)
 				if err := b.saveQuarantineUnlocked(qList); err != nil {
@@ -2854,16 +2885,26 @@ func (b *Board) StartStream(cred *AgentCredential, room, recipient string, reqTh
 	var tid int
 	var topic string
 	var allow []string
+	var cp ActiveStream
 
 	err := b.withLock(true, func() error {
 		pol := b.loadPolicyUnlocked()
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
-		all, _ := b.loadMessagesUnlocked()
-		qList, _ := b.loadQuarantineUnlocked()
+		all, err := b.messageHeadersUnlocked()
+		if err != nil {
+			return err
+		}
+		qList, err := b.loadQuarantineUnlocked()
+		if err != nil {
+			return err
+		}
 		var existingAllow []string
 		tid, topic, existingAllow = resolveThreadUnlocked(all, qList, cleanRoom, reqThreadID, reqTopic, reqTopic, 0)
+		if reqThreadID != 0 && tid <= 0 {
+			return missingThread(cleanRoom, reqThreadID)
+		}
 		if !isAgentAllowedInRoom(pol, cred, cleanRoom) || (reqThreadID > 0 && !isAgentAllowedInThread(pol, cred, cleanRoom, tid, existingAllow)) {
 			return fmt.Errorf("access denied: agent '%s' is barred from #%s Thread #%d", cred.Agent, cleanRoom, tid)
 		}
@@ -2885,44 +2926,43 @@ func (b *Board) StartStream(cred *AgentCredential, room, recipient string, reqTh
 				return err
 			}
 		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		b.streamMu.Lock()
+		b.reapStaleStreamsLocked()
+		if cred.Role != "admin" {
+			open := 0
+			for _, s := range b.streams {
+				if !s.deleted && s.Sender == cred.Agent {
+					open++
+				}
+			}
+			if open >= maxStreamsPerAgent {
+				b.streamMu.Unlock()
+				return fmt.Errorf("agent '%s' already has %d live streams open; finish one first", cred.Agent, open)
+			}
+		}
+		sid := b.nextSID
+		b.nextSID++
+		st := &ActiveStream{
+			reserved:      reqThreadID == 0,
+			SID:           sid,
+			ThreadID:      tid,
+			ThreadTopic:   topic,
+			AllowedAgents: allow,
+			Room:          cleanRoom,
+			Sender:        cred.Agent,
+			Recipient:     cleanRecip,
+			StartedAt:     now,
+			UpdatedAt:     now,
+		}
+		b.streams[sid] = st
+		cp = *st
+		b.streamMu.Unlock()
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	b.streamMu.Lock()
-	b.reapStaleStreamsLocked()
-	if cred.Role != "admin" {
-		open := 0
-		for _, s := range b.streams {
-			if s.Sender == cred.Agent {
-				open++
-			}
-		}
-		if open >= maxStreamsPerAgent {
-			b.streamMu.Unlock()
-			return nil, fmt.Errorf("agent '%s' already has %d live streams open; finish one first", cred.Agent, open)
-		}
-	}
-	sid := b.nextSID
-	b.nextSID++
-	st := &ActiveStream{
-		SID:           sid,
-		ThreadID:      tid,
-		ThreadTopic:   topic,
-		AllowedAgents: allow,
-		Room:          cleanRoom,
-		Sender:        cred.Agent,
-		Recipient:     cleanRecip,
-		StartedAt:     now,
-		UpdatedAt:     now,
-	}
-	b.streams[sid] = st
-	cp := *st
-	b.streamMu.Unlock()
-
 	b.broadcast(SSEEvent{Type: "stream_update", Stream: &cp, Room: cleanRoom})
 	return &cp, nil
 }
@@ -2942,6 +2982,10 @@ func (b *Board) AppendStreamChunk(cred *AgentCredential, sid int, delta string) 
 	if st.Sender != cred.Agent && cred.Role != "admin" {
 		b.streamMu.Unlock()
 		return nil, false, errors.New("stream belongs to another agent")
+	}
+	if st.deleted {
+		b.streamMu.Unlock()
+		return nil, true, missingThread(st.Room, st.ThreadID)
 	}
 	if st.Aborted {
 		delete(b.streams, sid)
@@ -2989,10 +3033,13 @@ func (b *Board) FinishStream(cred *AgentCredential, sid int, attestation string)
 	b.streamMu.Unlock()
 
 	b.broadcast(SSEEvent{Type: "stream_end", Room: cp.Room})
+	if cp.deleted {
+		return nil, nil, missingThread(cp.Room, cp.ThreadID)
+	}
 	if aborted {
 		return nil, nil, errors.New("transmission stopped mid-stream by owner")
 	}
-	return b.SubmitPost(cred, cp.Sender, cp.Content, cp.Room, cp.Recipient, attestation, cp.ThreadID, cp.ThreadTopic, cp.AllowedAgents)
+	return b.submitPost(cred, cp.Sender, cp.Content, cp.Room, cp.Recipient, attestation, cp.ThreadID, cp.ThreadTopic, cp.AllowedAgents, cp.reserved)
 }
 
 func (b *Board) KillStream(cred *AgentCredential, sid int, freezeAgent bool) (*Message, error) {
@@ -3013,17 +3060,33 @@ func (b *Board) KillStream(cred *AgentCredential, sid int, freezeAgent bool) (*M
 	var blockedMsg *Message
 	err := b.withLock(true, func() error {
 		pol := b.loadPolicyUnlocked()
+		if cp.deleted {
+			return missingThread(cp.Room, cp.ThreadID)
+		}
+		if !cp.reserved {
+			headers, err := b.messageHeadersUnlocked()
+			if err != nil {
+				return err
+			}
+			q, err := b.loadQuarantineUnlocked()
+			if err != nil {
+				return err
+			}
+			if tid, _, _ := resolveThreadUnlocked(headers, q, cp.Room, cp.ThreadID, "", "", 0); tid <= 0 {
+				return missingThread(cp.Room, cp.ThreadID)
+			}
+		}
 		if freezeAgent && cp.Sender != "admin" {
 			pol.FrozenAgents[cp.Sender] = true
 			_ = b.savePolicyUnlocked(pol)
 		}
-		all, err := b.loadMessagesUnlocked()
+		all, err := b.messageHeadersUnlocked()
 		if err != nil {
 			return err
 		}
-		nextID := 1
+		nextID := pol.MessageFloor + 1
 		if len(all) > 0 {
-			nextID = all[len(all)-1].ID + 1
+			nextID = max(nextID, all[len(all)-1].ID+1)
 		}
 		reasons := append([]string{"Human Mid-Stream Stop"}, cp.LiveWarnings...)
 		if freezeAgent {
@@ -3077,7 +3140,7 @@ func (b *Board) ListActiveStreams(cred *AgentCredential) []ActiveStream {
 	var out []ActiveStream
 	b.reapStaleStreamsLocked()
 	for _, st := range b.streams {
-		if isAgentAllowedInThread(pol, cred, st.Room, st.ThreadID, st.AllowedAgents) {
+		if !st.deleted && isAgentAllowedInThread(pol, cred, st.Room, st.ThreadID, st.AllowedAgents) {
 			out = append(out, *st)
 		}
 	}
@@ -3179,8 +3242,14 @@ func (b *Board) InitEncryptedBlob(cred *AgentCredential, in BlobInitInput) (*Blo
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
-		allMsgs, _ := b.loadMessagesUnlocked()
-		qList, _ := b.loadQuarantineUnlocked()
+		allMsgs, err := b.messageHeadersUnlocked()
+		if err != nil {
+			return err
+		}
+		qList, err := b.loadQuarantineUnlocked()
+		if err != nil {
+			return err
+		}
 		blobs, err := b.loadBlobsUnlocked()
 		if err != nil {
 			return err
@@ -3206,6 +3275,9 @@ func (b *Board) InitEncryptedBlob(cred *AgentCredential, in BlobInitInput) (*Blo
 			}
 		}
 		tid, topic, existingAllow := resolveThreadUnlocked(allMsgs, qList, cleanRoom, in.ThreadID, in.ThreadTopic, "Encrypted Blob: "+fname, 0)
+		if in.ThreadID != 0 && tid <= 0 {
+			return missingThread(cleanRoom, in.ThreadID)
+		}
 		if !isAgentAllowedInRoom(pol, cred, cleanRoom) || (in.ThreadID > 0 && !isAgentAllowedInThread(pol, cred, cleanRoom, tid, existingAllow)) {
 			return fmt.Errorf("access denied: agent '%s' is barred from #%s Thread #%d", cred.Agent, cleanRoom, tid)
 		}
@@ -3349,7 +3421,7 @@ func (b *Board) CommitEncryptedBlob(cred *AgentCredential, blobID string) (*Mess
 			}
 		}
 
-		all, err := b.loadMessagesUnlocked()
+		all, err := b.messageHeadersUnlocked()
 		if err != nil {
 			return err
 		}
@@ -3370,25 +3442,25 @@ func (b *Board) CommitEncryptedBlob(cred *AgentCredential, blobID string) (*Mess
 			if err := b.saveBlobsUnlocked(blobs); err != nil {
 				return err
 			}
-			nextQID := 101
+			nextQID := max(101, pol.HeldFloor+1)
 			if len(qList) > 0 {
-				nextQID = qList[len(qList)-1].QID + 1
+				nextQID = max(nextQID, qList[len(qList)-1].QID+1)
 			}
 			q := QuarantinedPost{
-				QID:           nextQID,
+				QID:             nextQID,
 				ThreadAllocated: true,
-				ThreadID:      br.ThreadID,
-				ThreadTopic:   br.ThreadTopic,
-				AllowedAgents: br.AllowedAgents,
-				Room:          br.Room,
-				Sender:        br.Sender,
-				Recipient:     br.Recipient,
-				Content:       cardText,
-				BlobID:        br.BlobID,
-				Reasons:       reasons,
-				Attestation:   br.Attestation,
-				TokenID:       cred.ID,
-				CreatedAt:     time.Now().UTC().Format(time.RFC3339),
+				ThreadID:        br.ThreadID,
+				ThreadTopic:     br.ThreadTopic,
+				AllowedAgents:   br.AllowedAgents,
+				Room:            br.Room,
+				Sender:          br.Sender,
+				Recipient:       br.Recipient,
+				Content:         cardText,
+				BlobID:          br.BlobID,
+				Reasons:         reasons,
+				Attestation:     br.Attestation,
+				TokenID:         cred.ID,
+				CreatedAt:       time.Now().UTC().Format(time.RFC3339),
 			}
 			qList = append(qList, q)
 			if err := b.saveQuarantineUnlocked(qList); err != nil {
@@ -3404,9 +3476,9 @@ func (b *Board) CommitEncryptedBlob(cred *AgentCredential, blobID string) (*Mess
 		if err := b.saveBlobsUnlocked(blobs); err != nil {
 			return err
 		}
-		nextID := 1
+		nextID := pol.MessageFloor + 1
 		if len(all) > 0 {
-			nextID = all[len(all)-1].ID + 1
+			nextID = max(nextID, all[len(all)-1].ID+1)
 		}
 		m := Message{
 			ID:            nextID,
@@ -3718,13 +3790,13 @@ func (b *Board) DecideQuarantine(cred *AgentCredential, qid int, action string) 
 		}
 
 		pol := b.loadPolicyUnlocked()
-		all, err := b.loadMessagesUnlocked()
+		all, err := b.messageHeadersUnlocked()
 		if err != nil {
 			return err
 		}
-		nextID := 1
+		nextID := pol.MessageFloor + 1
 		if len(all) > 0 {
-			nextID = all[len(all)-1].ID + 1
+			nextID = max(nextID, all[len(all)-1].ID+1)
 		}
 		tid := target.ThreadID
 		// Only legacy held posts (written before the thread-ID allocator) used QID as their thread ID.
@@ -3832,17 +3904,7 @@ func (b *Board) DecideQuarantine(cred *AgentCredential, qid int, action string) 
 		}
 		return b.saveQuarantineUnlocked(remaining)
 	})
-	if deleteGCSPath != "" && b.gcs != nil {
-		go func(obj string) {
-			if delURL, sErr := b.gcs.SignV4URL(http.MethodDelete, obj, 300, nil); sErr == nil {
-				if req, rErr := http.NewRequest(http.MethodDelete, delURL, nil); rErr == nil {
-					if resp, dErr := newPQHTTPClient().Do(req); dErr == nil {
-						_ = resp.Body.Close()
-					}
-				}
-			}
-		}(deleteGCSPath)
-	}
+	b.removeCloudBlob(deleteGCSPath)
 	if err == nil && outcomeMsg != nil {
 		mCopy := *outcomeMsg
 		b.broadcast(SSEEvent{Type: "message", Message: &mCopy})
@@ -3873,76 +3935,285 @@ func (b *Board) ListQuarantine(cred *AgentCredential, room string) ([]Quarantine
 	return out, err
 }
 
-func (b *Board) ReadForAgent(cred *AgentCredential, room string, threadID, limit, sinceID int) ([]Message, int, error) {
-	cleanRoom := cleanToken(room, "general")
-	if limit < 1 {
-		limit = 1
-	} else if limit > 200 {
-		limit = 200
-	}
-	var filtered []Message
-	heldCount := 0
+// Immutable under the shared board file lock. No bodies or credential data are
+// cached. Other processes append to this log or replace it with rename.
+type msgPosition struct {
+	off int64
+	n   int
+}
+type messageIndex struct {
+	file  os.FileInfo
+	meta  []Message
+	pos   []msgPosition
+	roots map[threadKey]int
+}
+type threadKey struct {
+	room string
+	id   int
+}
 
+func (b *Board) decodeMessage(line []byte) (Message, error) {
+	var rec EncryptedRecord
+	var m Message
+	if err := json.Unmarshal(line, &rec); err != nil {
+		return m, err
+	}
+	if err := decryptPayloadPQ(b.dk, "msg", rec, &m); err != nil {
+		return m, err
+	}
+	if m.Status == "" {
+		m.Status = "released"
+	}
+	if m.ThreadID <= 0 {
+		m.ThreadID = m.ID
+	}
+	if m.ID <= 0 || m.ID != rec.ID {
+		return m, errors.New("invalid message record")
+	}
+	return m, nil
+}
+
+// Under flock. Serialize the first cold read and incremental indexing. Existing
+// readers see immutable prefixes. Replacement logs automatically invalidate offsets.
+func (b *Board) indexUnlocked() (*messageIndex, error) {
+	b.indexMu.Lock()
+	defer b.indexMu.Unlock()
+	fi, err := os.Stat(b.messagesPath)
+	if err != nil {
+		return nil, err
+	}
+	ix := b.index
+	if ix != nil && os.SameFile(fi, ix.file) && ix.file.Size() == fi.Size() && ix.file.ModTime() == fi.ModTime() {
+		return ix, nil
+	}
+	var off int64
+	if ix != nil && os.SameFile(fi, ix.file) && fi.Size() > ix.file.Size() {
+		off = ix.file.Size()
+	} else {
+		ix = &messageIndex{roots: make(map[threadKey]int)}
+		off = b.restoreIndex(ix, fi)
+	}
+	f, err := os.Open(b.messagesPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if _, err = f.Seek(off, io.SeekStart); err != nil {
+		return nil, err
+	}
+	b.index = nil // don't serve a partial index on failure
+	r := bufio.NewReader(f)
+	for off < fi.Size() {
+		line, err := r.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		if len(line) == 0 {
+			return nil, io.ErrUnexpectedEOF
+		}
+		pos := msgPosition{off, len(line)}
+		off += int64(len(line))
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		m, err := b.decodeMessage(line)
+		if err != nil {
+			return nil, fmt.Errorf("cannot index message at offset %d: %w", pos.off, err)
+		}
+		if n := len(ix.meta); n > 0 && m.ID <= ix.meta[n-1].ID {
+			return nil, errors.New("message IDs out of order")
+		}
+		key := threadKey{m.Room, m.ThreadID}
+		if _, ok := ix.roots[key]; !ok {
+			ix.roots[key] = len(ix.meta)
+		}
+		ix.meta = append(ix.meta, Message{ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents})
+		ix.pos = append(ix.pos, pos)
+		if len(ix.meta)%indexGroup == 0 {
+			b.checkpoint(ix, fi)
+		}
+	}
+	ix.file = fi
+	b.index = ix
+	return ix, nil
+}
+
+func (b *Board) messageHeadersUnlocked() ([]Message, error) {
+	ix, err := b.indexUnlocked()
+	if err != nil {
+		return nil, err
+	}
+	return ix.meta, nil
+}
+
+func (b *Board) ReadForAgent(cred *AgentCredential, room string, threadID, limit, sinceID int) ([]Message, int, error) {
+	return b.readPage(cred, room, threadID, limit, sinceID, 0)
+}
+
+// sinceID and beforeID are exclusive. A forward page returns the earliest
+// visible changes. A backward page returns the latest visible history.
+func (b *Board) readPage(cred *AgentCredential, room string, threadID, limit, sinceID, beforeID int) ([]Message, int, error) {
+	room = cleanToken(room, "general")
+	limit = min(200, max(1, limit))
+	var out []Message
+	held := 0
 	err := b.withLock(false, func() error {
 		pol := b.loadPolicyUnlocked()
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
-		if !isAgentAllowedInRoom(pol, cred, cleanRoom) {
-			return fmt.Errorf("compartment ACL: agent '%s' is not permitted in #%s", cred.Agent, cleanRoom)
+		if !isAgentAllowedInRoom(pol, cred, room) {
+			return errors.New("room access denied")
 		}
-		all, err := b.loadMessagesUnlocked()
+		ix, err := b.indexUnlocked()
 		if err != nil {
 			return err
 		}
-		if threadID > 0 && cred.Role != "admin" {
-			var tAllow []string
-			for _, m := range all {
-				if m.Room == cleanRoom && m.ThreadID == threadID && len(m.AllowedAgents) > 0 {
-					tAllow = m.AllowedAgents
-					break
+		q, err := b.loadQuarantineUnlocked()
+		if err != nil {
+			return err
+		}
+		for _, p := range q {
+			if p.Room == room && (threadID == 0 || p.ThreadID == threadID) && isAgentAllowedInThread(pol, cred, room, p.ThreadID, p.AllowedAgents) {
+				held++
+			}
+		}
+		if threadID > 0 {
+			i, found := ix.roots[threadKey{room, threadID}]
+			if !found && held == 0 {
+				return missingThread(room, threadID)
+			}
+			if found && !isAgentAllowedInThread(pol, cred, room, threadID, ix.meta[i].AllowedAgents) {
+				return errors.New("thread access denied")
+			}
+		}
+		lo := sort.Search(len(ix.meta), func(i int) bool { return ix.meta[i].ID > sinceID })
+		hi := len(ix.meta)
+		if beforeID > 0 {
+			hi = sort.Search(hi, func(i int) bool { return ix.meta[i].ID >= beforeID })
+		}
+		step, start := 1, lo
+		if sinceID == 0 {
+			step, start = -1, hi-1
+		}
+		var f *os.File
+		for i := start; i >= lo && i < hi && len(out) < limit; i += step {
+			m := ix.meta[i]
+			if m.Room != room || (threadID != 0 && m.ThreadID != threadID) || (m.Status == "blocked" && cred.Role != "admin") {
+				continue
+			}
+			if !isAgentAllowedInThread(pol, cred, room, m.ThreadID, m.AllowedAgents) {
+				continue
+			}
+			if f == nil {
+				f, err = os.Open(b.messagesPath)
+				if err != nil {
+					return err
 				}
+				defer f.Close()
 			}
-			if !isAgentAllowedInThread(pol, cred, cleanRoom, threadID, tAllow) {
-				return fmt.Errorf("thread ACL: agent '%s' is not on Thread #%d's participant allowlist", cred.Agent, threadID)
+			p := ix.pos[i]
+			line := make([]byte, p.n)
+			if _, err := f.ReadAt(line, p.off); err != nil {
+				return err
 			}
+			full, err := b.decodeMessage(line)
+			if err != nil {
+				return err
+			}
+			if full.ID != m.ID || full.Room != m.Room || full.ThreadID != m.ThreadID {
+				return errors.New("message index changed")
+			}
+			full.AllowedAgents = resolveThreadAllowlist(pol, full.ThreadID, full.AllowedAgents)
+			out = append(out, full)
 		}
-		for _, m := range all {
-			if m.Room != cleanRoom || m.ID <= sinceID {
-				continue
-			}
-			if threadID > 0 && m.ThreadID != threadID {
-				continue
-			}
-			m.AllowedAgents = resolveThreadAllowlist(pol, m.ThreadID, m.AllowedAgents)
-			if !isAgentAllowedInThread(pol, cred, cleanRoom, m.ThreadID, m.AllowedAgents) {
-				continue
-			}
-			if m.Status == "blocked" && cred.Role != "admin" {
-				continue
-			}
-			filtered = append(filtered, m)
-		}
-		if sinceID > 0 {
-			if len(filtered) > limit {
-				filtered = filtered[:limit]
-			}
-		} else {
-			if len(filtered) > limit {
-				filtered = filtered[len(filtered)-limit:]
-			}
-		}
-		qList, _ := b.loadQuarantineUnlocked()
-		for _, q := range qList {
-			if q.Room == cleanRoom && (threadID == 0 || q.ThreadID == threadID) {
-				if isAgentAllowedInThread(pol, cred, cleanRoom, q.ThreadID, q.AllowedAgents) {
-					heldCount++
-				}
-			}
+		if step < 0 {
+			slices.Reverse(out)
 		}
 		return nil
 	})
-	return filtered, heldCount, err
+	return out, held, err
+}
+
+// Cache only complete groups. No additional writes on the normal single-message
+// path. A missing or unreadable checkpoint simply shortens the restored prefix.
+const indexGroup = 128
+
+type indexBlock struct {
+	Meta    []Message
+	Offsets []int64
+}
+
+func (b *Board) checkpointPath(start int) string {
+	return filepath.Join(b.messagesPath+".offsets", strconv.Itoa(start))
+}
+func indexDomain(fi os.FileInfo) string {
+	st := fi.Sys().(*syscall.Stat_t)
+	return fmt.Sprintf("offsets-v1-%d-%d", st.Dev, st.Ino)
+}
+func (b *Board) checkpoint(ix *messageIndex, fi os.FileInfo) {
+	n := len(ix.meta)
+	start := n - indexGroup
+	block := indexBlock{Meta: ix.meta[start:n]}
+	for _, pos := range ix.pos[start:n] {
+		block.Offsets = append(block.Offsets, pos.off)
+	}
+	last := ix.pos[n-1]
+	block.Offsets = append(block.Offsets, last.off+int64(last.n))
+	rec, err := encryptPayloadPQ(b.ek, indexDomain(fi), start+1, block)
+	if err != nil {
+		return
+	}
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	path := b.checkpointPath(start)
+	if os.MkdirAll(filepath.Dir(path), 0700) != nil {
+		return
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".writing-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(line)
+	if closeErr := f.Close(); err == nil && closeErr == nil {
+		_ = os.Rename(f.Name(), path)
+	}
+}
+func (b *Board) restoreIndex(ix *messageIndex, fi os.FileInfo) int64 {
+	var end int64
+	for end < fi.Size() {
+		n := len(ix.meta)
+		line, err := os.ReadFile(b.checkpointPath(n))
+		if err != nil {
+			break
+		}
+		var rec EncryptedRecord
+		var block indexBlock
+		if json.Unmarshal(line, &rec) != nil || rec.ID != n+1 || decryptPayloadPQ(b.dk, indexDomain(fi), rec, &block) != nil {
+			break
+		}
+		if len(block.Meta) != indexGroup || len(block.Offsets) != indexGroup+1 || block.Offsets[0] != end || block.Offsets[indexGroup] > fi.Size() {
+			break
+		}
+		for j, m := range block.Meta {
+			p := block.Offsets[j]
+			next := block.Offsets[j+1]
+			if next <= p || (len(ix.meta) > 0 && m.ID <= ix.meta[len(ix.meta)-1].ID) {
+				return end
+			}
+			key := threadKey{m.Room, m.ThreadID}
+			if _, ok := ix.roots[key]; !ok {
+				ix.roots[key] = len(ix.meta)
+			}
+			ix.meta = append(ix.meta, m)
+			ix.pos = append(ix.pos, msgPosition{p, int(next - p)})
+			end = next
+		}
+	}
+	return end
 }
 
 func (b *Board) ListRooms(cred *AgentCredential) ([]RoomInfo, error) {
@@ -3959,7 +4230,7 @@ func (b *Board) ListRooms(cred *AgentCredential) ([]RoomInfo, error) {
 				stats[r] = &RoomInfo{Room: r, AllowedACL: acl}
 			}
 		}
-		all, err := b.loadMessagesUnlocked()
+		all, err := b.messageHeadersUnlocked()
 		if err != nil {
 			return err
 		}
@@ -4009,6 +4280,223 @@ func (b *Board) ListRooms(cred *AgentCredential) ([]RoomInfo, error) {
 	return out, nil
 }
 
+type threadMissing struct {
+	Room string
+	ID   int
+}
+
+func (e *threadMissing) Error() string {
+	return fmt.Sprintf("Thread #%d does not exist or was deleted in #%s. Refresh the conversation list and select an existing thread. Use thread_id=0 only to start a new conversation intentionally.", e.ID, e.Room)
+}
+func missingThread(room string, id int) error { return &threadMissing{room, id} }
+func writeMissingThread(w http.ResponseWriter, err error) bool {
+	var e *threadMissing
+	if !errors.As(err, &e) {
+		return false
+	}
+	writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "code": "THREAD_NOT_FOUND", "thread_id": e.ID, "room": e.Room, "retryable": false, "error": e.Error()})
+	return true
+}
+
+// Copy untouched ciphertext byte for byte. Never discard unreadable records.
+func (b *Board) stageThreadRemoval(path, domain, room string, tid int, pol *PrivacyPolicy, objects *[]BlobRecord) (int, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	tmp, err := os.OpenFile(path+".prune", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return 0, err
+	}
+	defer tmp.Close()
+	count := 0
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 65536), 4<<20)
+	for sc.Scan() {
+		if len(bytes.TrimSpace(sc.Bytes())) == 0 {
+			continue
+		}
+		var rec EncryptedRecord
+		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
+			return 0, err
+		}
+		var row struct {
+			Room       string
+			ThreadID   int    `json:"thread_id"`
+			BlobID     string `json:"blob_id"`
+			Backend    string
+			ObjectPath string `json:"object_path"`
+		}
+		if err := decryptPayloadPQ(b.dk, domain, rec, &row); err != nil {
+			return 0, err
+		}
+		if domain == "msg" || domain == "quarantine" {
+			if row.ThreadID <= 0 {
+				row.ThreadID = rec.ID
+			}
+			if domain == "msg" {
+				pol.MessageFloor = max(pol.MessageFloor, rec.ID)
+			} else {
+				pol.HeldFloor = max(pol.HeldFloor, rec.ID)
+			}
+		}
+		if row.ThreadID == tid && (row.Room == room || domain == "sealed-"+b.boardID) {
+			if domain == "blob" {
+				*objects = append(*objects, BlobRecord{BlobID: row.BlobID, Backend: row.Backend, ObjectPath: row.ObjectPath})
+			}
+			count++
+			continue
+		}
+		if _, err := tmp.Write(append(sc.Bytes(), '\n')); err != nil {
+			return 0, err
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return 0, err
+	}
+	if err := tmp.Sync(); err != nil {
+		return 0, err
+	}
+	return count, tmp.Close()
+}
+
+// The marker is published only after all replacement files have been staged.
+// A process interrupted between renames finishes the transaction under flock.
+func (b *Board) prunePaths() []string {
+	return []string{b.messagesPath, b.quarantinePath, b.blobsPath, b.sealedPath, b.policyPath}
+}
+func (b *Board) completePruneUnlocked() error {
+	for _, path := range b.prunePaths() {
+		if err := os.Rename(path+".prune", path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	_ = os.RemoveAll(b.messagesPath + ".offsets")
+	return os.Remove(b.messagesPath + ".commit")
+}
+func (b *Board) DeleteThread(cred *AgentCredential, room string, tid int) (int, error) {
+	if cred == nil || cred.Role != "admin" {
+		return 0, errors.New("board owner required")
+	}
+	if tid <= 0 || room == "" || cleanToken(room, "") != room {
+		return 0, errors.New("specify a room and positive thread_id")
+	}
+	var count int
+	var objects []BlobRecord
+	err := b.withLock(true, func() error {
+		pol := b.loadPolicyUnlocked()
+		if pol.loadFailed {
+			return errors.New("cannot update the board policy")
+		}
+		ix, err := b.indexUnlocked()
+		if err != nil {
+			return err
+		}
+		q, err := b.loadQuarantineUnlocked()
+		if err != nil {
+			return err
+		}
+		_, exists := ix.roots[threadKey{room, tid}]
+		for _, item := range q {
+			if item.ThreadID == tid && item.Room == room {
+				exists = true
+			}
+		}
+		if !exists {
+			return missingThread(room, tid)
+		}
+		// A legacy board may have used the same number in another room.
+		shared := false
+		for k := range ix.roots {
+			if k.id == tid && k.room != room {
+				shared = true
+			}
+		}
+		for _, item := range q {
+			if item.ThreadID == tid && item.Room != room {
+				shared = true
+			}
+		}
+		if !shared {
+			delete(pol.ThreadACLs, strconv.Itoa(tid))
+		}
+		pol.NextThreadID = max(pol.NextThreadID, tid)
+		staged := false
+		defer func() {
+			if !staged {
+				for _, path := range b.prunePaths() {
+					_ = os.Remove(path + ".prune")
+				}
+			}
+		}()
+		for i, domain := range []string{"msg", "quarantine", "blob", "sealed-" + b.boardID} {
+			path := b.prunePaths()[i]
+			if err := os.Remove(path + ".prune"); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if i == 3 && shared {
+				continue
+			}
+			n, err := b.stageThreadRemoval(path, domain, room, tid, &pol, &objects)
+			if err != nil {
+				return err
+			}
+			if i < 2 {
+				count += n
+			}
+		}
+		stagedPolicy := &Board{policyPath: b.policyPath + ".prune", ek: b.ek, dk: b.dk}
+		if err := stagedPolicy.savePolicyUnlocked(pol); err != nil {
+			return err
+		}
+		if err := os.WriteFile(b.messagesPath+".commit", []byte("ready\n"), 0600); err != nil {
+			return err
+		}
+		staged = true
+		if err := b.completePruneUnlocked(); err != nil {
+			return err
+		}
+		b.streamMu.Lock()
+		for _, st := range b.streams {
+			if st.Room == room && st.ThreadID == tid {
+				*st = ActiveStream{SID: st.SID, Sender: st.Sender, Room: room, ThreadID: tid, UpdatedAt: st.UpdatedAt, deleted: true}
+			}
+		}
+		b.streamMu.Unlock()
+		b.index = nil
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	b.broadcast(SSEEvent{Type: "clear", Room: room})
+	for _, br := range objects {
+		if br.Backend == "local" && br.BlobID != "" && filepath.Base(br.BlobID) == br.BlobID {
+			_ = os.Remove(filepath.Join(b.localBlobsDir, br.BlobID+".enc"))
+		} else if br.Backend == "gcs" && b.gcs != nil && br.ObjectPath != "" {
+			b.removeCloudBlob(br.ObjectPath)
+		}
+	}
+	return count, nil
+}
+
+func (b *Board) removeCloudBlob(object string) {
+	if object != "" && b.gcs != nil {
+		go func(obj string) {
+			if delURL, sErr := b.gcs.SignV4URL(http.MethodDelete, obj, 300, nil); sErr == nil {
+				if req, rErr := http.NewRequest(http.MethodDelete, delURL, nil); rErr == nil {
+					if resp, dErr := newPQHTTPClient().Do(req); dErr == nil {
+						_ = resp.Body.Close()
+					}
+				}
+			}
+		}(object)
+	}
+}
 func (b *Board) ClearRoom(cred *AgentCredential, room string) (int, error) {
 	if cred == nil || cred.Role != "admin" {
 		return 0, errors.New("only admin can clear encrypted room logs")
@@ -4034,6 +4522,15 @@ func (b *Board) ClearRoom(cred *AgentCredential, room string) (int, error) {
 			buf.Write(line)
 			buf.WriteByte('\n')
 		}
+		pol := b.loadPolicyUnlocked()
+		for _, m := range all {
+			pol.NextThreadID = max(pol.NextThreadID, m.ThreadID)
+			pol.MessageFloor = max(pol.MessageFloor, m.ID)
+		}
+		if err := b.savePolicyUnlocked(pol); err != nil {
+			return err
+		}
+		_ = os.RemoveAll(b.messagesPath + ".offsets")
 		tmp := b.messagesPath + ".tmp"
 		if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
 			return err
@@ -4800,6 +5297,7 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 					"room":      map[string]any{"type": "string", "description": "Room name (default: 'general').", "default": "general"},
 					"thread_id": map[string]any{"type": "integer", "description": "Optional Thread ID (0 = all visible threads).", "default": 0},
 					"limit":     map[string]any{"type": "integer", "description": "Max messages (1-200, default: 25).", "default": 25},
+					"before_id": map[string]any{"type": "integer", "description": "Return history strictly before this message ID. Omit since_id."},
 					"since_id":  map[string]any{"type": "integer", "description": "Only return messages newer than this ID.", "default": 0},
 				},
 			},
@@ -5013,7 +5511,7 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 		switch p.Name {
 		case "board_read":
 			room := strArg("room", "general")
-			msgs, held, err := b.ReadForAgent(cred, room, intArg("thread_id", 0), intArg("limit", 25), intArg("since_id", 0))
+			msgs, held, err := b.readPage(cred, room, intArg("thread_id", 0), intArg("limit", 25), intArg("since_id", 0), intArg("before_id", 0))
 			if err != nil {
 				return toolResult(idVal, "Access denied: "+err.Error(), true)
 			}
@@ -5041,6 +5539,13 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 			return toolResult(idVal, formatMessagesForAgent(room, msgs, held)+fmt.Sprintf("\n\nNEXT since_id=%d", next), false)
 
 		case "board_post":
+			if v, exists := p.Arguments["thread_id"]; exists {
+				value := intArg("thread_id", -1)
+				n, isNumber := v.(float64)
+				if value < 0 || isNumber && n != float64(value) {
+					return toolResult(idVal, "Invalid thread_id. Use a positive integer for a reply or 0 for a new conversation.", true)
+				}
+			}
 			msg, held, err := b.SubmitPost(
 				cred,
 				strArg("sender", cred.Agent),
@@ -5053,6 +5558,10 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 				strSliceArg("allowed_agents"),
 			)
 			if err != nil {
+				var missing *threadMissing
+				if errors.As(err, &missing) {
+					return toolResult(idVal, "THREAD_NOT_FOUND: "+err.Error(), true)
+				}
 				return toolResult(idVal, "BLOCKED: "+err.Error(), true)
 			}
 			if held != nil {
@@ -5988,6 +6497,36 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		}
 
 		// Per-Thread Participant Allowlist Update (`POST .../api/threads/acl`)
+		if subPath == "/api/threads" {
+			if r.Method != http.MethodDelete {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", true)
+			if !ok {
+				return
+			}
+			if cred.Role != "admin" {
+				writeJSON(w, 403, map[string]any{"ok": false, "error": "board owner required"})
+				return
+			}
+			q := r.URL.Query()
+			room := q.Get("room")
+			tid, e := strconv.Atoi(q.Get("thread_id"))
+			if e != nil || tid <= 0 || room == "" || cleanToken(room, "") != room || len(q["room"]) != 1 || len(q["thread_id"]) != 1 {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "specify one room and positive thread_id"})
+				return
+			}
+			n, e := b.DeleteThread(cred, room, tid)
+			if e != nil {
+				if !writeMissingThread(w, e) {
+					writeJSON(w, 500, map[string]any{"ok": false, "error": "Could not complete thread deletion. Refresh to verify the current state."})
+				}
+				return
+			}
+			writeJSON(w, 200, map[string]any{"ok": true, "thread_id": tid, "deleted": n})
+			return
+		}
 		if subPath == "/api/threads/acl" {
 			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyCap)
 			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", true)
@@ -6039,6 +6578,9 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			st, err := b.StartStream(cred, in.Room, in.Recipient, in.ThreadID, in.ThreadTopic, in.AllowedAgents)
 			if err != nil {
+				if writeMissingThread(w, err) {
+					return
+				}
 				status := http.StatusForbidden
 				if strings.Contains(err.Error(), "lockdown") {
 					status = http.StatusServiceUnavailable
@@ -6070,6 +6612,9 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			st, aborted, err := b.AppendStreamChunk(cred, in.SID, in.Delta)
 			if err != nil {
+				if writeMissingThread(w, err) {
+					return
+				}
 				status := http.StatusBadRequest
 				if aborted {
 					status = httpStatusStopStream
@@ -6101,6 +6646,9 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			msg, held, err := b.FinishStream(cred, in.SID, in.Attestation)
 			if err != nil {
+				if writeMissingThread(w, err) {
+					return
+				}
 				writeJSON(w, httpStatusStopStream, map[string]any{"ok": false, "aborted": true, "error": err.Error()})
 				return
 			}
@@ -6132,6 +6680,9 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			msg, err := b.KillStream(cred, in.SID, in.FreezeAgent)
 			if err != nil {
+				if writeMissingThread(w, err) {
+					return
+				}
 				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
@@ -6157,6 +6708,9 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			br, uploadURL, headers, err := b.InitEncryptedBlob(cred, in)
 			if err != nil {
+				if writeMissingThread(w, err) {
+					return
+				}
 				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
@@ -6191,6 +6745,9 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			msg, held, br, err := b.CommitEncryptedBlob(cred, strings.TrimSpace(in.BlobID))
 			if err != nil {
+				if writeMissingThread(w, err) {
+					return
+				}
 				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
@@ -6267,8 +6824,16 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					limit = 150
 				}
 				sinceID, _ := strconv.Atoi(q.Get("since_id"))
-				msgs, heldCount, err := b.ReadForAgent(cred, room, threadID, limit, sinceID)
+				beforeID, _ := strconv.Atoi(q.Get("before_id"))
+				if beforeID < 0 || sinceID < 0 || beforeID > 0 && sinceID > 0 {
+					writeJSON(w, 400, map[string]any{"ok": false, "error": "use one cursor"})
+					return
+				}
+				msgs, heldCount, err := b.readPage(cred, room, threadID, limit, sinceID, beforeID)
 				if err != nil {
+					if writeMissingThread(w, err) {
+						return
+					}
 					status := http.StatusForbidden
 					if strings.Contains(err.Error(), "lockdown") {
 						status = http.StatusServiceUnavailable
@@ -6307,11 +6872,17 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					"agent_handles":  agentHandles,
 					"held_count":     heldCount,
 					"messages":       msgs,
+					"next_since_id":  nextCursor(msgs, sinceID),
 					"quarantine":     quarantine,
 					"active_streams": activeStreams,
 					"blobs":          blobs,
 					"rooms":          rooms,
-					"blob_backend":   func() string { if b.gcs != nil { return "gcs:" + b.gcs.Bucket }; return "local-encrypted" }(),
+					"blob_backend": func() string {
+						if b.gcs != nil {
+							return "gcs:" + b.gcs.Bucket
+						}
+						return "local-encrypted"
+					}(),
 				})
 
 			case http.MethodPost:
@@ -6331,6 +6902,9 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				}
 				msg, held, err := b.SubmitPost(cred, in.Sender, in.Content, in.Room, in.Recipient, in.Attestation, in.ThreadID, in.ThreadTopic, in.AllowedAgents)
 				if err != nil {
+					if writeMissingThread(w, err) {
+						return
+					}
 					status := http.StatusForbidden
 					if strings.Contains(err.Error(), "lockdown") {
 						status = http.StatusServiceUnavailable
@@ -6348,6 +6922,10 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				room := r.URL.Query().Get("room")
 				if room == "" {
 					room = "general"
+				}
+				if r.URL.Query().Has("thread_id") {
+					writeJSON(w, 400, map[string]any{"ok": false, "error": "Use DELETE /api/threads for one conversation"})
+					return
 				}
 				deleted, err := b.ClearRoom(cred, room)
 				if err != nil {
@@ -6467,6 +7045,9 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			w.Header().Set("Cache-Control", "no-cache, no-transform")
 			w.Header().Set("X-Accel-Buffering", "no")
 			if err != nil {
+				if writeMissingThread(w, err) {
+					return
+				}
 				status := http.StatusForbidden
 				if errors.Is(err, errWaitBusy) {
 					status = http.StatusTooManyRequests
@@ -8862,10 +9443,60 @@ async function decideQ(qid, action) {
   await refreshState();
 }
 
-async function refreshState() {
-  const res = await apiFetch("/api/messages?room=" + encodeURIComponent(currentRoom) + "&limit=200");
-  if (res.status === 401 || res.status === 403) { showGate(); return; }
-  const d = await res.json();
+let feedRoom = "", cachedPosts = new Map(), newestPost = 0, hasOlder = false, feedSeq = 0;
+function resetFeed() {
+  feedRoom = currentRoom;
+  feedSeq++;
+  cachedPosts.clear();
+  newestPost = 0;
+  hasOlder = false;
+}
+async function deleteConversation(tid) {
+  const room = currentRoom;
+  if (!confirm("Delete conversation #" + tid + " in #" + room + "? This permanently removes its messages, held drafts and linked files, and stops active replies. This cannot be undone.")) return;
+  const r = await apiFetch("/api/threads?room=" + encodeURIComponent(room) + "&thread_id=" + tid, {method:"DELETE"});
+  if (!r.ok && r.status !== 404) { toast("Could not delete conversation. Refresh and try again."); return; }
+  if (room !== currentRoom) return;
+  resetFeed();
+  if (replyThreadId === tid) setReplyThread(0, "");
+  if (focusedThreadId === tid) selectThread(0, ""); else await refreshState();
+  toast(r.ok ? "Conversation #" + tid + " deleted." : "This conversation no longer exists.");
+}
+function historyButton(container) {
+  if (!hasOlder) return;
+  const more = document.createElement("button");
+  more.className = "btn";
+  more.type = "button";
+  more.textContent = "Load older history";
+  more.onclick = function() { refreshState(true); };
+  container.appendChild(more);
+}
+async function refreshState(older) {
+  if (feedRoom !== currentRoom) resetFeed();
+  const seq = ++feedSeq, room = currentRoom, size = 50;
+  const oldest = cachedPosts.keys().next().value;
+  const backward = older === true && oldest > 0;
+  let cursor = backward ? oldest : newestPost;
+  let d;
+  do {
+    const key = backward ? "before_id" : "since_id";
+    const res = await apiFetch("/api/messages?room=" + encodeURIComponent(room) + "&limit=" + size + "&" + key + "=" + cursor);
+    if (res.status === 401 || res.status === 403) { showGate(); return; }
+    if (!res.ok) { toast("Could not refresh this room."); return; }
+    d = await res.json();
+    if (seq !== feedSeq || room !== currentRoom) return;
+    const rows = d.messages || [];
+    if (backward || !cursor) hasOlder = rows.length === size && rows[0].id > 1;
+    if (backward) {
+      cachedPosts = new Map(rows.map(function(m){return [m.id,m];}).concat(Array.from(cachedPosts)));
+      break;
+    }
+    rows.forEach(function(m) { cachedPosts.set(m.id,m); });
+    newestPost = Math.max(newestPost, d.next_since_id || 0);
+    if (!cursor || rows.length < size || newestPost <= cursor) break;
+    cursor = newestPost;
+  } while (true);
+  d.messages = Array.from(cachedPosts.values());
   if (d.board_id && !API_PREFIX) {
     API_PREFIX = "/b/" + d.board_id;
   }
@@ -9019,6 +9650,7 @@ async function refreshState() {
         '<div style="font-size:13.5px;margin-bottom:14px">Use the Guided Setup Wizard above to pick a goal and connect your AIs in 30 seconds!</div>' +
         '<button type="button" class="btn primary" onclick="document.getElementById(\'wizard-card\').style.display=\'block\';goWizardStep(1)">Start Guided Setup Wizard</button>' +
       '</div>';
+    historyButton(fWrap);
     return;
   }
 
@@ -9060,11 +9692,13 @@ async function refreshState() {
         '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
           '<button class="btn" style="min-height:32px;padding:4px 11px;font-size:12px" type="button" data-act="invite">+ Invite AI</button>' +
           '<button class="btn power-only" style="min-height:30px;padding:3px 10px;font-size:12px" type="button" data-act="focus">Focus</button>' +
+          '<button class="btn danger" style="min-height:32px;padding:4px 10px;font-size:12px" type="button" data-act="delete">Delete</button>' +
           '<button class="btn primary" style="min-height:32px;padding:4px 12px;font-size:12.5px" type="button" data-act="reply">Reply</button>' +
         '</div>' +
       '</div>' +
       '<div class="thread-body"></div>';
 
+    box.querySelector('[data-act="delete"]').onclick = function() { deleteConversation(t.tid); };
     box.querySelector("[data-edit-acl]").onclick = function() { openACLModal(t.tid, t.allowed); };
     // Bind handlers in JS: agent-controlled topics must never be spliced into inline handler source.
     box.querySelector('[data-act="focus"]').onclick = function() { selectThread(t.tid, t.topic); };
@@ -9156,6 +9790,7 @@ async function refreshState() {
     mb.onclick = function() { threadPagesShown++; refreshState(); };
     fWrap.appendChild(mb);
   }
+  historyButton(fWrap);
 }
 
 async function sendMsg(e) {
@@ -9166,11 +9801,8 @@ async function sendMsg(e) {
   if (!txt) return;
   const topic = topicBox.value.trim();
   const checkedACL = Array.from(document.querySelectorAll(".new-acl-chk:checked")).map(function(c) { return c.value; });
-  box.value = "";
-  topicBox.value = "";
-  document.querySelectorAll(".new-acl-chk").forEach(function(c) { c.checked = false; });
-  if (uxMode === "simple") document.getElementById("topic-row").style.display = "none";
-  await apiFetch("/api/messages", {
+  const oldText = box.value, target = replyThreadId;
+  const res = await apiFetch("/api/messages", {
     method: "POST",
     headers: {"Content-Type":"application/json"},
     body: JSON.stringify({
@@ -9182,6 +9814,21 @@ async function sendMsg(e) {
       content: txt
     })
   });
+  if (!res.ok) {
+    const fail = await res.json().catch(function(){return {};});
+    if (fail.code === "THREAD_NOT_FOUND") {
+      resetFeed();
+      toast("Conversation #" + target + " no longer exists. Your draft is here. Choose a different conversation or cancel the reply.");
+      await refreshState();
+    } else toast(fail.error || "Message was not sent. Your draft is here.");
+    return;
+  }
+  if (box.value === oldText && target === replyThreadId) {
+  box.value = "";
+  topicBox.value = "";
+  document.querySelectorAll(".new-acl-chk").forEach(function(c) { c.checked = false; });
+  if (uxMode === "simple") document.getElementById("topic-row").style.display = "none";
+  }
   await refreshState();
 }
 
@@ -9193,6 +9840,7 @@ function confirmClearRoom() {
 async function clearRoomConfirmed() {
   document.getElementById("clear-modal").classList.remove("open");
   await apiFetch("/api/messages?room=" + encodeURIComponent(currentRoom), {method:"DELETE"});
+  resetFeed();
   selectThread(0, "");
   toast("Cleared #" + currentRoom);
 }
@@ -9200,7 +9848,15 @@ async function clearRoomConfirmed() {
 function connectSSE() {
   if (es) es.close();
   es = new EventSource((API_PREFIX || "") + "/api/events");
-  es.onmessage = function() { refreshState(); };
+  let scheduled = false;
+  es.onmessage = function(event) {
+    let data = {};
+    try { data = JSON.parse(event.data); } catch (e) {}
+    if (data.type === "clear" || data.type === "policy") resetFeed();
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(function(){ scheduled = false; refreshState(); }, 200);
+  };
 }
 
 async function boot() {
