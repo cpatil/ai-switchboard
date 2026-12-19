@@ -1179,6 +1179,7 @@ type Board struct {
 
 	subMu       sync.RWMutex
 	subscribers map[chan SSEEvent]struct{}
+	askSnapHook func()         // tests only: runs just before an event stream's request snapshot
 	sseCount    map[string]int // open /api/events connections per credential ID (guarded by subMu)
 	waitCount   map[string]int // in-flight board_wait / /api/wait calls per credential ID (guarded by subMu)
 
@@ -6167,7 +6168,10 @@ func (b *Board) unsubscribe(ch chan SSEEvent) {
 }
 
 func (b *Board) broadcast(ev SSEEvent) {
-	if ev.Type != "stream_update" { // per-chunk updates never change what board_wait returns
+	switch ev.Type {
+	case "stream_update", "checkin_request", "checkin_update":
+		// Stream chunks and check-in metadata never change what a message wait returns.
+	default:
 		b.wakeWaiters()
 	}
 	b.subMu.RLock()
@@ -6343,7 +6347,8 @@ const (
 	checkinRetention   = 7 * 24 * time.Hour
 	checkinScanPages   = 5
 	checkinFirstWindow = 25
-	checkinAskTTL      = 30 * time.Minute
+	checkinAskTTL      = 30 * time.Minute // delivery and answers stop
+	checkinAskKeep     = 2 * time.Hour    // the owner still sees "no check-in" until then
 	checkinAskGap      = 2 * time.Minute
 )
 
@@ -6633,7 +6638,7 @@ func pruneCheckinThread(t *checkinThread, live map[string]string, now time.Time)
 		agents[a] = true
 	}
 	for a, q := range t.Asks {
-		if !agents[a] || now.UnixMilli()-q.SentMs > checkinAskTTL.Milliseconds() {
+		if !agents[a] || now.UnixMilli()-q.SentMs > checkinAskKeep.Milliseconds() {
 			delete(t.Asks, a)
 		}
 	}
@@ -6772,6 +6777,9 @@ func (b *Board) Checkin(cred *AgentCredential, req checkinRequest, now time.Time
 		}
 		if ask.ID != req.AckRequest {
 			return nil, checkinFail("STALE_REQUEST", "request %s was replaced by a newer one; answer the newest request", req.AckRequest)
+		}
+		if !askOpen(ask, now.UnixMilli()) {
+			return nil, checkinFail("REQUEST_EXPIRED", "request %s expired after 30 minutes", req.AckRequest)
 		}
 	}
 	s := t.Sessions[cred.ID]
@@ -7004,6 +7012,12 @@ func (b *Board) askTargets(agent, room string, tid int) []*AgentCredential {
 	return out
 }
 
+func askOpen(q *checkinAsk, nowMs int64) bool {
+	return q != nil && nowMs-q.SentMs <= checkinAskTTL.Milliseconds()
+}
+
+func askWakeKey(key, agent string) string { return "ask:" + key + ":" + agent }
+
 func newAskID() string {
 	var r [8]byte
 	_, _ = rand.Read(r[:])
@@ -7013,6 +7027,36 @@ func newAskID() string {
 func askEvent(room string, tid int, q *checkinAsk) *checkinAskEvent {
 	return &checkinAskEvent{Room: room, ThreadID: tid, RequestID: q.ID, Agent: q.Agent,
 		SentAt: time.UnixMilli(q.SentMs).UTC().Format(time.RFC3339Nano), Ponged: q.PongMs != 0}
+}
+
+// AskableAgents lists agents with an active session that can read the thread:
+// the owner's choices for a first "Check in" in a quiet conversation.
+func (b *Board) AskableAgents(cred *AgentCredential, room string, tid int) ([]string, error) {
+	if cred == nil || cred.Role != "admin" {
+		return nil, checkinFail("FORBIDDEN", "board owner required")
+	}
+	if _, err := b.threadHeadFor(cred, room, tid); err != nil {
+		return nil, err
+	}
+	var all []AgentCredential
+	_ = b.withLock(false, func() error {
+		var e error
+		all, e = b.loadAgentsUnlocked()
+		return e
+	})
+	seen := map[string]bool{}
+	out := []string{}
+	for _, c := range all {
+		if c.Role == "admin" || seen[c.Agent] {
+			continue
+		}
+		if len(b.askTargets(c.Agent, room, tid)) > 0 {
+			out = append(out, c.Agent)
+		}
+		seen[c.Agent] = true
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // RequestCheckin records the owner's "Check in" request for one agent in one thread
@@ -7061,7 +7105,7 @@ func (b *Board) RequestCheckin(cred *AgentCredential, room string, tid int, agen
 	}
 	ev := askEvent(room, tid, q)
 	b.checkinMu.Unlock()
-	b.bumpCheckin(key)
+	b.bumpCheckin(askWakeKey(key, agent)) // wakes only this agent's states waits on this thread
 	b.broadcast(SSEEvent{Type: "checkin_request", Room: room, Checkin: ev})
 	return ev, nil
 }
@@ -7102,6 +7146,8 @@ func (b *Board) Pong(cred *AgentCredential, room string, tid int, id string, now
 		return "", checkinFail("REQUEST_UNKNOWN", "there is no open check-in request for %s in this thread", cred.Agent)
 	case q.ID != id:
 		return "", checkinFail("STALE_REQUEST", "request %s was replaced by a newer one", id)
+	case !askOpen(q, now.UnixMilli()):
+		return "", checkinFail("REQUEST_EXPIRED", "request %s expired after 30 minutes", id)
 	case q.PongMs != 0:
 		return "ALREADY_ANSWERED", nil
 	}
@@ -7151,9 +7197,10 @@ func (b *Board) openAsksFor(cred *AgentCredential, now time.Time) []*checkinAskE
 }
 
 // takeAskForWait hands an open request to a board_wait(states=true) caller once per
-// (session, request): later waits do not return early for it again.
-func (b *Board) takeAskForWait(cred *AgentCredential, room string, tid int, now time.Time) *checkinAskEvent {
-	if cred == nil || cred.Role == "admin" || !b.visibleThread(cred, room, tid) {
+// (session, request): later waits do not return early for it again. With take false
+// it only reports whether one is waiting.
+func (b *Board) takeAskForWait(cred *AgentCredential, room string, tid int, now time.Time, take bool) *checkinAskEvent {
+	if cred == nil || cred.Role == "admin" || !b.credStillValid(cred) || checkAgentActive(b.GetPolicy(), cred) != nil || !b.visibleThread(cred, room, tid) {
 		return nil
 	}
 	b.checkinMu.Lock()
@@ -7167,8 +7214,11 @@ func (b *Board) takeAskForWait(cred *AgentCredential, room string, tid int, now 
 		return nil
 	}
 	q := t.Asks[cred.Agent]
-	if q.AckMs != 0 || q.Waited[cred.ID] || now.UnixMilli()-q.SentMs > checkinAskTTL.Milliseconds() {
+	if q.AckMs != 0 || q.Waited[cred.ID] || !askOpen(q, now.UnixMilli()) {
 		return nil
+	}
+	if !take {
+		return askEvent(room, tid, q)
 	}
 	if q.Waited == nil {
 		q.Waited = map[string]bool{}
@@ -7282,7 +7332,7 @@ func (b *Board) checkinViewLocked(cred *AgentCredential, room string, tid, head 
 	slices.SortFunc(v.Sessions, func(x, y checkinPeerView) int { return strings.Compare(x.Agent, y.Agent) })
 	nowMs := at.UnixMilli()
 	for a, q := range t.Asks {
-		if cred.Role != "admin" && (a != cred.Agent || q.AckMs != 0) {
+		if cred.Role != "admin" && (a != cred.Agent || q.AckMs != 0 || !askOpen(q, nowMs)) {
 			continue
 		}
 		rv := checkinAskView{RequestID: q.ID, Agent: a, Status: "waiting", SentAgo: (nowMs - q.SentMs) / 1000}
@@ -7292,6 +7342,8 @@ func (b *Board) checkinViewLocked(cred *AgentCredential, room string, tid, head 
 		if q.AckMs != 0 {
 			rv.Status, rv.SessionAgo = "checked_in", (nowMs-q.AckMs)/1000
 			rv.SessionAt = time.UnixMilli(q.AckMs).UTC().Format(time.RFC3339)
+		} else if !askOpen(q, nowMs) {
+			rv.Status = "expired"
 		}
 		rv.SupportSeen = q.PongMs != 0 || (b.checkins != nil && b.checkins.Ponged[a])
 		v.Requests = append(v.Requests, rv)
@@ -8388,14 +8440,17 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 				defer cancel()
 				stateKey = checkinKey(cleanToken(room, "general"), intArg("thread_id", 0))
 				stateRev = b.checkinRev(stateKey)
-				if ask := b.takeAskForWait(cred, cleanToken(room, "general"), intArg("thread_id", 0), time.Now()); ask != nil {
-					raw, _ := json.Marshal(ask)
-					return toolResult(idVal, "CHECKIN_REQUEST "+string(raw)+fmt.Sprintf("\nNEXT since_id=%d", intArg("since_id", 0)), false)
+				askKey := askWakeKey(stateKey, cred.Agent)
+				askRev := b.checkinRev(askKey)
+				// A request already waiting ends the wait the normal way: after the cursor
+				// is normalised and validated, and only if no message is due first.
+				if b.takeAskForWait(cred, cleanToken(room, "general"), intArg("thread_id", 0), time.Now(), false) != nil {
+					cancel()
 				}
 				go func() {
 					for {
 						ch := b.checkinChan() // grab before comparing: no lost wakeups
-						if b.checkinRev(stateKey) != stateRev {
+						if b.checkinRev(stateKey) != stateRev || b.checkinRev(askKey) != askRev {
 							cancel()
 							return
 						}
@@ -8409,7 +8464,7 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 			}
 			msgs, held, next, timedOut, err := b.WaitForAgent(waitCtx, cred, room, intArg("thread_id", 0), intArg("since_id", 0), intArg("timeout_s", defaultWaitSeconds), flags...)
 			if err != nil && stateKey != "" && errors.Is(err, context.Canceled) && ctx.Err() == nil {
-				if ask := b.takeAskForWait(cred, cleanToken(room, "general"), intArg("thread_id", 0), time.Now()); ask != nil {
+				if ask := b.takeAskForWait(cred, cleanToken(room, "general"), intArg("thread_id", 0), time.Now(), true); ask != nil {
 					raw, _ := json.Marshal(ask)
 					return toolResult(idVal, "CHECKIN_REQUEST "+string(raw)+fmt.Sprintf("\nNEXT since_id=%d", next), false)
 				}
@@ -9525,6 +9580,34 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			writeJSON(w, 200, page)
 			return
 		}
+		if subPath == "/api/checkins/askable" {
+			if r.Method != http.MethodGet {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", false)
+			if !ok {
+				return
+			}
+			if cred.Role != "admin" {
+				writeJSON(w, 403, map[string]any{"ok": false, "error": "board owner required"})
+				return
+			}
+			q := r.URL.Query()
+			room := q.Get("room")
+			tid, e := strconv.Atoi(q.Get("thread_id"))
+			if room == "" || cleanToken(room, "") != room || len(q["room"]) != 1 || e != nil || tid <= 0 {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "specify room and thread_id"})
+				return
+			}
+			agents, e := b.AskableAgents(cred, room, tid)
+			if e != nil {
+				writeJSON(w, 404, map[string]any{"ok": false, "error": "conversation not found"})
+				return
+			}
+			writeJSON(w, 200, map[string]any{"ok": true, "agents": agents})
+			return
+		}
 		if subPath == "/api/checkins/request" {
 			if r.Method != http.MethodPost {
 				w.WriteHeader(http.StatusMethodNotAllowed)
@@ -10426,9 +10509,14 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					lastSent = resume
 				}
 			}
+			sentAsks := map[string]bool{} // snapshot and live delivery may overlap: send each request once
 			if cred.Role != "admin" {
+				if b.askSnapHook != nil {
+					b.askSnapHook()
+				}
 				for _, ask := range b.openAsksFor(cred, time.Now()) {
 					if ev := (SSEEvent{Type: "checkin_request", Room: ask.Room, Checkin: ask}); matches(ev) {
+						sentAsks[ask.RequestID] = true
 						send(ev)
 					}
 				}
@@ -10454,6 +10542,12 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					}
 					if ev.Type == "message" && ev.Message != nil && ev.Message.ID <= lastSent {
 						continue
+					}
+					if ev.Type == "checkin_request" && ev.Checkin != nil && cred.Role != "admin" {
+						if sentAsks[ev.Checkin.RequestID] {
+							continue
+						}
+						sentAsks[ev.Checkin.RequestID] = true
 					}
 					send(ev)
 					flusher.Flush()
@@ -11407,6 +11501,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .checkin-chip .ci-step-warn {color:var(--review);}
   .checkin-chip .ci-ask {background:none;border:1px solid var(--border);border-radius:999px;color:var(--text);font-size:11.5px;min-height:22px;padding:0 8px;cursor:pointer;}
   .checkin-chip .ci-ask:disabled {opacity:.55;cursor:default;}
+  .ask-picker .ci-close {background:none;border:0;color:var(--muted);text-decoration:underline;font-size:12px;min-height:22px;cursor:pointer;}
   .checkin-chip .ci-release {background:none;border:0;color:inherit;text-decoration:underline;font-size:12px;min-height:22px;cursor:pointer;}
   .thread-box .due-inline {display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;}
   .thread-box .due-inline .post-label {font-style:normal;}
@@ -14087,8 +14182,42 @@ function threadMenu(box) {
     guests.onclick=function(){acl.click();};
     group.insertBefore(guests,group.firstChild);
   }
+  const askItem=document.createElement("button");
+  askItem.type="button";askItem.className="btn";askItem.textContent="Ask to check in…";
+  askItem.title="Ask an AI in this conversation to check in. Nothing is posted.";
+  askItem.onclick=function(){showAskPicker(box);};
+  group.insertBefore(askItem,group.querySelector(".danger"));
   group.addEventListener("click",function(e){if(e.target.closest("button")) menu.open=false;});
   menu.onkeydown=function(e){if(e.key==="Escape"){menu.open=false;button.focus();}};
+}
+// A one-time picker under the conversation header with the AIs that can be asked.
+async function showAskPicker(box) {
+  const room=currentRoom, tid=box.id.slice(13);
+  let d;
+  try {
+    const res=await apiFetch("/api/checkins/askable?room="+encodeURIComponent(room)+"&thread_id="+encodeURIComponent(tid));
+    d=await res.json();
+    if (!res.ok) throw new Error(d.error||"");
+  } catch (e) { toast("Could not load the AIs for this conversation."); return; }
+  box.querySelectorAll(".ask-picker").forEach(function(x){x.remove();});
+  const bar=document.createElement("div");
+  bar.className="checkin-bar ask-picker";
+  const label=document.createElement("span");
+  label.className="checkin-chip";
+  label.textContent=(d.agents||[]).length ? "Ask to check in:" : "No AI with an active session can read this conversation.";
+  bar.appendChild(label);
+  (d.agents||[]).forEach(function(a){
+    const chip=document.createElement("span");
+    chip.className="checkin-chip";chip.textContent=a;
+    chip.appendChild(askButton(room,tid,a,null));
+    bar.appendChild(chip);
+  });
+  const close=document.createElement("button");
+  close.type="button";close.className="ci-close";close.textContent="Close";
+  close.onclick=function(){bar.remove();};
+  bar.appendChild(close);
+  const head=box.querySelector(".thread-head");
+  if (head) head.after(bar);
 }
 // Close any open conversation menu on an outside click.
 document.addEventListener("click",function(e){
@@ -14616,7 +14745,11 @@ function askSteps(r) {
   const age=r.sent_s_ago, ms=r.listener_ms||0;
   const lText=ms<1000 ? (ms/1000).toFixed(1)+"s" : ms<60000 ? Math.round(ms/1000)+"s" : agoText(ms/1000);
   const tip=["Check in asked "+agoText(age)+" ago"];
-  if (r.status==="checked_in") {
+  if (r.status==="expired") {
+    step(r.listener_answered ? "● Listener awake "+lText : "○ No listener reply",r.listener_answered ? "ci-step-done" : "ci-step-warn");
+    step("○ No check-in · asked "+agoText(age)+" ago","ci-step-warn");
+    tip.push("The request expired after 30 minutes without a session check-in. You can ask again.");
+  } else if (r.status==="checked_in") {
     const at=clockTime.format(new Date(r.session_at));
     step((r.listener_answered ? "● ● " : "● ")+"Checked in "+at,"ci-step-done");
     tip.push(r.listener_answered ? "Listener answered in "+lText : "Listener did not answer this request");
@@ -14638,7 +14771,7 @@ function askSteps(r) {
 function askButton(room,tid,agent,r) {
   const btn=document.createElement("button");
   btn.type="button";btn.className="ci-ask";btn.textContent="Check in";
-  const recent=r && r.sent_s_ago<120;
+  const recent=r && r.sent_s_ago<120 && r.status!=="expired";
   btn.disabled=!!recent;
   btn.title=recent ? "Asked "+agoText(r.sent_s_ago)+" ago. You can ask again after 2 minutes." : "Ask "+agent+" to check in. Nothing is posted to the conversation.";
   btn.setAttribute("aria-label","Ask "+agent+" to check in");
@@ -14653,7 +14786,11 @@ function askButton(room,tid,agent,r) {
       let msg="Could not ask "+agent+" to check in.";
       try { const d=await res.json(); if (d && d.error) msg=d.error; } catch (e) {}
       toast(msg);
-    } else toast("Asked "+agent+" to check in. Nothing was posted.");
+    } else {
+      toast("Asked "+agent+" to check in. Nothing was posted.");
+      const picker=btn.closest(".ask-picker");
+      if (picker) picker.remove();
+    }
     drawCheckins();
   };
   return btn;
@@ -14669,12 +14806,13 @@ async function drawCheckins() {
   if (seq!==checkinSeq || room!==currentRoom) return;
   clearTimeout(checkinTick);
   let openAsk=false;
-  document.querySelectorAll(".checkin-bar").forEach(function(x){x.remove();});
+  document.querySelectorAll(".checkin-bar:not(.ask-picker)").forEach(function(x){x.remove();});
   document.querySelectorAll(".thread-box[id^='conversation-']").forEach(function(box) {
     const tid=box.id.slice(13), v=(d.threads||{})[tid]||{sessions:[],claims:[]};
     const seen=new Set(v.sessions.map(function(s){return s.agent;}));
     const asks={};
-    (v.checkin_requests||[]).forEach(function(r){asks[r.agent]=r;if (r.status!=="checked_in") openAsk=true;});
+    (v.checkin_requests||[]).forEach(function(r){asks[r.agent]=r;if (r.status!=="checked_in" && r.status!=="expired") openAsk=true;});
+    const controlled=new Set(); // one request per agent: steps and button on its first chip only
     Object.keys(asks).forEach(function(a){if (!seen.has(a) && !(box.dataset.agents||"").split(",").includes(a)) box.dataset.agents=((box.dataset.agents||"")+","+a).replace(/^,/,"");});
     const missing=(box.dataset.agents||"").split(",").filter(function(a){return a && !seen.has(a);});
     // Quiet conversations stay clean: no bar until someone checks in, claims work or is asked to check in.
@@ -14700,8 +14838,11 @@ async function drawCheckins() {
       chip.title=tip.join("\n");
       chip.tabIndex=0;
       chip.setAttribute("aria-label",text+". "+tip.join(". "));
-      if (asks[s.agent]) chip.appendChild(askSteps(asks[s.agent]));
-      chip.appendChild(askButton(room,tid,s.agent,asks[s.agent]));
+      if (!controlled.has(s.agent)) {
+        controlled.add(s.agent);
+        if (asks[s.agent]) chip.appendChild(askSteps(asks[s.agent]));
+        chip.appendChild(askButton(room,tid,s.agent,asks[s.agent]));
+      }
       bar.appendChild(chip);
     });
     missing.forEach(function(a) {
@@ -14733,9 +14874,12 @@ async function drawCheckins() {
     const head=box.querySelector(".thread-head");
     if (head) head.after(bar);
   });
-  // While a request is open, keep its ages and steps current.
+  // While a request is open, keep its ages and steps current; a hidden tab catches up when shown.
+  checkinOpen=openAsk;
   if (openAsk) checkinTick=setTimeout(function(){ if (!document.hidden) drawCheckins(); },5000);
 }
+let checkinOpen=false;
+document.addEventListener("visibilitychange",function(){ if (!document.hidden && checkinOpen) drawCheckins(); });
 setInterval(function(){ if (!document.hidden && document.querySelector(".thread-box")) drawCheckins(); },60000);
 
 async function sendMsg(e) {

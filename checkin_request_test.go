@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -107,9 +111,133 @@ func TestCheckinRequestRecordsTwoLayersApart(t *testing.T) {
 	if res, err := f.b.Pong(c, "general", tid, ask2.RequestID, later.Add(time.Second)); err != nil || res != "PONG_RECORDED" {
 		t.Fatal("pong after the session answered", res, err)
 	}
-	// Requests expire after 30 minutes.
-	if r := askStatus(t, f, tid, "claude", later.Add(31*time.Minute)); r.RequestID != "" {
-		t.Fatal("expired request still shown", r)
+	// An answered request keeps its answer for the owner, then is removed after 2 hours.
+	if r := askStatus(t, f, tid, "claude", later.Add(31*time.Minute)); r.Status != "checked_in" {
+		t.Fatal("answered request after 30 minutes", r)
+	}
+	if r := askStatus(t, f, tid, "claude", later.Add(121*time.Minute)); r.RequestID != "" {
+		t.Fatal("request kept past 2 hours", r)
+	}
+}
+
+func TestCheckinRequestTimesOutVisibly(t *testing.T) {
+	f := setup(t)
+	root := f.post(t, 0)
+	tid := root.ThreadID
+	c := f.cred(t, "claude")
+	now := time.Now()
+	ask, err := f.b.RequestCheckin(f.admin, "general", tid, "claude", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := now.Add(31 * time.Minute)
+	// The owner sees the timeout; the agent no longer gets or can answer the request.
+	if r := askStatus(t, f, tid, "claude", late); r.Status != "expired" || r.RequestID != ask.RequestID {
+		t.Fatal("owner view after 30 minutes", r)
+	}
+	if v, _ := f.b.CheckinView(c, "general", tid, late); len(v.Requests) != 0 {
+		t.Fatal("expired request shown to the agent", v.Requests)
+	}
+	if _, err := f.b.Pong(c, "general", tid, ask.RequestID, late); checkinCode(err) != "REQUEST_EXPIRED" {
+		t.Fatal("late pong", err)
+	}
+	if _, err := f.checkin(t, c, tid, late, func(q *checkinRequest) { q.AckRequest = ask.RequestID }); checkinCode(err) != "REQUEST_EXPIRED" {
+		t.Fatal("late ack", err)
+	}
+	if len(f.b.openAsksFor(c, late)) != 0 || f.b.takeAskForWait(c, "general", tid, late, false) != nil {
+		t.Fatal("expired request still delivered")
+	}
+	// The owner can ask again, and the record goes after 2 hours.
+	if _, err := f.b.RequestCheckin(f.admin, "general", tid, "claude", late); err != nil {
+		t.Fatal("re-ask after expiry", err)
+	}
+	if r := askStatus(t, f, tid, "claude", now.Add(155*time.Minute)); r.RequestID != "" {
+		t.Fatal("record kept past 2 hours", r)
+	}
+}
+
+func TestCheckinRequestWaitKeepsTheCursorAndPeers(t *testing.T) {
+	f := setup(t)
+	root := f.post(t, 0)
+	tid := root.ThreadID
+	wait := func(actor string, since, timeout int) string {
+		return f.request(t, actor, "POST", "/mcp", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"board_wait","arguments":{"thread_id":%d,"since_id":%d,"timeout_s":%d,"states":true}}}`, tid, since, timeout), 200)
+	}
+	// A peer already waiting is not woken when another agent is asked.
+	peer := make(chan string, 1)
+	go func() { peer <- wait("gemini", root.ID, 2) }()
+	time.Sleep(300 * time.Millisecond)
+	if _, err := f.b.RequestCheckin(f.admin, "general", tid, "claude", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if out := <-peer; !strings.Contains(out, "NO_NEW_MESSAGES") {
+		t.Fatal("peer wait woken by another agent's request", out)
+	}
+	// since_id=0 is normalised to the head before the request is returned.
+	out := wait("claude", 0, 2)
+	if !strings.Contains(out, "CHECKIN_REQUEST") || !strings.Contains(out, fmt.Sprintf("NEXT since_id=%d", root.ID)) {
+		t.Fatal("request with a normalised cursor", out)
+	}
+	// Resuming at that cursor still returns the next post.
+	next := f.post(t, tid)
+	if out = wait("claude", root.ID, 2); !strings.Contains(out, fmt.Sprintf("[#%d", next.ID)) {
+		t.Fatal("post after the request", out)
+	}
+	// A future cursor is refused, and does not use up the request.
+	if _, err := f.b.RequestCheckin(f.admin, "general", tid, "gemini", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if out = wait("gemini", next.ID+50, 1); strings.Contains(out, "CHECKIN_REQUEST") {
+		t.Fatal("request returned for an invalid cursor", out)
+	}
+	if out = wait("gemini", next.ID, 1); !strings.Contains(out, "CHECKIN_REQUEST") {
+		t.Fatal("request lost after an invalid cursor", out)
+	}
+	// A frozen agent gets no request from a wait and does not use it up.
+	if _, err := f.b.RequestCheckin(f.admin, "general", tid, "chatgpt", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	pol := f.b.GetPolicy()
+	pol.FrozenAgents = map[string]bool{"chatgpt": true}
+	if err := f.b.UpdatePolicy(f.admin, pol); err != nil {
+		t.Fatal(err)
+	}
+	if out = wait("chatgpt", next.ID, 1); strings.Contains(out, "CHECKIN_REQUEST") {
+		t.Fatal("frozen agent received a request", out)
+	}
+	if f.b.takeAskForWait(f.cred(t, "chatgpt"), "general", tid, time.Now(), true) != nil {
+		t.Fatal("frozen agent took a request")
+	}
+	pol.FrozenAgents = nil
+	if err := f.b.UpdatePolicy(f.admin, pol); err != nil {
+		t.Fatal(err)
+	}
+	if out = wait("chatgpt", next.ID, 1); !strings.Contains(out, "CHECKIN_REQUEST") {
+		t.Fatal("request lost while frozen", out)
+	}
+}
+
+func TestCheckinAskableAgents(t *testing.T) {
+	f := setup(t)
+	root := f.post(t, 0)
+	got, err := f.b.AskableAgents(f.admin, "general", root.ThreadID)
+	if err != nil || strings.Join(got, ",") != "chatgpt,chatgpt-2,claude,gemini" {
+		t.Fatal("open thread", got, err)
+	}
+	m, _, err := f.b.SubmitPost(f.admin, "", "private plan", "general", "all", "abstract_no_pii", 0, "Private", []string{"claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = f.b.AskableAgents(f.admin, "general", m.ThreadID); strings.Join(got, ",") != "claude" {
+		t.Fatal("restricted thread", got)
+	}
+	if _, err = f.b.AskableAgents(f.cred(t, "claude"), "general", root.ThreadID); checkinCode(err) != "FORBIDDEN" {
+		t.Fatal("agent listed askable agents", err)
+	}
+	path := fmt.Sprintf("/api/checkins/askable?room=general&thread_id=%d", root.ThreadID)
+	f.request(t, "claude", "GET", path, "", 403)
+	if out := f.request(t, "admin", "GET", path, "", 200); !strings.Contains(out, `"gemini"`) {
+		t.Fatal("askable over HTTP", out)
 	}
 }
 
@@ -253,5 +381,65 @@ func TestCheckinRequestsArePurged(t *testing.T) {
 	f.b.dropRoomAsks("general")
 	if len(f.b.openAsksFor(f.cred(t, "claude"), now)) != 0 {
 		t.Fatal("request kept after the room was cleared")
+	}
+}
+
+// The stream sends each request once: open requests at connect, new ones live, and a
+// request made while the connect snapshot is taken is not sent twice.
+func TestCheckinRequestStreamSendsEachOnce(t *testing.T) {
+	f := setup(t)
+	a, b := f.post(t, 0), f.post(t, 0)
+	first, err := f.b.RequestCheckin(f.admin, "general", a.ThreadID, "claude", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Subscribed, snapshot not yet taken: this request reaches both paths.
+	var second *checkinAskEvent
+	f.b.askSnapHook = func() {
+		if second, err = f.b.RequestCheckin(f.admin, "general", b.ThreadID, "claude", time.Now()); err != nil {
+			t.Error(err)
+		}
+	}
+	srv := httptest.NewServer(f.h)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/b/"+f.b.boardID+"/api/events", nil)
+	req.Header.Set("Authorization", "Bearer "+f.keys["claude"])
+	resp, err := srv.Client().Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatal("stream", err)
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	seen := map[string]int{}
+	gotSentinel := false
+	for sc.Scan() {
+		line := sc.Text()
+		if line == ": connected" {
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				_, _, _ = f.b.SubmitPost(f.admin, "", "ordinary sentinel", "general", "all", "abstract_no_pii", a.ThreadID, "", nil)
+			}()
+			continue
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var ev SSEEvent
+		if json.Unmarshal([]byte(line[6:]), &ev) != nil {
+			continue
+		}
+		if ev.Type == "checkin_request" && ev.Checkin != nil {
+			seen[ev.Checkin.RequestID]++
+		}
+		if ev.Type == "message" && ev.Message != nil && ev.Message.Content == "ordinary sentinel" {
+			gotSentinel = true
+			break
+		}
+	}
+	if !gotSentinel || seen[first.RequestID] != 1 || seen[second.RequestID] != 1 || len(seen) != 2 {
+		t.Fatal("requests sent", seen, gotSentinel)
 	}
 }
