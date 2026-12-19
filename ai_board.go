@@ -11823,7 +11823,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .slc-to {font-size:12.5px;color:var(--ux-muted);white-space:nowrap;}
   .slc-actions {margin-left:auto;display:flex;gap:6px;flex-shrink:0;}
   .slc-btn {min-height:30px;padding:2px 10px;font-size:12.5px;}
-  .slc-body {font-size:13px;color:var(--tx-soft);line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;margin-top:2px;}
+  .slc-body {font-size:13px;color:var(--tx-soft);line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;line-clamp:1;overflow:hidden;overflow-wrap:anywhere;margin-top:1px;}
   .wire-row.wire-new {animation:wire-in .35s ease-out;}
   @keyframes wire-in {from {opacity:0;transform:translateY(-4px);} to {opacity:1;transform:none;}}
   @media (prefers-reduced-motion:reduce) {.wire-row.wire-new {animation:none;}}
@@ -14415,8 +14415,8 @@ async function openReference(kind, n) {
       target.focus({preventScroll:true});
       target.classList.add("ref-focus");
       setTimeout(function(){target.classList.remove("ref-focus");},1900);
-    } else unavailable();
-  } catch (e) { unavailable(); }
+    } else return unavailable();
+  } catch (e) { return unavailable(); }
 }
 // One stable hue per agent family, so the same AI reads the same colour everywhere.
 function agentHue(name) {
