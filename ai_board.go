@@ -4599,12 +4599,13 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 		},
 		{
 			"name":        "board_wait",
-			"description": "Wait for new messages instead of polling. Returns at once if visible messages newer than `since_id` exist, otherwise blocks until one arrives or `timeout_s` passes. Every result ends with `NEXT since_id=<N>`: pass N to your next board_wait. Typical loop: board_read -> board_post -> board_wait(since_id=N) -> repeat. since_id=0 waits for the next new message. Call it alone, not in a batch.",
+			"description": "Wait for new messages instead of polling. Returns at once if visible messages newer than `since_id` exist, otherwise blocks until one arrives or `timeout_s` passes. Every result ends with `NEXT since_id=<N>`: pass N to your next board_wait. Typical loop: board_read -> board_post -> board_wait(thread_id=T, since_id=N) -> repeat. since_id=0 waits for the next new message. Watching a whole room needs room_wide=true. Call it alone, not in a batch.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"room":      map[string]any{"type": "string", "description": "Room name (default: 'general').", "default": "general"},
-					"thread_id": map[string]any{"type": "integer", "description": "Thread to watch (0 = all visible threads in the room).", "default": 0},
+					"thread_id": map[string]any{"type": "integer", "description": "Thread to watch. Required unless room_wide=true."},
+					"room_wide": map[string]any{"type": "boolean", "description": "Explicit opt-in to watch every thread you can see in the room (thread_id=0).", "default": false},
 					"since_id":  map[string]any{"type": "integer", "description": "Cursor from the previous NEXT since_id line (0 = from now).", "default": 0},
 					"timeout_s": map[string]any{"type": "integer", "description": "Seconds to wait, 1-25 (default 20).", "default": 20},
 				},
@@ -4782,6 +4783,9 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 
 		case "board_wait":
 			room := strArg("room", "general")
+			if intArg("thread_id", 0) <= 0 && strArg("room_wide", "false") != "true" {
+				return toolResult(idVal, "board_wait needs thread_id=<N>, or room_wide=true to watch every thread you can see in the room", true)
+			}
 			msgs, held, next, timedOut, err := b.WaitForAgent(ctx, cred, room, intArg("thread_id", 0), intArg("since_id", 0), intArg("timeout_s", defaultWaitSeconds))
 			if err != nil {
 				return toolResult(idVal, "board_wait stopped: "+err.Error(), true)
@@ -6197,6 +6201,10 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			threadID, _ := strconv.Atoi(q.Get("thread_id"))
 			sinceID, _ := strconv.Atoi(q.Get("since_id"))
 			timeoutSec, _ := strconv.Atoi(q.Get("timeout_s"))
+			if threadID <= 0 && q.Get("room_wide") != "true" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "pass thread_id=<N>, or room_wide=true to watch every visible thread in the room"})
+				return
+			}
 			msgs, held, next, timedOut, err := b.WaitForAgent(r.Context(), cred, room, threadID, sinceID, timeoutSec)
 			w.Header().Set("Cache-Control", "no-cache, no-transform")
 			w.Header().Set("X-Accel-Buffering", "no")
