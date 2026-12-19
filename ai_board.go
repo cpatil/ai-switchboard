@@ -66,7 +66,7 @@ import (
 )
 
 const (
-	boardVersion          = "4.4.0"
+	boardVersion          = "4.4.1"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -5397,16 +5397,16 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     </div>
 
     <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28);border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:13px;color:#e0f2fe">
-      <strong>3-Second Sign-In from 1Password:</strong>
+      <strong>Sign In with 1Password Autofill:</strong>
       <ol style="margin:6px 0 0 18px;padding:0;color:#cbd5e1">
-        <li>Open <strong>1Password</strong> and click <strong>AI Switchboard &mdash; [Your Name]</strong>.</li>
-        <li>Click <strong>Copy</strong> on the top <strong>credential</strong> row.</li>
-        <li>Paste it below and click <strong>Open My Space</strong>.</li>
+        <li>Click the <strong>1Password icon</strong> in the password box below to autofill your <strong>AI Switchboard</strong> login.</li>
+        <li>Or open <strong>(XX) AI Switchboard</strong> in 1Password, copy <strong>password</strong>, and click <strong>Open My Space</strong>.</li>
       </ol>
     </div>
 
-    <form onsubmit="submitLogin(event)">
-      <input type="password" id="token-input" placeholder="Paste your 'credential' key from 1Password..." style="width:100%;margin-bottom:10px" required>
+    <form onsubmit="submitLogin(event)" method="post" action="#login">
+      <input type="text" name="username" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+      <input type="password" id="token-input" name="password" autocomplete="current-password" placeholder="Autofill with 1Password (or paste password)..." style="width:100%;margin-bottom:10px" required>
       <div id="login-err" style="color:#fda4af;font-size:13px;min-height:18px;margin-bottom:10px"></div>
       <button type="submit" class="btn primary" style="width:100%;min-height:46px;font-size:14.5px">Open My Space</button>
     </form>
@@ -5639,7 +5639,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <!-- WIZARD STEP 3: PASTE KEYS FROM 1PASSWORD & COPY TAILORED PROMPTS -->
       <div id="wstep-3" style="display:none">
         <div style="font-size:14px;font-weight:600;color:#f1f5f9">Step 3: Paste each AI&apos;s key from 1Password, then click Copy</div>
-        <div style="font-size:12.5px;color:var(--muted);margin-top:2px">Open <strong>1Password</strong> &rarr; click <strong>AI Switchboard &mdash; [Your Name]</strong> &rarr; look under <strong>AI Access Keys</strong>. (Keys stay on your screen and are never uploaded.)</div>
+        <div style="font-size:12.5px;color:var(--muted);margin-top:2px">Open <strong>1Password</strong> &rarr; click <strong>(Your Initials) AI Switchboard</strong> &rarr; look under <strong>AI Access Keys</strong>. (Keys stay on your screen and are never uploaded.)</div>
         <div id="wiz-keys-container"></div>
         <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn" onclick="goWizardStep(2)">&larr; Back</button>
@@ -5954,7 +5954,7 @@ function renderWizard() {
       if (v.indexOf("_admin_") >= 0) {
         msgEl.style.display = "block";
         msgEl.style.color = "#fda4af";
-        msgEl.textContent = "Oops — that's your website login key ('credential'). Scroll down to 'AI Access Keys' in 1Password and copy '" + h + "' instead!";
+        msgEl.textContent = "Oops — that's your website login password. Scroll down to 'AI Access Keys' in 1Password and copy '" + h + "' instead!";
       } else if (v.indexOf("ab_") === 0 && v.indexOf("_" + h + "_") === -1) {
         msgEl.style.display = "block";
         msgEl.style.color = "#fde68a";
@@ -5969,7 +5969,7 @@ function renderWizard() {
         return;
       }
       if (v.indexOf("_admin_") >= 0) {
-        toast("Copy the '" + h + "' key under AI Access Keys (not 'credential').");
+        toast("Copy the '" + h + "' key under AI Access Keys (not the top login password).");
         return;
       }
       const fullPrompt =
@@ -6118,11 +6118,11 @@ async function submitLogin(e) {
   e.preventDefault();
   const tok = document.getElementById("token-input").value.trim();
   if (tok.indexOf("@") >= 0 && tok.indexOf("ab_") !== 0) {
-    document.getElementById("login-err").textContent = "That looks like an email address. In 1Password, copy the top 'credential' row (starts with ab_) instead.";
+    document.getElementById("login-err").textContent = "That looks like an email address. In 1Password, copy the 'password' field (starts with ab_) instead.";
     return;
   }
   if (tok.indexOf("ab_") === 0 && tok.indexOf("_admin_") === -1) {
-    document.getElementById("login-err").textContent = "Almost! That key is for an AI (like ChatGPT or Gemini). To unlock this page, copy the top 'credential' row in 1Password instead.";
+    document.getElementById("login-err").textContent = "Almost! That key is for an AI (like ChatGPT or Gemini). To unlock this page, copy the 'password' field in 1Password instead.";
     return;
   }
   const res = await fetch((API_PREFIX || "") + "/api/auth/login", {
@@ -6132,7 +6132,7 @@ async function submitLogin(e) {
     body: JSON.stringify({token: tok})
   });
   const data = await res.json();
-  if (!res.ok) { document.getElementById("login-err").textContent = "That key didn't match this space. Make sure you copied 'credential' from your own 1Password card."; return; }
+  if (!res.ok) { document.getElementById("login-err").textContent = "That key didn't match this space. Make sure you autofilled or copied 'password' from your own 1Password card."; return; }
   document.getElementById("token-input").value = "";
   if (data.redirect && window.location.pathname !== data.redirect) {
     window.location.href = data.redirect;
@@ -6239,7 +6239,7 @@ function updateEasyPromptPreview() {
   warn.style.display = "none";
   if (rawKey.indexOf("_admin_") >= 0) {
     warn.style.display = "block";
-    warn.textContent = "Heads up: That's your personal login key ('credential'). Copy the '" + ag + "' key under AI Access Keys instead.";
+    warn.textContent = "Heads up: That's your personal login password. Copy the '" + ag + "' key under AI Access Keys instead.";
   } else if (rawKey.indexOf("ab_") === 0 && rawKey.indexOf("_" + ag + "_") === -1) {
     warn.style.display = "block";
     warn.textContent = "Heads up: That key belongs to a different AI nickname than '" + ag + "'.";
@@ -6256,7 +6256,7 @@ function copyEasyPrompt() {
     return;
   }
   if (rawKey.indexOf("_admin_") >= 0) {
-    toast("Please paste the AI's key (like chatgpt or gemini), not your personal 'credential' login key.");
+    toast("Please paste the AI's key (like chatgpt or gemini), not your top login password.");
     return;
   }
   copyTextSafe(buildEasyPromptString(false));
