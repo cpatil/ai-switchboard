@@ -1137,6 +1137,7 @@ func (l *AuthLimiter) RecordFailure(ip string) {
 // ---------------------------------------------------------------------------
 
 type Board struct {
+	storeMu        sync.RWMutex
 	statsMu        sync.Mutex
 	activity       activityStore
 	flushTimer     *time.Timer
@@ -1274,6 +1275,15 @@ func deriveTopic(explicit, content string) string {
 }
 
 func (b *Board) withLock(exclusive bool, fn func() error) error {
+	// flock coordinates other processes. This lock also synchronizes the in-process
+	// cache, including concurrent deletion, reset and append operations.
+	if exclusive {
+		b.storeMu.Lock()
+		defer b.storeMu.Unlock()
+	} else {
+		b.storeMu.RLock()
+		defer b.storeMu.RUnlock()
+	}
 	f, err := os.OpenFile(b.lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
