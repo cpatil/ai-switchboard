@@ -7269,25 +7269,50 @@ const (
 	eventReplayBudget = 1000
 )
 
-// eventReplayBounds returns the newest message ID on the board and, when tid > 0, the rooms
-// holding a thread with that ID.
-func (b *Board) eventReplayBounds(tid int) (hw int, rooms []string, err error) {
+// eventReplayBounds checks a replay cursor like a read does and returns hw, the highest assigned
+// message ID, with the rooms to replay. An explicit room is returned as is: its reads check
+// access. Otherwise only rooms the caller may enter are returned: the listed ones with no thread
+// filter (ListRooms also names #general when the caller may not enter it), else the rooms that
+// hold the thread. A thread in no such room fails the same way whether it exists or not, so the
+// error does not reveal threads in rooms the caller cannot enter.
+func (b *Board) eventReplayBounds(cred *AgentCredential, resume int, room string, tid int, listed []string) (hw int, rooms []string, err error) {
 	err = b.withLock(false, func() error {
+		pol := b.loadPolicyUnlocked()
+		if err := checkAgentActive(pol, cred); err != nil {
+			return err
+		}
 		ix, iErr := b.indexUnlocked()
 		if iErr != nil {
 			return iErr
 		}
-		for _, ri := range ix.rooms {
-			hw = max(hw, ri.LastID)
+		// Deleted records still count toward the highest assigned ID.
+		hw = pol.MessageFloor
+		if n := len(ix.meta); n > 0 {
+			hw = max(hw, ix.meta[n-1].ID)
 		}
-		if tid > 0 {
+		if resume < 0 || resume > hw {
+			return errFutureCursor
+		}
+		switch {
+		case room != "":
+			rooms = []string{room}
+		case tid > 0:
 			for k := range ix.threads {
-				if k.id == tid {
+				if k.id == tid && isAgentAllowedInRoom(pol, cred, k.room) {
 					rooms = append(rooms, k.room)
 				}
 			}
-			sort.Strings(rooms)
+			if len(rooms) == 0 {
+				return fmt.Errorf("Thread #%d does not exist or was deleted in any room you can read. Refresh the conversation list and select an existing thread.", tid)
+			}
+		default:
+			for _, r := range listed {
+				if isAgentAllowedInRoom(pol, cred, r) {
+					rooms = append(rooms, r)
+				}
+			}
 		}
+		sort.Strings(rooms)
 		return nil
 	})
 	return hw, rooms, err
@@ -9949,29 +9974,21 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", eraw)
 					flusher.Flush()
 				}
-				hw, threadRooms, bErr := b.eventReplayBounds(fThread)
-				if bErr != nil {
-					fail(bErr)
-					return
-				}
-				rooms := []string{fRoom}
-				switch {
-				case fRoom != "":
-				case fThread > 0:
-					rooms = threadRooms // the rooms that hold this thread; an unknown thread fails below
-					if len(rooms) == 0 {
-						rooms = []string{"general"}
-					}
-				default:
+				var listed []string
+				if fRoom == "" && fThread == 0 {
 					infos, lErr := b.ListRooms(cred)
 					if lErr != nil {
 						fail(lErr)
 						return
 					}
-					rooms = rooms[:0]
 					for _, ri := range infos {
-						rooms = append(rooms, ri.Room)
+						listed = append(listed, ri.Room)
 					}
+				}
+				hw, rooms, bErr := b.eventReplayBounds(cred, resume, fRoom, fThread, listed)
+				if bErr != nil {
+					fail(bErr)
+					return
 				}
 				type replaySource struct {
 					room   string

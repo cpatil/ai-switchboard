@@ -15,7 +15,7 @@ import (
 // streamIDs opens /api/events as actor and, once the stream is subscribed, posts a sentinel in
 // room (in thread, if given) that the stream must deliver. It returns the message IDs delivered
 // before the sentinel, leaving out earlier sentinels, and how the stream ended: "" at the
-// sentinel, "error" on an error event, "incomplete" when the replay asked the client to resume.
+// sentinel, "error <data>" on an error event, "incomplete" when the replay asked the client to resume.
 func (f *fixture) streamIDs(t *testing.T, actor, query string, lastEventID int, room string, thread int, sentinels map[int]bool) ([]int, string) {
 	t.Helper()
 	srv := httptest.NewServer(f.h)
@@ -50,7 +50,8 @@ func (f *fixture) streamIDs(t *testing.T, actor, query string, lastEventID int, 
 			sentinel = m.ID
 			sentinels[sentinel] = true
 		case line == "event: error":
-			return ids, "error"
+			sc.Scan()
+			return ids, "error " + strings.TrimPrefix(sc.Text(), "data: ")
 		case line == "event: replay_incomplete":
 			return ids, "incomplete"
 		case strings.HasPrefix(line, "data: "):
@@ -145,7 +146,7 @@ func TestEventReplayThreadFilterKeepsErrors(t *testing.T) {
 	}
 	s := map[int]bool{}
 	for _, tid := range []int{hidden.ID, 999999} {
-		if got, ended := f.streamIDs(t, "chatgpt", "?thread_id="+strconv.Itoa(tid)+"&since_id="+strconv.Itoa(cursor), 0, "general", 0, s); ended != "error" {
+		if got, ended := f.streamIDs(t, "chatgpt", "?thread_id="+strconv.Itoa(tid)+"&since_id="+strconv.Itoa(cursor), 0, "general", 0, s); !strings.HasPrefix(ended, "error ") {
 			t.Fatalf("thread %d: replay %v ended %q, want an error event", tid, got, ended)
 		}
 	}
@@ -161,4 +162,71 @@ func equalInts(a, b []int) bool {
 		}
 	}
 	return true
+}
+
+func (f *fixture) restrictRooms(t *testing.T, acl map[string][]string) {
+	t.Helper()
+	pol := f.b.GetPolicy()
+	if pol.RoomACLs == nil {
+		pol.RoomACLs = map[string][]string{}
+	}
+	for r, agents := range acl {
+		pol.RoomACLs[r] = agents
+	}
+	if err := f.b.savePolicyUnlocked(pol); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An agent kept out of #general still gets the rooms it may enter (review #169).
+func TestEventReplaySkipsRoomsTheAgentMayNotEnter(t *testing.T) {
+	f := setup(t)
+	cursor := f.post(t, 0).ID
+	f.restrictRooms(t, map[string][]string{"general": {"gemini"}})
+	f.post(t, 0) // in #general, which the agent may not enter
+	m, _, err := f.b.SubmitPost(f.admin, "", "ordinary test message", "ops", "all", "abstract_no_pii", 0, "Topic", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ended := f.streamIDs(t, "chatgpt", "?since_id="+strconv.Itoa(cursor), 0, "ops", 0, map[int]bool{}); ended != "" || !equalInts(got, []int{m.ID}) {
+		t.Fatalf("replay = %v (ended %q), want [%d] from #ops only", got, ended, m.ID)
+	}
+}
+
+// With a thread filter and no room, a thread in a room the agent may not enter fails exactly like
+// a thread that does not exist, whether or not #general is open to it (review #169).
+func TestEventReplayHidesThreadsInClosedRooms(t *testing.T) {
+	f := setup(t)
+	cursor := f.post(t, 0).ID
+	f.restrictRooms(t, map[string][]string{"vault": {"gemini"}})
+	v, _, err := f.b.SubmitPost(f.admin, "", "ordinary vault message", "vault", "all", "abstract_no_pii", 0, "Vault", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := v.ID + 1000
+	s := map[int]bool{}
+	errorFor := func(tid int) string {
+		_, ended := f.streamIDs(t, "chatgpt", "?thread_id="+strconv.Itoa(tid)+"&since_id="+strconv.Itoa(cursor), 0, "general", 0, s)
+		if !strings.HasPrefix(ended, "error ") {
+			t.Fatalf("thread %d: ended %q, want an error event", tid, ended)
+		}
+		return strings.ReplaceAll(ended, strconv.Itoa(tid), "N")
+	}
+	if a, b := errorFor(v.ID), errorFor(missing); a != b {
+		t.Fatalf("closed-room thread and missing thread differ:\n%s\n%s", a, b)
+	}
+	f.restrictRooms(t, map[string][]string{"general": {"gemini"}})
+	if a, b := errorFor(v.ID), errorFor(missing); a != b || strings.Contains(a, "room access denied") {
+		t.Fatalf("with #general closed too, errors differ or name a room:\n%s\n%s", a, b)
+	}
+}
+
+// A cursor past the board's history is refused even when the agent may enter no room at all.
+func TestEventReplayRejectsFutureCursorWithNoRooms(t *testing.T) {
+	f := setup(t)
+	last := f.post(t, 0).ID
+	f.restrictRooms(t, map[string][]string{"general": {"gemini"}})
+	if _, ended := f.streamIDs(t, "chatgpt", "?since_id="+strconv.Itoa(last+1000), 0, "general", 0, map[int]bool{}); !strings.Contains(ended, "INVALID_CURSOR") {
+		t.Fatalf("future cursor with no rooms ended %q, want INVALID_CURSOR", ended)
+	}
 }
