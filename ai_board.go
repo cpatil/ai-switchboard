@@ -82,7 +82,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.13.0"
+	boardVersion         = "4.13.1"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -11909,8 +11909,27 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .bar-tools .feed-tools {position:static;display:flex;gap:6px;margin:0;padding:0;background:none;border:0;box-shadow:none;}
   .bar-tools .feed-tools[hidden] {display:none;}
   .bar-chip.alert {color:var(--ux-amber);border-color:var(--ux-amber);font-weight:600;}
-  .bar-chip.req-amber {color:var(--ux-amber);border-color:var(--ux-amber);}
-  .bar-chip.req-red {color:var(--ux-red);border-color:var(--ux-red);}
+  /*PILL4131-BEGIN*/
+  :root {--pill-fresh-bg:#232a4a;--pill-fresh-ink:#c7d2fe;--pill-fresh-line:#818cf8;
+    --pill-owner-bg:#3a3115;--pill-owner-ink:#fde68a;--pill-owner-line:#eab308;--pill-owner-accent:#facc15;
+    --pill-amber-bg:#3a2f17;--pill-amber-ink:#ffd386;--pill-amber-line:#f59e0b;
+    --pill-red-bg:#3f1f26;--pill-red-ink:#ffb3ba;--pill-red-line:#f43f5e;}
+  @media (prefers-color-scheme:light) {:root:where(:not([data-theme=dark])) {--pill-fresh-bg:#eef0ff;--pill-fresh-ink:#3730a3;--pill-fresh-line:#6366f1;
+    --pill-owner-bg:#fff4c2;--pill-owner-ink:#5c3d00;--pill-owner-line:#a16207;--pill-owner-accent:#a16207;
+    --pill-amber-bg:#fff1d6;--pill-amber-ink:#6e4100;--pill-amber-line:#b45309;
+    --pill-red-bg:#ffe4e7;--pill-red-ink:#9b1236;--pill-red-line:#c8102e;}}
+  :root:where([data-theme=light]) {--pill-fresh-bg:#eef0ff;--pill-fresh-ink:#3730a3;--pill-fresh-line:#6366f1;
+    --pill-owner-bg:#fff4c2;--pill-owner-ink:#5c3d00;--pill-owner-line:#a16207;--pill-owner-accent:#a16207;
+    --pill-amber-bg:#fff1d6;--pill-amber-ink:#6e4100;--pill-amber-line:#b45309;
+    --pill-red-bg:#ffe4e7;--pill-red-ink:#9b1236;--pill-red-line:#c8102e;}
+  /*PILL4131-END*/
+  /* 4.13.1 (#308, #312): open requests are tinted by urgency; waiting on the owner adds a gold
+     marker that stays visible when urgency also applies. */
+  .bar-chip.req-neutral,.req-badge.req-neutral {background:var(--pill-fresh-bg);color:var(--pill-fresh-ink);border-color:var(--pill-fresh-line);}
+  .bar-chip.req-neutral.req-owner,.req-badge.req-neutral.req-owner {background:var(--pill-owner-bg);color:var(--pill-owner-ink);border-color:var(--pill-owner-line);}
+  .bar-chip.req-amber,.req-badge.req-amber {background:var(--pill-amber-bg);color:var(--pill-amber-ink);border-color:var(--pill-amber-line);}
+  .bar-chip.req-red,.req-badge.req-red {background:var(--pill-red-bg);color:var(--pill-red-ink);border:1.5px solid var(--pill-red-line);}
+  .bar-chip.req-owner,.req-badge.req-owner {box-shadow:inset 4px 0 0 var(--pill-owner-accent);padding-left:11px;}
   .bar-chip.typing {color:var(--ux-muted);}
   .bar-menu {position:relative;}
   .bar-menu>summary {list-style:none;cursor:pointer;display:inline-flex;align-items:center;}
@@ -11936,9 +11955,16 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .req-done {all:unset;box-sizing:border-box;flex-shrink:0;align-self:center;min-width:32px;height:32px;padding:0 8px;border-radius:8px;text-align:center;font-size:14px;color:var(--ux-muted);cursor:pointer;}
   .req-done:hover {background:var(--surface-2);color:var(--tx-good);}
   .req-showdone {all:unset;cursor:pointer;font-size:12.5px;color:var(--tx-info);padding:6px 8px;}
-  .req-badge {font-size:12px;padding:1px 7px;border-radius:999px;border:1px solid var(--ux-line);color:var(--ux-muted);}
-  .req-badge.req-amber {color:var(--ux-amber);border-color:var(--ux-amber);}
-  .req-badge.req-red {color:var(--ux-red);border-color:var(--ux-red);}
+  .req-badge {all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;max-width:100%;min-height:24px;font-size:12px;line-height:1.2;
+    padding:2px 9px;border-radius:999px;border:1px solid var(--ux-line);color:var(--ux-muted);cursor:pointer;white-space:nowrap;}
+  .req-badge:hover {filter:brightness(1.08);}
+  .req-badge:focus-visible {outline:2px solid var(--tx-info);outline-offset:2px;}
+  .req-dot {flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:hsl(var(--agent-h,230) 70% 55%);}
+  .req-owner .req-dot {background:var(--pill-owner-accent);}
+  .req-pill-lead {white-space:pre;}
+  .req-pill-who {font-weight:650;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+  .req-pill-age {flex:0 0 auto;}
+  .req-red .req-pill-age {font-weight:750;}
   /* 4.12.2: "Happening right now" is back at the top: typing cards, then the newest messages. */
   .live-bar {display:block;margin:0;padding:8px 14px;}
   .live-head {display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
@@ -12069,7 +12095,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     #theme-chip .theme-label {display:none;}
     .bar-menu {position:static;}
     .bar-pop {left:8px;right:8px;width:auto;top:100%;}
-    .msg.message-folded .req-badge {max-width:96px;overflow:hidden;text-overflow:ellipsis;}
+    .msg.message-folded .req-badge {max-width:min(190px,60vw);}
+    .msg.message-folded .req-pill-lead {display:none;}
     .msg.message-folded .post-time {max-width:64px;overflow:hidden;text-overflow:ellipsis;}
     #compose-panel {left:0;right:0;bottom:0;width:100%;border-radius:16px 16px 0 0;max-height:80vh;}
     #new-pill {top:auto;bottom:84px;}
@@ -13421,6 +13448,15 @@ function restoreFocus() {
   const f=focusBack;
   focusBack=null;
   if (!f || (document.activeElement && document.activeElement!==document.body)) return;
+  if (f.reqKey) {
+    // A request badge: the same request by key (its age and colour may have changed), else the
+    // nearest badge in that row, else a visible control where the owner is reading.
+    const same=Array.from(document.querySelectorAll("#feed .req-badge")).find(function(b){return b.dataset.reqKey===f.reqKey;});
+    const row=f.home ? document.getElementById(f.home) : null;
+    const to=same || (row && row.querySelector(".req-badge")) || readingControl();
+    if (to) to.focus({preventScroll:true});
+    return;
+  }
   const home=f.home ? document.getElementById(f.home) : null;
   if (!home) return;
   const same=Array.from(home.querySelectorAll(f.tag)).filter(function(x){return x.className===f.cls;});
@@ -13622,6 +13658,9 @@ document.addEventListener("keydown",function(e){
   if (e.key==="Escape") {
     // An open image editor or viewer is modal and handles its own Escape.
     if (document.querySelector("dialog.img-dlg[open]")) return;
+    // Open requests closes first and gives focus back to the badge that opened it (4.13.1).
+    const rm=document.getElementById("requests-menu");
+    if (rm && rm.open && (rm.contains(document.activeElement) || reqOpener)) {e.preventDefault();e.stopPropagation();closeRequestsMenu();return;}
     if (peekEls.length) {e.preventDefault();e.stopPropagation();popPeek();return;}
     if (!composePanel.hidden) {e.preventDefault();closeComposer(true);return;}
   }
@@ -13660,7 +13699,7 @@ function beforeRedraw() {
   focusBack=null;
   if (active && active!==document.body && active.closest && active.closest("#feed")) {
     const home=active.parentElement && active.parentElement.closest("[id]");
-    focusBack={home:home ? home.id : "",tag:active.tagName,cls:active.className,text:active.textContent};
+    focusBack={home:home ? home.id : "",tag:active.tagName,cls:active.className,text:active.textContent,reqKey:active.dataset ? active.dataset.reqKey || "" : ""};
   }
   document.querySelectorAll("#feed .msg.is-latest[id^='post-']").forEach(function(el){
     const r=el.getBoundingClientRect();
@@ -13744,16 +13783,67 @@ function requestText(r) {
   return (r.assignee==="owner" ? "You" : "@"+r.assignee)+" \u00b7 #"+r.src+" \u00b7 "+requestAge(r);
 }
 // Row badges, the menu and the AI chips always show the same request list.
+// 4.13.1: each badge is a button keyed by its request. Badges are updated in place, so a minute
+// tick or a live update never takes keyboard focus away (#312).
+function reqLabel(r){return "Waiting on "+(r.assignee==="owner" ? "you" : r.assignee)+" for "+requestAge(r)+", message "+r.src+". Show in Open requests.";}
 function syncRequestMarks() {
-  document.querySelectorAll("#feed .req-badge").forEach(function(b){b.remove();});
+  const act=document.activeElement, actKey=act && act.classList && act.classList.contains("req-badge") ? act.dataset.reqKey : "";
+  const actRow=actKey && act.closest(".msg[id^='post-']");
+  const want=new Map();
+  openRequests.forEach(function(r){want.set(r.key,r);});
+  document.querySelectorAll("#feed .req-badge").forEach(function(b){
+    const r=want.get(b.dataset.reqKey), head=r && document.getElementById("post-"+r.src);
+    if (!r || !head || !head.contains(b)) b.remove();
+  });
   openRequests.forEach(function(r){
     const row=document.getElementById("post-"+r.src), head=row && row.querySelector(".msg-head");
     if (!head) return;
-    const badge=document.createElement("span");
-    badge.className="req-badge req-"+r.level;
-    badge.textContent="Waiting on "+(r.assignee==="owner" ? "you" : "@"+r.assignee)+" \u00b7 "+requestAge(r);
-    head.appendChild(badge);
+    let badge=Array.from(head.querySelectorAll(".req-badge")).find(function(x){return x.dataset.reqKey===r.key;});
+    if (!badge) {
+      badge=document.createElement("button");
+      badge.type="button";badge.dataset.reqKey=r.key;
+      const dot=document.createElement("span"), who=document.createElement("span"), age=document.createElement("span");
+      dot.className="req-dot";dot.setAttribute("aria-hidden","true");who.className="req-pill-who";age.className="req-pill-age";
+      const lead=document.createElement("span");lead.className="req-pill-lead";lead.textContent="Waiting on ";
+      badge.append(dot,lead,who,age);
+      badge.onclick=function(e){e.stopPropagation();openRequestFromPill(this.dataset.reqKey,this);};
+      head.appendChild(badge);
+    }
+    badge.className="req-badge req-"+r.level+(r.assignee==="owner" ? " req-owner" : "");
+    if (r.assignee!=="owner") badge.style.setProperty("--agent-h",agentHue(r.assignee)); else badge.style.removeProperty("--agent-h");
+    badge.querySelector(".req-pill-who").textContent=r.assignee==="owner" ? "you" : "@"+r.assignee;
+    badge.querySelector(".req-pill-age").textContent="\u00b7 "+requestAge(r);
+    badge.title=reqLabel(r);
+    badge.setAttribute("aria-label",reqLabel(r));
   });
+  // The focused badge left (its request was answered or marked done): the nearest badge in the same
+  // row, else a visible control where the owner is reading.
+  if (actKey && !document.body.contains(act)) {
+    const near=(actRow && document.body.contains(actRow) && actRow.querySelector(".req-badge")) || readingControl();
+    if (near) near.focus({preventScroll:true});
+  }
+}
+// Enter, Space or a click on a badge opens Open requests on that request: nothing is checked in
+// or changed. Escape returns to the badge (#312).
+let reqOpener="";
+function openRequestFromPill(key,pill) {
+  const menu=document.getElementById("requests-menu"), pop=document.getElementById("requests-pop");
+  if (menu.hidden) return;
+  reqOpener=key;
+  menu.open=true;
+  const go=pop.querySelector('.req-row[data-key="open|'+CSS.escape(key)+'"] .req-go');
+  const to=go || pop.querySelector(".req-go") || document.getElementById("requests-chip");
+  to.focus({preventScroll:true});
+  reqReveal(pop,to);
+}
+function closeRequestsMenu() {
+  const menu=document.getElementById("requests-menu");
+  menu.open=false;
+  const key=reqOpener;
+  reqOpener="";
+  const pill=key ? Array.from(document.querySelectorAll("#feed .req-badge")).find(function(b){return b.dataset.reqKey===key;}) : null;
+  const to=pill || (key ? (document.querySelector("#feed .req-badge") || readingControl()) : null) || document.getElementById("requests-chip");
+  if (to && to.getClientRects().length) to.focus({preventScroll:true}); else {const r=readingControl();if (r) r.focus({preventScroll:true});}
 }
 let requestTimer=0;
 function requestsChanged() {
@@ -13824,7 +13914,10 @@ function drawRequests() {
   menu.hidden=!openRequests.length && !doneRequests.length;
   countLabel(chip,openRequests.length,openRequests.length===1 ? "open request" : "open requests");
   chip.setAttribute("aria-label","Open requests: "+openRequests.length);
-  chip.className="btn bar-chip"+(worst ? " req-"+worst : "");
+  // 4.13.1: the chip takes the highest urgency among open requests (fresh ones tinted too) and the
+  // owner marker when any request waits on the owner; done-only stays neutral.
+  const ownerWaiting=openRequests.some(function(r){return r.assignee==="owner";});
+  chip.className="btn bar-chip"+(openRequests.length ? " req-"+(worst || "neutral")+(ownerWaiting ? " req-owner" : "") : "");
   const keepOpen=menu.open;
   pop.replaceChildren();
   const note=document.createElement("div");
