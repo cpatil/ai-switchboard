@@ -13610,6 +13610,12 @@ function readingControl() {
 // The request link nearest a position in one list ("open" or "done"). An open request that left
 // is replaced by another open one only (else the caller falls back to Show done); a done-mark
 // button is never chosen.
+// Keep a focused control in view inside the popover's own scroll, without moving the page.
+function reqReveal(pop,to) {
+  if (!pop.contains(to)) return;
+  const pr=pop.getBoundingClientRect(), tr=to.getBoundingClientRect();
+  if (tr.top<pr.top) pop.scrollTop-=pr.top-tr.top; else if (tr.bottom>pr.bottom) pop.scrollTop+=tr.bottom-pr.bottom;
+}
 function reqNearest(pop,list,at) {
   const pickFrom=function(l){const g=Array.from(pop.querySelectorAll('.req-row[data-key^="'+l+'|"] .req-go'));return g[Math.min(Math.max(at,0),g.length-1)];};
   return pickFrom(list) || (list==="done" ? pickFrom("open") : null) || null;
@@ -13662,6 +13668,7 @@ function drawRequests() {
       const back=isDone ? Array.from(pop.querySelectorAll(".req-row")).find(function(x){return x.dataset.key==="open|"+r.key;}) : null;
       const next=(back && back.querySelector(".req-go")) || reqNearest(pop,list,at) || pop.querySelector(".req-showdone");
       (next || chip).focus({preventScroll:true});
+      if (next) reqReveal(pop,next);
       if (!isDone) undoToast("Marked done.",function(){doneSet.delete(r.key);saveDone();requestsChanged();});
     };
     line.append(go,mark);
@@ -13692,11 +13699,7 @@ function drawRequests() {
       || (focusWas.chip ? chip : null) || nearest || pop.querySelector(".req-showdone") || chip;
     if (to) {
       to.focus({preventScroll:true});
-      // Keep it in view inside the popover's own scroll, without moving the page.
-      if (pop.contains(to)) {
-        const pr=pop.getBoundingClientRect(), tr=to.getBoundingClientRect();
-        if (tr.top<pr.top) pop.scrollTop-=pr.top-tr.top; else if (tr.bottom>pr.bottom) pop.scrollTop+=tr.bottom-pr.bottom;
-      }
+      reqReveal(pop,to);
     }
   }
 }
