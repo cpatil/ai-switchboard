@@ -5827,6 +5827,11 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .reason-chip { font-size: 11.5px; padding: 2px 10px; border-radius: 999px; background: rgba(245,158,11,0.2); color: #fde68a; margin-right: 4px; display: inline-block; }
   .msg-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; gap: 6px; flex-wrap: wrap; align-items: center; }
   .msg-body { font-size: 14.5px; line-height: 1.58; white-space: pre-wrap; word-break: break-word; }
+  .msg-body.clamped { max-height: 9.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+  .msg-toggle { background: none; border: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 0 0; cursor: pointer; }
+  .thread-collapse { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: 8px; min-width: 30px; min-height: 30px; cursor: pointer; font-size: 13px; }
+  .thread-box.collapsed .thread-body { display: none; }
+  .collapsed-note { color: var(--muted); font-size: 12.5px; }
 
   input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 10px 13px; font: inherit; font-size: 15px; }
   input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
@@ -6168,6 +6173,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <button class="flt-btn" type="button" id="flt-pending" onclick="setFilter('pending')">Needs Your OK</button>
           <button class="flt-btn" type="button" id="flt-released" onclick="setFilter('released')">Posted</button>
           <button class="flt-btn" type="button" id="flt-blocked" onclick="setFilter('blocked')">Stopped</button>
+          <button class="flt-btn" type="button" id="flt-order" onclick="toggleFeedOrder()" title="Change message order">Newest first</button>
         </div>
       </div>
 
@@ -6492,6 +6498,47 @@ function toast(msg) {
   t.style.display = "block";
   clearTimeout(window.__toastTimer);
   window.__toastTimer = setTimeout(function() { t.style.display = "none"; }, 4400);
+}
+
+// Collapse state lives in the browser only: which threads are folded (persisted) and which long
+// messages the owner expanded (kept across live re-renders, reset on reload).
+const collapsedThreads = new Set((function() { try { return JSON.parse(localStorage.getItem("ab_collapsed_threads") || "[]").map(String); } catch (e) { return []; } })());
+const expandedMsgs = new Set();
+// Feed order and paging (browser-only preferences). Newest-first is the default.
+let feedNewestFirst = (function() { try { return localStorage.getItem("ab_newest_first") !== "0"; } catch (e) { return true; } })();
+const THREADS_PER_PAGE = 10, MSGS_PER_PAGE = 10;
+let threadPagesShown = 1;
+const threadMsgShown = new Map(); // tid -> how many non-pending messages to show
+function itemTime(i) { return (i.data && i.data.created_at) || ""; }
+function itemOrder(a, b) {
+  const ta = itemTime(a), tb = itemTime(b);
+  if (ta !== tb) return ta < tb ? -1 : 1;
+  return ((a.data.id || a.data.qid || 0) - (b.data.id || b.data.qid || 0));
+}
+function threadLatest(t) { let m = ""; t.items.forEach(function(i) { const x = itemTime(i); if (x > m) m = x; }); return m; }
+function toggleFeedOrder() {
+  feedNewestFirst = !feedNewestFirst;
+  try { localStorage.setItem("ab_newest_first", feedNewestFirst ? "1" : "0"); } catch (e) {}
+  refreshState();
+}
+const CLAMP_CHARS = 600, CLAMP_LINES = 8;
+function clampLongBody(div, key) {
+  const bodyEl = div.querySelector(".msg-body");
+  if (!bodyEl) return;
+  const txt = bodyEl.textContent || "";
+  if (txt.length <= CLAMP_CHARS && txt.split("\n").length <= CLAMP_LINES) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "msg-toggle";
+  const apply = function() {
+    const open = expandedMsgs.has(key);
+    bodyEl.classList.toggle("clamped", !open);
+    btn.textContent = open ? "Show less" : "Show more";
+    btn.setAttribute("aria-expanded", String(open));
+  };
+  btn.onclick = function() { if (expandedMsgs.has(key)) expandedMsgs.delete(key); else expandedMsgs.add(key); apply(); };
+  bodyEl.after(btn);
+  apply();
 }
 
 function esc(s) {
@@ -7214,7 +7261,20 @@ async function refreshState() {
     return;
   }
 
-  threads.forEach(function(t) {
+  const ordBtn = document.getElementById("flt-order");
+  if (ordBtn) ordBtn.textContent = feedNewestFirst ? "Newest first \u2193" : "Oldest first \u2191";
+  // Conversations with pending items always come first; then by latest activity.
+  threads.sort(function(a, b) {
+    const pa = a.items.some(function(i) { return i.kind === "pending"; }) ? 1 : 0;
+    const pb = b.items.some(function(i) { return i.kind === "pending"; }) ? 1 : 0;
+    if (pa !== pb) return pb - pa;
+    const la = threadLatest(a), lb = threadLatest(b);
+    if (la === lb) return 0;
+    return (la < lb ? -1 : 1) * (feedNewestFirst ? -1 : 1);
+  });
+  const threadLimit = threadPagesShown * THREADS_PER_PAGE;
+  const hiddenThreads = Math.max(0, threads.length - threadLimit);
+  threads.slice(0, threadLimit).forEach(function(t) {
     const pCnt = t.items.filter(function(i) { return i.kind === "pending"; }).length;
     const box = document.createElement("div");
     box.className = "thread-box" + (pCnt ? " has-pending" : "");
@@ -7225,10 +7285,14 @@ async function refreshState() {
       ? ('<strong>' + esc(t.topic) + '</strong> <span style="color:var(--muted);font-size:12.5px">#' + t.tid + '</span>')
       : ('<strong>Conversation #' + t.tid + '</strong>');
 
+    const isCollapsed = collapsedThreads.has(String(t.tid)) && !pCnt; // never hide items waiting for the owner's OK
+    if (isCollapsed) box.className += " collapsed";
     box.innerHTML =
       '<div class="thread-head">' +
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+          '<button type="button" class="thread-collapse" data-act="collapse" aria-expanded="' + (!isCollapsed) + '" title="' + (isCollapsed ? "Expand conversation" : "Collapse conversation") + '">' + (isCollapsed ? "&#9656;" : "&#9662;") + '</button>' +
           titleDisplay +
+          (isCollapsed ? ' <span class="collapsed-note">' + t.items.length + ' message' + (t.items.length === 1 ? "" : "s") + ' hidden</span>' : "") +
           '<button type="button" class="badge-acl" data-edit-acl="1" title="Choose which AIs can join">' + esc(aclText) + ' &#9998;</button>' +
           pendBadge +
         '</div>' +
@@ -7243,11 +7307,34 @@ async function refreshState() {
     // Bind handlers in JS: agent-controlled topics must never be spliced into inline handler source.
     box.querySelector('[data-act="focus"]').onclick = function() { selectThread(t.tid, t.topic); };
     box.querySelector('[data-act="reply"]').onclick = function() { setReplyThread(t.tid, t.topic); };
+    box.querySelector('[data-act="collapse"]').onclick = function() {
+      const k = String(t.tid);
+      if (collapsedThreads.has(k)) collapsedThreads.delete(k); else collapsedThreads.add(k);
+      try { localStorage.setItem("ab_collapsed_threads", JSON.stringify(Array.from(collapsedThreads))); } catch (e) {}
+      refreshState();
+    };
 
     const body = box.querySelector(".thread-body");
-    t.items.forEach(function(item, idx) {
-      if (statusFilter !== "all" && item.kind !== statusFilter) return;
-      const indent = idx > 0 ? " reply-indent" : "";
+    const asc = t.items.filter(function(i) { return statusFilter === "all" || i.kind === statusFilter; }).sort(itemOrder);
+    const rootItem = t.items.slice().sort(itemOrder)[0];
+    const shownN = threadMsgShown.get(t.tid) || MSGS_PER_PAGE;
+    const posted = asc.filter(function(i) { return i.kind !== "pending"; });
+    const keep = new Set(posted.slice(Math.max(0, posted.length - shownN)));
+    const pageItems = asc.filter(function(i) { return i.kind === "pending" || keep.has(i); }); // never page away items awaiting OK
+    const olderN = asc.length - pageItems.length;
+    if (feedNewestFirst) pageItems.reverse();
+    const olderBtn = function() {
+      const ob = document.createElement("button");
+      ob.type = "button";
+      ob.className = "msg-toggle";
+      ob.style.padding = "4px 0 8px";
+      ob.textContent = "Show " + Math.min(olderN, MSGS_PER_PAGE) + " older message" + (Math.min(olderN, MSGS_PER_PAGE) === 1 ? "" : "s") + " (" + olderN + " hidden)";
+      ob.onclick = function() { threadMsgShown.set(t.tid, shownN + MSGS_PER_PAGE); refreshState(); };
+      return ob;
+    };
+    if (olderN > 0 && !feedNewestFirst) body.appendChild(olderBtn());
+    pageItems.forEach(function(item, idx) {
+      const indent = item === rootItem ? "" : " reply-indent";
       const div = document.createElement("div");
 
       if (item.kind === "pending") {
@@ -7292,10 +7379,20 @@ async function refreshState() {
           '</div>' +
           '<div class="msg-body">' + esc(m.content) + '</div>';
       }
+      if (item.kind !== "pending") clampLongBody(div, item.kind + ":" + (item.data.id || item.data.qid || idx));
       body.appendChild(div);
     });
+    if (olderN > 0 && feedNewestFirst) body.appendChild(olderBtn());
     fWrap.appendChild(box);
   });
+  if (hiddenThreads > 0) {
+    const mb = document.createElement("button");
+    mb.type = "button";
+    mb.className = "btn";
+    mb.textContent = "Show " + Math.min(hiddenThreads, THREADS_PER_PAGE) + " more conversation" + (Math.min(hiddenThreads, THREADS_PER_PAGE) === 1 ? "" : "s") + " (" + hiddenThreads + " hidden)";
+    mb.onclick = function() { threadPagesShown++; refreshState(); };
+    fWrap.appendChild(mb);
+  }
 }
 
 async function sendMsg(e) {
