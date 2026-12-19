@@ -23,7 +23,11 @@ func TestPriorityLifecycle(t *testing.T) {
 	root := f.post(t, 0)
 	tid := root.ThreadID
 	post := func(flags string, status int) {
-		f.request(t, "chatgpt", "POST", "/api/messages", fmt.Sprintf(`{"thread_id":%d,"content":"check the draft","flags":%s}`, tid, flags), status)
+		rows, _, e := f.b.ReadForAgent(f.agent, "general", tid, 1, 0)
+		if e != nil {
+			t.Fatal(e)
+		}
+		f.request(t, "chatgpt", "POST", "/api/messages", fmt.Sprintf(`{"thread_id":%d,"content":"check the draft","flags":%s,"expected_thread_head":%d}`, tid, flags, rows[0].ID), status)
 	}
 	post(`["invalid"]`, 400)
 	post(`["decision","decision"]`, 400)
@@ -35,7 +39,7 @@ func TestPriorityLifecycle(t *testing.T) {
 	}
 	uri := func(id int) string { return fmt.Sprintf("/api/threads/priority?thread_id=%d&through_id=%d", tid, id) }
 	f.request(t, "chatgpt", "DELETE", uri(mark.ID), "", 403)
-	req := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"board_post","arguments":{"thread_id":%d,"content":"review today","flags":["time_sensitive"],"due_at":%q}}}`, tid, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	req := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"board_post","arguments":{"thread_id":%d,"content":"review today","flags":["time_sensitive"],"expected_thread_head":%d,"due_at":%q}}}`, tid, mark.ID+1, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	if !strings.Contains(f.request(t, "chatgpt", "POST", "/mcp", req, 200), "Posted verified") {
 		t.Fatal("labels on board_post")
 	}
