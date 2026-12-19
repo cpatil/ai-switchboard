@@ -30,7 +30,6 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
-	"context"
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
@@ -9069,7 +9068,7 @@ async function refreshState() {
     // Bind handlers in JS: agent-controlled topics must never be spliced into inline handler source.
     box.querySelector('[data-act="focus"]').onclick = function() { selectThread(t.tid, t.topic); };
     box.querySelector('[data-act="reply"]').onclick = function() { setReplyThread(t.tid, t.topic); };
-    box.querySelector('[data-act="invite"]'.onclick = function() { openInviteForThread(t.tid); };
+    box.querySelector('[data-act="invite"]').onclick = function() { openInviteForThread(t.tid); };
     box.querySelector('[data-act="collapse"]').onclick = function() {
       const k = String(t.tid);
       if (collapsedThreads.has(k)) collapsedThreads.delete(k); else collapsedThreads.add(k);
