@@ -144,6 +144,8 @@ type TenantRegistry struct {
 }
 
 type Message struct {
+	DueAt         string       `json:"due_at,omitempty"`
+	Flags         []string     `json:"flags,omitempty"`
 	Summary       *summaryMeta `json:"summary,omitempty"`
 	ID            int          `json:"id"`
 	ThreadID      int          `json:"thread_id"`
@@ -163,6 +165,8 @@ type Message struct {
 }
 
 type QuarantinedPost struct {
+	DueAt         string       `json:"due_at,omitempty"`
+	Flags         []string     `json:"flags,omitempty"`
 	Summary       *summaryMeta `json:"summary,omitempty"`
 	QID           int          `json:"qid"`
 	ThreadID      int          `json:"thread_id"`
@@ -272,6 +276,7 @@ func (br BlobRecord) PublicSummary() PublicBlobSummary {
 }
 
 type PrivacyPolicy struct {
+	ClearedPriority     map[string]int      `json:"cleared_priority,omitempty"`
 	StrictAirlock       bool                `json:"strict_airlock"`
 	EmergencyLockdown   bool                `json:"emergency_lockdown"`
 	RequireBlobApproval bool                `json:"require_blob_approval"`
@@ -305,20 +310,21 @@ type EncryptedRecord struct {
 }
 
 type AgentCredential struct {
-	Frozen      bool
-	IdleHours   int
-	LastActive  string
-	Remaining   *int
-	Scopes      []string
-	BoundThread int
-	ID          string `json:"id"`
-	BoardID     string `json:"board_id"`
-	Agent       string `json:"agent"`
-	Role        string `json:"role"`
-	TokenHash   string `json:"token_hash"`
-	CreatedAt   string `json:"created_at"`
-	ExpiresAt   string `json:"expires_at,omitempty"`
-	Revoked     bool   `json:"revoked"`
+	FlagsDisabled bool `json:"flags_disabled,omitempty"`
+	Frozen        bool
+	IdleHours     int
+	LastActive    string
+	Remaining     *int
+	Scopes        []string
+	BoundThread   int
+	ID            string `json:"id"`
+	BoardID       string `json:"board_id"`
+	Agent         string `json:"agent"`
+	Role          string `json:"role"`
+	TokenHash     string `json:"token_hash"`
+	CreatedAt     string `json:"created_at"`
+	ExpiresAt     string `json:"expires_at,omitempty"`
+	Revoked       bool   `json:"revoked"`
 }
 
 func isCredentialExpired(c AgentCredential) bool {
@@ -1656,6 +1662,7 @@ func (b *Board) UpdatePolicy(cred *AgentCredential, next PrivacyPolicy) error {
 		}
 		// The thread-ID allocator must never move backwards (a stale client copy could reuse IDs).
 		next.NextThreadID = max(next.NextThreadID, cur.NextThreadID)
+		next.ClearedPriority = cur.ClearedPriority
 		next.MessageFloor, next.HeldFloor = cur.MessageFloor, cur.HeldFloor
 		return b.savePolicyUnlocked(next)
 	})
@@ -2045,6 +2052,8 @@ func (b *Board) manageAgent(owner *AgentCredential, in agentChange) (string, err
 			}
 			replacement = prefix + a.Agent + "_" + base64.RawURLEncoding.EncodeToString(buf)
 			a.TokenHash = hashTokenHex(replacement)
+		case "flags_off", "flags_on":
+			a.FlagsDisabled = in.Action == "flags_off"
 		case "limits":
 			if in.IdleHours < 0 || in.IdleHours > 8760 || in.Remaining != nil && *in.Remaining < 0 {
 				return errors.New("invalid budget or idle timeout")
@@ -2123,7 +2132,7 @@ func (b *Board) agentDashboard(owner *AgentCredential) ([]map[string]any, error)
 		if scopes == nil {
 			scopes = []string{"blob_read", "blob_upload", "sealed_proxy"}
 		}
-		rows = append(rows, map[string]any{"id": c.ID, "agent": c.Agent, "created_at": c.CreatedAt, "expires_at": c.ExpiresAt, "expired": isCredentialExpired(c), "frozen": c.Frozen || pol.FrozenAgents[c.Agent], "revoked": c.Revoked, "remaining": c.Remaining, "idle_hours": c.IdleHours, "idle_end": idleEnd(c), "scopes": scopes, "thread_id": c.BoundThread, "stats": b.activity.Stats[c.ID], "history": events, "open_waits": b.waitCount[c.ID], "open_connections": b.sseCount[c.ID]})
+		rows = append(rows, map[string]any{"id": c.ID, "agent": c.Agent, "created_at": c.CreatedAt, "expires_at": c.ExpiresAt, "expired": isCredentialExpired(c), "frozen": c.Frozen || pol.FrozenAgents[c.Agent], "revoked": c.Revoked, "flags_disabled": c.FlagsDisabled, "remaining": c.Remaining, "idle_hours": c.IdleHours, "idle_end": idleEnd(c), "scopes": scopes, "thread_id": c.BoundThread, "stats": b.activity.Stats[c.ID], "history": events, "open_waits": b.waitCount[c.ID], "open_connections": b.sseCount[c.ID]})
 	}
 	return rows, nil
 }
@@ -3220,6 +3229,168 @@ func checkAgentActive(pol PrivacyPolicy, cred *AgentCredential) error {
 	return nil
 }
 
+// Post labels are display metadata. Only the owner can clear a thread's
+// highlight. Clearing never edits the underlying messages or their labels.
+var postFlags = []string{"important", "time_sensitive", "decision", "action_needed", "resolved"}
+
+func validFlags(flags []string) bool {
+	if len(flags) > len(postFlags) {
+		return false
+	}
+	for i, f := range flags {
+		if !slices.Contains(postFlags, f) || slices.Contains(flags[:i], f) {
+			return false
+		}
+	}
+	return true
+}
+
+// Priority budgets count individual priority labels. A held submission
+// reserves capacity until it is released or discarded.
+const maxOpenFlags = 3
+
+func flagBits(flags []string) uint8 {
+	var bits uint8
+	for _, flag := range flags {
+		if i := slices.Index(postFlags, flag); i >= 0 {
+			bits |= 1 << i
+		}
+	}
+	return bits
+}
+func priorityCount(flags []string) int {
+	n := 0
+	for _, f := range flags {
+		if f == "important" || f == "time_sensitive" || f == "action_needed" {
+			n++
+		}
+	}
+	return n
+}
+func flagDeadline(flags []string, raw string, now time.Time) (string, error) {
+	if !slices.Contains(flags, "time_sensitive") {
+		if raw != "" {
+			return "", errors.New("due_at requires time_sensitive")
+		}
+		return "", nil
+	}
+	due, err := time.Parse(time.RFC3339, raw)
+	if err != nil || !due.After(now) || due.After(now.Add(7*24*time.Hour)) {
+		return "", errors.New("time_sensitive needs due_at in the next seven days (RFC3339)")
+	}
+	return due.UTC().Format(time.RFC3339Nano), nil
+}
+
+func (b *Board) checkFlagsUnlocked(id string, flags []string, pol PrivacyPolicy, queue []QuarantinedPost) error {
+	if len(flags) == 0 {
+		return nil
+	}
+	agents, err := b.loadAgentsUnlocked()
+	if err != nil {
+		return err
+	}
+	enabled := false
+	for _, a := range agents {
+		if a.ID == id {
+			enabled = !a.FlagsDisabled && !a.Revoked && !isCredentialExpired(a) && checkAgentActive(pol, &a) == nil
+			break
+		}
+	}
+	if !enabled {
+		return errors.New("post labels unavailable for this session")
+	}
+	count := priorityCount(flags)
+	if count == 0 {
+		return nil
+	}
+	ix, err := b.indexUnlocked()
+	if err != nil {
+		return err
+	}
+	for _, slot := range ix.byWriter[id] {
+		h := ix.meta[slot]
+		if h.ID > pol.ClearedPriority[threadKey{h.Room, h.ThreadID}.priorityKey()] {
+			count += int(h.PriorityCount)
+		}
+		if count > maxOpenFlags {
+			break
+		}
+	}
+	for _, q := range queue {
+		if q.TokenID == id {
+			count += priorityCount(q.Flags)
+		}
+	}
+	if count > maxOpenFlags {
+		return errors.New("three open priority labels per session. Wait for owner clearance or post without priority")
+	}
+	return nil
+}
+
+func flagsArgument(args map[string]any) ([]string, error) {
+	raw, ok := args["flags"]
+	if !ok {
+		return nil, nil
+	}
+	list, ok := raw.([]any)
+	if !ok || len(list) > len(postFlags) {
+		return nil, errors.New("invalid flags list")
+	}
+	flags := make([]string, len(list))
+	for i, v := range list {
+		flags[i], _ = v.(string)
+	}
+	if !validFlags(flags) {
+		return nil, errors.New("choose distinct supported flags")
+	}
+	return flags, nil
+}
+
+// Filtered waits maintain a separate cursor. Scan authorized headers only,
+// avoiding decryption of unrelated messages on each wake.
+type waitScan struct {
+	mask   uint8
+	cursor int
+}
+
+type priorityMark struct {
+	DueAt string `json:"due_at,omitempty"`
+	ID    int    `json:"id"`
+	Flag  string `json:"flag"`
+}
+
+func (k threadKey) priorityKey() string { return k.room + ":" + strconv.Itoa(k.id) }
+func (b *Board) clearPriority(cred *AgentCredential, k threadKey, id int) error {
+	if cred == nil || cred.Role != "admin" {
+		return errors.New("board owner required")
+	}
+	if k.id <= 0 || id <= 0 {
+		return errors.New("select a highlighted conversation")
+	}
+	err := b.withLock(true, func() error {
+		ix, err := b.indexUnlocked()
+		if err != nil {
+			return err
+		}
+		if _, ok := ix.roots[k]; !ok {
+			return missingThread(k.room, k.id)
+		}
+		if ix.threadInfo[k].priority.ID != id {
+			return errors.New("priority changed, refresh the conversation")
+		}
+		pol := b.loadPolicyUnlocked()
+		if pol.ClearedPriority == nil {
+			pol.ClearedPriority = make(map[string]int)
+		}
+		pol.ClearedPriority[k.priorityKey()] = id
+		return b.savePolicyUnlocked(pol)
+	})
+	if err == nil {
+		b.broadcast(SSEEvent{Type: "policy"})
+	}
+	return err
+}
+
 // A request and its answer are ordinary messages with server-assigned metadata.
 // The request's ID is also the idempotency key. Neither bodies nor tokens go
 // into the index. Only one request per thread can be current.
@@ -3233,20 +3404,25 @@ type summaryPost struct {
 	SessionID string // selected by the owner
 	RequestID int    // supplied by the assigned agent
 }
-type summaryState struct {
-	lastID  int // latest ordinary release
-	request *summaryMeta
-	pin     int // slot of the most recent released answer, plus one
+type threadState struct {
+	priority priorityMark
+	lastID   int // latest ordinary release
+	request  *summaryMeta
+	pin      int // slot of the most recent released answer, plus one
 }
 
-func (ix *messageIndex) trackSummary(k threadKey, m messageHeader, n int) {
-	state := ix.summaries[k]
+func (ix *messageIndex) trackThread(k threadKey, m messageHeader, n int) {
+	state := ix.threadInfo[k]
 	if m.Status != "released" {
 		if m.Summary != nil && state.request != nil && *m.Summary == *state.request {
 			state.request = nil
-			ix.summaries[k] = state
+			ix.threadInfo[k] = state
 		}
 		return
+	}
+	if m.Priority != "" {
+		state.priority = priorityMark{ID: m.ID, Flag: m.Priority, DueAt: m.DueAt}
+		ix.byWriter[m.PriorityWriter] = append(ix.byWriter[m.PriorityWriter], n)
 	}
 	switch {
 	case m.Summary == nil:
@@ -3257,7 +3433,7 @@ func (ix *messageIndex) trackSummary(k threadKey, m messageHeader, n int) {
 		state.pin = n + 1
 		state.request = nil
 	}
-	ix.summaries[k] = state
+	ix.threadInfo[k] = state
 }
 
 type summaryAgent struct {
@@ -3317,7 +3493,7 @@ func (b *Board) prepareSummary(pol PrivacyPolicy, cred *AgentCredential, k threa
 	if err != nil {
 		return nil, "", "", err
 	}
-	st := ix.summaries[k]
+	st := ix.threadInfo[k]
 	if st.lastID == 0 {
 		return nil, "", "", errors.New("no released discussion to summarize")
 	}
@@ -3374,7 +3550,7 @@ func (b *Board) validateHeldSummary(pol PrivacyPolicy, q *QuarantinedPost) error
 	if err != nil {
 		return err
 	}
-	r := ix.summaries[k].request
+	r := ix.threadInfo[k].request
 	if r != nil && *r == *q.Summary && r.SessionID == q.TokenID && r.Expires > time.Now().Unix() {
 		// A held submission already consumed its write.
 		writers, err := b.writersUnlocked(pol, k, q.AllowedAgents, false)
@@ -3420,11 +3596,11 @@ func (b *Board) serveSummary(w http.ResponseWriter, r *http.Request, cred *Agent
 			if !ok {
 				return missingThread(room, id)
 			}
-			if ix.summaries[k].lastID == 0 {
+			if ix.threadInfo[k].lastID == 0 {
 				return errors.New("no released discussion to summarize")
 			}
 			pol := b.loadPolicyUnlocked()
-			allow, e := summaryAudience(ix, pol, k, ix.summaries[k].lastID)
+			allow, e := summaryAudience(ix, pol, k, ix.threadInfo[k].lastID)
 			if e != nil {
 				return e
 			}
@@ -3444,7 +3620,7 @@ func (b *Board) serveSummary(w http.ResponseWriter, r *http.Request, cred *Agent
 			fail(errors.New("select a session"))
 			return
 		}
-		m, _, err := b.submitPost(cred, "", "Summary request", room, "all", "abstract_no_pii", id, "", nil, false, &summaryPost{SessionID: in.SessionID})
+		m, _, err := b.submitPost(cred, "", "Summary request", room, "all", "abstract_no_pii", id, "", nil, postOptions{summary: &summaryPost{SessionID: in.SessionID}})
 		if err != nil {
 			fail(err)
 			return
@@ -3456,12 +3632,28 @@ func (b *Board) serveSummary(w http.ResponseWriter, r *http.Request, cred *Agent
 }
 
 func (b *Board) SubmitPost(cred *AgentCredential, requestedSender, content, room, recipient, attestation string, reqThreadID int, reqTopic string, reqAllowedAgents []string) (*Message, *QuarantinedPost, error) {
-	return b.submitPost(cred, requestedSender, content, room, recipient, attestation, reqThreadID, reqTopic, reqAllowedAgents, false, nil)
+	return b.submitPost(cred, requestedSender, content, room, recipient, attestation, reqThreadID, reqTopic, reqAllowedAgents, postOptions{})
 }
-func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room, recipient, attestation string, reqThreadID int, reqTopic string, reqAllowedAgents []string, reserved bool, intent *summaryPost) (*Message, *QuarantinedPost, error) {
+
+type postOptions struct {
+	dueAt    string
+	reserved bool
+	summary  *summaryPost
+	flags    []string
+}
+
+func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room, recipient, attestation string, reqThreadID int, reqTopic string, reqAllowedAgents []string, options postOptions) (*Message, *QuarantinedPost, error) {
 	if cred == nil {
 		return nil, nil, errors.New("verified agent credential required")
 	}
+	if !validFlags(options.flags) {
+		return nil, nil, errors.New("choose distinct flags from important, time_sensitive, decision, action_needed, resolved")
+	}
+	due, deadlineErr := flagDeadline(options.flags, options.dueAt, time.Now())
+	if deadlineErr != nil {
+		return nil, nil, deadlineErr
+	}
+	intent, reserved := options.summary, options.reserved
 	if intent != nil && reqThreadID <= 0 {
 		return nil, nil, errors.New("a summary requires an existing conversation")
 	}
@@ -3500,6 +3692,11 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 		qList, err := b.loadQuarantineUnlocked()
 		if err != nil {
 			return err
+		}
+		if cred.Role != "admin" && len(options.flags) > 0 {
+			if err := b.checkFlagsUnlocked(cred.ID, options.flags, pol, qList); err != nil {
+				return err
+			}
 		}
 		nextID := pol.MessageFloor + 1
 		if len(all) > 0 {
@@ -3585,6 +3782,7 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 				}
 				// The held post keeps its freshly allocated thread ID; QIDs never become thread IDs.
 				q := QuarantinedPost{
+					DueAt: due, Flags: options.flags,
 					Summary:         summary,
 					QID:             nextQID,
 					ThreadAllocated: true,
@@ -3617,6 +3815,7 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 			note = "Human Moderator"
 		}
 		m := Message{
+			DueAt: due, Flags: options.flags,
 			Summary:       summary,
 			ID:            nextID,
 			ThreadID:      tid,
@@ -3665,6 +3864,8 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 	}
 	if heldPost != nil {
 		qCopy := *heldPost
+		qCopy.Flags = nil
+		qCopy.DueAt = ""
 		b.broadcast(SSEEvent{Type: "quarantine", Held: &qCopy})
 		go b.dispatchAndroidPush(activePol, "pending", heldPost.Room, heldPost.Sender, heldPost.Recipient, heldPost.ThreadID, heldPost.QID, len(heldPost.Reasons))
 	}
@@ -3843,7 +4044,7 @@ func (b *Board) FinishStream(cred *AgentCredential, sid int, attestation string)
 	if aborted {
 		return nil, nil, errors.New("transmission stopped mid-stream by owner")
 	}
-	return b.submitPost(cred, cp.Sender, cp.Content, cp.Room, cp.Recipient, attestation, cp.ThreadID, cp.ThreadTopic, cp.AllowedAgents, cp.reserved, nil)
+	return b.submitPost(cred, cp.Sender, cp.Content, cp.Room, cp.Recipient, attestation, cp.ThreadID, cp.ThreadTopic, cp.AllowedAgents, postOptions{reserved: cp.reserved})
 }
 
 func (b *Board) KillStream(cred *AgentCredential, sid int, freezeAgent bool) (*Message, error) {
@@ -4665,6 +4866,9 @@ func (b *Board) DecideQuarantine(cred *AgentCredential, qid int, action string) 
 
 		switch action {
 		case "redact", "approve_raw":
+			if err := b.checkFlagsUnlocked(target.TokenID, target.Flags, pol, remaining); err != nil {
+				return err
+			}
 			if target.Summary != nil {
 				if err := b.validateHeldSummary(pol, target); err != nil {
 					return err
@@ -4679,6 +4883,7 @@ func (b *Board) DecideQuarantine(cred *AgentCredential, qid int, action string) 
 				note = "Key Escrow Released by Owner"
 			}
 			m := Message{
+				DueAt: target.DueAt, Flags: target.Flags,
 				Summary:       target.Summary,
 				ID:            nextID,
 				ThreadID:      tid,
@@ -4758,6 +4963,8 @@ func (b *Board) ListQuarantine(cred *AgentCredential, room string) ([]Quarantine
 		}
 		for _, q := range all {
 			if cleanRoom == "" || q.Room == cleanRoom {
+				q.Flags = nil
+				q.DueAt = ""
 				q.AllowedAgents = resolveThreadAllowlist(pol, q.ThreadID, q.AllowedAgents)
 				out = append(out, q)
 			}
@@ -4767,26 +4974,30 @@ func (b *Board) ListQuarantine(cred *AgentCredential, room string) ([]Quarantine
 	return out, err
 }
 
-// Immutable under the shared board file lock. No bodies or credential data are
+// Immutable under the shared board file lock. No bodies or bearer secrets are
 // cached. Other processes append to this log or replace it with rename.
 type msgPosition struct {
 	off int64
 	n   int
 }
 type messageHeader struct {
+	FlagMask, PriorityCount   uint8
+	PriorityWriter, DueAt     string
+	Priority                  string
 	Summary                   *summaryMeta
 	ID, ThreadID              int
 	Room, Status, ThreadTopic string
 	AllowedAgents             []string
 }
 type messageIndex struct {
-	summaries map[threadKey]summaryState
-	rooms     map[string]RoomInfo
-	threads   map[threadKey][]int
-	file      os.FileInfo
-	meta      []messageHeader
-	pos       []msgPosition
-	roots     map[threadKey]int
+	byWriter   map[string][]int
+	threadInfo map[threadKey]threadState
+	rooms      map[string]RoomInfo
+	threads    map[threadKey][]int
+	file       os.FileInfo
+	meta       []messageHeader
+	pos        []msgPosition
+	roots      map[threadKey]int
 }
 type threadKey struct {
 	room string
@@ -4818,7 +5029,8 @@ func (b *Board) decodeMessage(line []byte) (Message, error) {
 // readers see immutable prefixes. Replacement logs automatically invalidate offsets.
 func (ix *messageIndex) add(m messageHeader, p msgPosition) {
 	if ix.threads == nil {
-		ix.summaries = make(map[threadKey]summaryState)
+		ix.byWriter = make(map[string][]int)
+		ix.threadInfo = make(map[threadKey]threadState)
 		ix.threads = make(map[threadKey][]int)
 		ix.rooms = make(map[string]RoomInfo)
 	}
@@ -4827,7 +5039,7 @@ func (ix *messageIndex) add(m messageHeader, p msgPosition) {
 	if _, ok := ix.roots[k]; !ok {
 		ix.roots[k] = n
 	}
-	ix.trackSummary(k, m, n)
+	ix.trackThread(k, m, n)
 	ix.threads[k] = append(ix.threads[k], n)
 	counts := ix.rooms[m.Room]
 	counts.Room = m.Room
@@ -4889,7 +5101,19 @@ func (b *Board) indexUnlocked() (*messageIndex, error) {
 		if n := len(ix.meta); n > 0 && m.ID <= ix.meta[n-1].ID {
 			return nil, errors.New("message IDs out of order")
 		}
-		ix.add(messageHeader{Summary: m.Summary, ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents}, pos)
+		priority := ""
+		if slices.Contains(m.Flags, "time_sensitive") {
+			priority = "time_sensitive"
+		} else if slices.Contains(m.Flags, "important") {
+			priority = "important"
+		} else if slices.Contains(m.Flags, "action_needed") {
+			priority = "action_needed"
+		}
+		writer := ""
+		if priority != "" {
+			writer = m.TokenID
+		}
+		ix.add(messageHeader{Priority: priority, PriorityWriter: writer, DueAt: m.DueAt, FlagMask: flagBits(m.Flags), PriorityCount: uint8(priorityCount(m.Flags)), Summary: m.Summary, ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents}, pos)
 		if len(ix.meta)%indexGroup == 0 {
 			b.checkpoint(ix, fi)
 		}
@@ -4914,7 +5138,7 @@ func (b *Board) ReadForAgent(cred *AgentCredential, room string, threadID, limit
 // sinceID and beforeID are exclusive. A forward page returns the earliest
 // visible changes. A backward page returns the latest visible history.
 func (b *Board) readPage(cred *AgentCredential, room string, threadID, limit, sinceID, beforeID int) ([]Message, int, error) {
-	return b.readWithPins(cred, room, threadID, limit, sinceID, beforeID, nil, false)
+	return b.readWithPins(cred, room, threadID, limit, sinceID, beforeID, nil, false, nil, nil)
 }
 
 // A pin and its page share a lock, authorization checks and log descriptor.
@@ -4938,7 +5162,7 @@ func contextCursor(msgs []Message, pin summaryView, limit int) int {
 	return next
 }
 
-func (b *Board) readWithPins(cred *AgentCredential, room string, threadID, limit, sinceID, beforeID int, pins map[int]summaryView, catchUp bool) ([]Message, int, error) {
+func (b *Board) readWithPins(cred *AgentCredential, room string, threadID, limit, sinceID, beforeID int, pins map[int]summaryView, catchUp bool, priorities map[int]priorityMark, scan *waitScan) ([]Message, int, error) {
 	if catchUp && (pins == nil || threadID <= 0 || beforeID != 0 || sinceID != 0) {
 		return nil, 0, errors.New("context needs one thread and no cursor")
 	}
@@ -5012,7 +5236,7 @@ func (b *Board) readWithPins(cred *AgentCredential, room string, threadID, limit
 			if _, ok := pins[tid]; ok {
 				return nil
 			}
-			state := ix.summaries[threadKey{room, tid}]
+			state := ix.threadInfo[threadKey{room, tid}]
 			if state.pin == 0 {
 				return nil
 			}
@@ -5049,7 +5273,7 @@ func (b *Board) readWithPins(cred *AgentCredential, room string, threadID, limit
 			hi = sort.SearchInts(slots, hi)
 		}
 		step, start := 1, lo
-		if sinceID == 0 {
+		if sinceID == 0 && scan == nil {
 			step, start = -1, hi-1
 		}
 		for i := start; i >= lo && i < hi && len(out) < limit; i += step {
@@ -5064,6 +5288,12 @@ func (b *Board) readWithPins(cred *AgentCredential, room string, threadID, limit
 			if !isAgentAllowedInThread(pol, cred, room, m.ThreadID, m.AllowedAgents) {
 				continue
 			}
+			if scan != nil {
+				scan.cursor = m.ID
+				if scan.mask != 0 && (m.Status != "released" || m.FlagMask&scan.mask == 0) {
+					continue
+				}
+			}
 			if catchUp && (m.ID == pins[threadID].ID || m.ID == pins[threadID].RequestID) {
 				continue
 			}
@@ -5074,6 +5304,13 @@ func (b *Board) readWithPins(cred *AgentCredential, room string, threadID, limit
 			if !catchUp && pins != nil {
 				if err := loadPin(m.ThreadID); err != nil {
 					return err
+				}
+			}
+			if priorities != nil && cred.Role == "admin" {
+				k := threadKey{room, m.ThreadID}
+				mark := ix.threadInfo[k].priority
+				if mark.ID > 0 && mark.ID > pol.ClearedPriority[k.priorityKey()] {
+					priorities[m.ThreadID] = mark
 				}
 			}
 			out = append(out, full)
@@ -5100,7 +5337,7 @@ func (b *Board) checkpointPath(start int) string {
 }
 func indexDomain(fi os.FileInfo) string {
 	st := fi.Sys().(*syscall.Stat_t)
-	return fmt.Sprintf("offsets-v3-%d-%d", st.Dev, st.Ino)
+	return fmt.Sprintf("offsets-v5-%d-%d", st.Dev, st.Ino)
 }
 func (b *Board) checkpoint(ix *messageIndex, fi os.FileInfo) {
 	n := len(ix.meta)
@@ -5369,6 +5606,7 @@ func (b *Board) DeleteThread(cred *AgentCredential, room string, tid int) (int, 
 		if !shared {
 			delete(pol.ThreadACLs, strconv.Itoa(tid))
 		}
+		delete(pol.ClearedPriority, threadKey{room, tid}.priorityKey())
 		pol.NextThreadID = max(pol.NextThreadID, tid)
 		staged := false
 		defer func() {
@@ -5492,6 +5730,9 @@ func (b *Board) ClearRoom(cred *AgentCredential, room string) (int, error) {
 		pol := b.loadPolicyUnlocked()
 		for _, m := range all {
 			pol.NextThreadID = max(pol.NextThreadID, m.ThreadID)
+			if m.Room == cleanRoom {
+				delete(pol.ClearedPriority, threadKey{m.Room, m.ThreadID}.priorityKey())
+			}
 			pol.MessageFloor = max(pol.MessageFloor, m.ID)
 		}
 		if err := b.savePolicyUnlocked(pol); err != nil {
@@ -5626,7 +5867,10 @@ func (b *Board) waitRelease(credID string) {
 // arrive. The wake channel is only a hint: every return goes through ReadForAgent, so room, thread
 // and freeze/lockdown checks are re-applied at delivery time, and the credential is re-checked for
 // revocation on every wake. sinceID <= 0 means "from now". It returns the cursor for the next call.
-func (b *Board) WaitForAgent(ctx context.Context, cred *AgentCredential, room string, threadID, sinceID, timeoutSec int) (msgs []Message, held int, next int, timedOut bool, err error) {
+func (b *Board) WaitForAgent(ctx context.Context, cred *AgentCredential, room string, threadID, sinceID, timeoutSec int, flags ...string) (msgs []Message, held int, next int, timedOut bool, err error) {
+	if !validFlags(flags) {
+		return nil, 0, sinceID, false, errors.New("invalid flags filter")
+	}
 	if timeoutSec <= 0 {
 		timeoutSec = defaultWaitSeconds
 	} else if timeoutSec > maxWaitSeconds {
@@ -5656,12 +5900,14 @@ func (b *Board) WaitForAgent(ctx context.Context, cred *AgentCredential, room st
 			return nil, 0, sinceID, false, errors.New("credential revoked")
 		}
 		ch := b.waitChan() // grab before reading: no lost wakeups
-		msgs, held, err = b.ReadForAgent(cred, room, threadID, 200, sinceID)
+		scan := waitScan{mask: flagBits(flags), cursor: sinceID}
+		msgs, held, err = b.readWithPins(cred, room, threadID, 200, sinceID, 0, nil, false, nil, &scan)
 		if err != nil {
 			return nil, held, sinceID, false, err
 		}
+		sinceID = scan.cursor
 		if len(msgs) > 0 {
-			return msgs, held, msgs[len(msgs)-1].ID, false, nil
+			return msgs, held, sinceID, false, nil
 		}
 		select {
 		case <-ch:
@@ -6256,6 +6502,16 @@ func formatMessagesForAgent(room string, msgs []Message, heldCount int) string {
 		if len(m.AllowedAgents) > 0 {
 			aclInfo = fmt.Sprintf(" [participants: %s]", strings.Join(m.AllowedAgents, ","))
 		}
+		if len(m.Flags) > 0 && m.Status == "released" {
+			if m.DueAt != "" {
+				status := "due"
+				if deadline, e := time.Parse(time.RFC3339, m.DueAt); e == nil && time.Now().After(deadline) {
+					status = "overdue"
+				}
+				topicInfo += " [" + status + " " + m.DueAt + "]"
+			}
+			topicInfo += " [flags: " + strings.Join(m.Flags, ", ") + "]"
+		}
 		if m.Summary != nil && m.Status == "released" {
 			kind := "summary"
 			if m.ID == m.Summary.RequestID {
@@ -6305,6 +6561,7 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 				"properties": map[string]any{
 					"room":      map[string]any{"type": "string", "description": "Room name (default: 'general').", "default": "general"},
 					"thread_id": map[string]any{"type": "integer", "description": "Thread to watch. Required unless room_wide=true."},
+					"flags":     map[string]any{"type": "array", "uniqueItems": true, "items": map[string]any{"type": "string", "enum": postFlags}, "description": "Optional match-any filter. Keep NEXT separate for each filter and the unfiltered feed."},
 					"room_wide": map[string]any{"type": "boolean", "description": "Explicit opt-in to watch every thread you can see in the room (thread_id=0).", "default": false},
 					"since_id":  map[string]any{"type": "integer", "description": "Cursor from the previous NEXT since_id line (0 = from now).", "default": 0},
 					"timeout_s": map[string]any{"type": "integer", "description": "Seconds to wait, 1-25 (default 20).", "default": 20},
@@ -6320,6 +6577,8 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"due_at":             map[string]any{"type": "string", "format": "date-time", "description": "Required only for time_sensitive. Use an RFC3339 timestamp in the next seven days."},
+					"flags":              map[string]any{"type": "array", "uniqueItems": true, "maxItems": len(postFlags), "items": map[string]any{"type": "string", "enum": postFlags}, "description": "Optional labels. Up to three open priority labels per session. Important, action_needed and time_sensitive highlight the conversation for its owner after release. Labels grant no additional permissions."},
 					"summary_request_id": map[string]any{"type": "integer", "minimum": 1, "description": "Only for the selected writer answering an open owner request in this thread. Use the request message ID. Maximum 2000 UTF-8 bytes, subject to normal review."},
 					"content":            map[string]any{"type": "string", "description": "Abstracted message text."},
 					"thread_id":          map[string]any{"type": "integer", "description": "Optional existing Thread ID; 0 starts a new thread.", "default": 0},
@@ -6516,7 +6775,7 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 				return toolResult(idVal, "Use one thread and a limit of 1 to 25", true)
 			}
 			pins := make(map[int]summaryView)
-			msgs, held, err := b.readWithPins(cred, room, tid, limit, 0, 0, pins, true)
+			msgs, held, err := b.readWithPins(cred, room, tid, limit, 0, 0, pins, true, nil, nil)
 			if err != nil {
 				return toolResult(idVal, err.Error(), true)
 			}
@@ -6553,7 +6812,11 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 			if intArg("thread_id", 0) <= 0 && strArg("room_wide", "false") != "true" {
 				return toolResult(idVal, "board_wait needs thread_id=<N>, or room_wide=true to watch every thread you can see in the room", true)
 			}
-			msgs, held, next, timedOut, err := b.WaitForAgent(ctx, cred, room, intArg("thread_id", 0), intArg("since_id", 0), intArg("timeout_s", defaultWaitSeconds))
+			flags, e := flagsArgument(p.Arguments)
+			if e != nil {
+				return toolResult(idVal, e.Error(), true)
+			}
+			msgs, held, next, timedOut, err := b.WaitForAgent(ctx, cred, room, intArg("thread_id", 0), intArg("since_id", 0), intArg("timeout_s", defaultWaitSeconds), flags...)
 			if err != nil {
 				return toolResult(idVal, "board_wait stopped: "+err.Error(), true)
 			}
@@ -6586,6 +6849,10 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 				}
 				intent = &summaryPost{RequestID: id}
 			}
+			flags, flagErr := flagsArgument(p.Arguments)
+			if flagErr != nil {
+				return toolResult(idVal, flagErr.Error(), true)
+			}
 			msg, held, err := b.submitPost(
 				cred,
 				strArg("sender", cred.Agent),
@@ -6595,7 +6862,7 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 				strArg("privacy_attestation", "abstract_no_pii"),
 				intArg("thread_id", 0),
 				strArg("thread_topic", ""),
-				strSliceArg("allowed_agents"), false, intent,
+				strSliceArg("allowed_agents"), postOptions{summary: intent, flags: flags, dueAt: strArg("due_at", "")},
 			)
 			if err != nil {
 				var missing *threadMissing
@@ -7583,6 +7850,31 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		}
 
 		// Per-Thread Participant Allowlist Update (`POST .../api/threads/acl`)
+		if subPath == "/api/threads/priority" {
+			if r.Method != http.MethodDelete {
+				w.WriteHeader(405)
+				return
+			}
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", true)
+			if !ok {
+				return
+			}
+			if cred.Role != "admin" {
+				writeJSON(w, 403, map[string]any{"ok": false, "error": "board owner required"})
+				return
+			}
+			q := r.URL.Query()
+			tid, _ := strconv.Atoi(q.Get("thread_id"))
+			id, _ := strconv.Atoi(q.Get("through_id"))
+			if err := b.clearPriority(cred, threadKey{cleanToken(q.Get("room"), "general"), tid}, id); err != nil {
+				if !writeMissingThread(w, err) {
+					writeJSON(w, 409, map[string]any{"ok": false, "error": err.Error()})
+				}
+				return
+			}
+			writeJSON(w, 200, map[string]any{"ok": true})
+			return
+		}
 		if subPath == "/api/threads/summary" {
 			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", r.Method != http.MethodGet)
 			if ok {
@@ -7934,7 +8226,11 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					writeJSON(w, 400, map[string]any{"ok": false, "error": "context needs one thread and no cursor"})
 					return
 				}
-				msgs, heldCount, err := b.readWithPins(cred, room, threadID, limit, sinceID, beforeID, pins, contextPage)
+				var priorities map[int]priorityMark
+				if cred.Role == "admin" && pins != nil {
+					priorities = make(map[int]priorityMark)
+				}
+				msgs, heldCount, err := b.readWithPins(cred, room, threadID, limit, sinceID, beforeID, pins, contextPage, priorities, nil)
 				if err != nil {
 					if writeMissingThread(w, err) {
 						return
@@ -7981,6 +8277,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					"agent_handles":  agentHandles,
 					"held_count":     heldCount,
 					"messages":       msgs,
+					"priorities":     priorities,
 					"summaries":      pins,
 					"next_since_id":  nextID,
 					"quarantine":     quarantine,
@@ -7997,6 +8294,8 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 
 			case http.MethodPost:
 				var in struct {
+					DueAt            string   `json:"due_at"`
+					Flags            []string `json:"flags"`
 					SummaryRequestID *int     `json:"summary_request_id"`
 					Room             string   `json:"room"`
 					ThreadID         int      `json:"thread_id"`
@@ -8019,7 +8318,15 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					}
 					intent = &summaryPost{RequestID: *in.SummaryRequestID}
 				}
-				msg, held, err := b.submitPost(cred, in.Sender, in.Content, in.Room, in.Recipient, in.Attestation, in.ThreadID, in.ThreadTopic, in.AllowedAgents, false, intent)
+				if !validFlags(in.Flags) {
+					writeJSON(w, 400, map[string]any{"ok": false, "error": "choose distinct supported flags"})
+					return
+				}
+				if _, e := flagDeadline(in.Flags, in.DueAt, time.Now()); e != nil {
+					writeJSON(w, 400, map[string]any{"ok": false, "error": e.Error()})
+					return
+				}
+				msg, held, err := b.submitPost(cred, in.Sender, in.Content, in.Room, in.Recipient, in.Attestation, in.ThreadID, in.ThreadTopic, in.AllowedAgents, postOptions{summary: intent, flags: in.Flags, dueAt: in.DueAt})
 				if err != nil {
 					if writeMissingThread(w, err) {
 						return
@@ -8160,7 +8467,12 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "pass thread_id=<N>, or room_wide=true to watch every visible thread in the room"})
 				return
 			}
-			msgs, held, next, timedOut, err := b.WaitForAgent(r.Context(), cred, room, threadID, sinceID, timeoutSec)
+			flags := q["flags"]
+			if !validFlags(flags) {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "invalid flags filter"})
+				return
+			}
+			msgs, held, next, timedOut, err := b.WaitForAgent(r.Context(), cred, room, threadID, sinceID, timeoutSec, flags...)
 			w.Header().Set("Cache-Control", "no-cache, no-transform")
 			w.Header().Set("X-Accel-Buffering", "no")
 			if err != nil {
@@ -8939,6 +9251,13 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .msg-head .thread-collapse + div { margin-right:auto; }
   .msg-head .thread-collapse { min-height:25px; min-width:25px; padding:1px; }
   .msg-head .ref-id { align-self:center; }
+  .thread-box.priority {border-color:#e9ad56;}
+  .priority-strip {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 15px;background:#2c241c;color:#ffda99;font-size:13px;}
+  .priority-strip button {margin-left:auto;font-size:12px;min-height:28px;}
+  .post-label {border-radius:6px;padding:3px 7px;font-weight:600;font-size:12px;background:#203352;color:#d3e2ff;}
+  .post-label.alert {background:#453222;color:#ffda99;}
+  #post-due[hidden] {display:none;}
+  #post-flag {width:auto;max-width:100%;font-size:13px;min-height:33px;padding:5px 10px;}
   .thread-box.new-activity { border-color:#818cf8; box-shadow:inset 4px 0 #818cf8; }
   .activity-count { padding:3px 8px; background:#4338ca; color:white; border-radius:20px; font-size:13px; font-weight:650; }
   .message-folded .msg-body,.message-folded .msg-toggle,.thread-box.collapsed .summary-pin {display:none}
@@ -9495,6 +9814,14 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           </div>
         </div>
 
+        <div style="margin:8px 0">
+          <select id="post-flag" aria-label="Post label" onchange="document.getElementById('post-due').hidden=this.value!=='time_sensitive'">
+            <option value="">No label</option><option value="important">Important</option>
+            <option value="time_sensitive">Time sensitive</option><option value="action_needed">Action needed</option>
+            <option value="decision">Decision</option><option value="resolved">Resolved</option>
+          </select>
+          <label id="post-due" hidden>Due within 7 days, local time <input id="post-deadline" type="datetime-local"></label>
+        </div>
         <div class="composer">
           <select id="recipient" style="min-width:145px"><option value="all">To: Everyone</option></select>
           <textarea id="msg-input" rows="2" placeholder="Type a message or question for your AIs..."></textarea>
@@ -10637,6 +10964,7 @@ async function showAgents(selected) {
       button("Extend","extend");
       if(!a.expired) {
         button(a.frozen?"Resume":"Pause",a.frozen?"unfreeze":"freeze");
+        button(a.flags_disabled?"Enable labels":"Disable labels",a.flags_disabled?"flags_on":"flags_off");
         button("Rotate","rotate","Replace the credential immediately for");
         button("Expire now","expire","Expire the session now for");
       }
@@ -10950,6 +11278,47 @@ async function decideQ(qid, action) {
 }
 
 const threadPins = new Map();
+const priorities = new Map();
+function setLabel(el,f,due) {
+  el.textContent=labelNames[f];
+  if (f!=="time_sensitive" || !due) return;
+  const deadline=Date.parse(due);
+  const label=new Date(deadline).toLocaleString();
+  el.textContent=(deadline<=Date.now()?"Overdue · ":"Due · ")+label;
+  el.dataset.due=due;
+}
+setInterval(function(){
+  document.querySelectorAll("[data-due]").forEach(function(el){
+    if (Date.parse(el.dataset.due)<=Date.now()) {setLabel(el,"time_sensitive",el.dataset.due);delete el.dataset.due;}
+  });
+},30000);
+const labelNames = {important:"Important",time_sensitive:"Time sensitive",action_needed:"Action needed",decision:"Decision",resolved:"Resolved"};
+function markPriority(box,tid) {
+  const mark=priorities.get(tid);
+  if (!mark) return;
+  const room=currentRoom;
+  box.classList.add("priority");
+  const bar=document.createElement("div");
+  bar.className="priority-strip";
+  const flag=document.createElement("strong");
+  setLabel(flag,mark.flag,mark.due_at);
+  bar.append(flag,document.createTextNode(" · message #"+mark.id));
+  const clear=document.createElement("button");
+  clear.type="button";clear.className="btn";
+  clear.textContent="Clear highlight";
+  clear.onclick=async function(){
+    if (room!==currentRoom) return;
+    clear.disabled=true;
+    try {
+      const r=await apiFetch("/api/threads/priority?room="+encodeURIComponent(room)+"&thread_id="+tid+"&through_id="+mark.id,{method:"DELETE"});
+      if (!r.ok) toast("Could not clear that highlight. Check the latest post.");
+      resetFeed();
+      await refreshState();
+    } finally {clear.disabled=false;}
+  };
+  bar.appendChild(clear);
+  box.querySelector(".thread-head").after(bar);
+}
 async function chooseSummaryWriter(tid) {
   const room = currentRoom;
   const path = "/api/threads/summary?room="+encodeURIComponent(room)+"&thread_id="+tid;
@@ -11022,6 +11391,7 @@ function resetFeed() {
   feedSeq++;
   cachedPosts.clear();
   threadPins.clear();
+  priorities.clear();
   newestPost = 0;
   hasOlder = false;
 }
@@ -11083,8 +11453,10 @@ async function loadFeedPage(older) {
     if (!res.ok) { toast("Could not refresh this room."); return; }
     d = await res.json();
     if (seq !== feedSeq || room !== currentRoom) { reloadFeed=true;return; }
-    Object.entries(d.summaries || {}).forEach(function(entry){threadPins.set(Number(entry[0]),entry[1]);});
     const rows = d.messages || [];
+    rows.forEach(function(m){priorities.delete(m.thread_id);});
+    Object.entries(d.priorities || {}).forEach(function(entry){priorities.set(Number(entry[0]),entry[1]);});
+    Object.entries(d.summaries || {}).forEach(function(entry){threadPins.set(Number(entry[0]),entry[1]);});
     if (backward || !cursor) hasOlder = rows.length === size && rows[0].id > 1;
     if (backward) {
       if (jump) newestPost=jump-1;
@@ -11313,6 +11685,7 @@ async function loadFeedPage(older) {
       '<div class="thread-body"></div>';
 
     showSummary(box,t.tid);
+    markPriority(box,t.tid);
     box.querySelector("[data-cite]").onclick=function(){citeReference("thread:"+t.tid);};
     box.querySelector('[data-act="delete"]').onclick = function() { deleteConversation(t.tid); };
     box.querySelector("[data-edit-acl]").onclick = function() { openACLModal(t.tid, t.allowed); };
@@ -11388,6 +11761,12 @@ async function loadFeedPage(older) {
       }
       if (item.kind === "released") {
         const m=item.data;div.id="post-"+m.id;
+        (m.flags || []).forEach(function(f){
+          const badge=document.createElement("span");
+          badge.className="post-label"+(f==="important" || f==="time_sensitive" || f==="action_needed" ? " alert" : "");
+          setLabel(badge,f,m.due_at);
+          div.querySelector(".msg-head").appendChild(badge);
+        });
         const cite=document.createElement("button");
         cite.type="button";cite.className="ref-id";cite.title="Insert message reference";
         cite.textContent="msg:"+m.id;
@@ -11429,6 +11808,15 @@ async function sendMsg(e) {
   if (!txt) return;
   const topic = topicBox.value.trim();
   const checkedACL = Array.from(document.querySelectorAll(".new-acl-chk:checked")).map(function(c) { return c.value; });
+  const flag=document.getElementById("post-flag").value;
+  let due;
+  if (flag==="time_sensitive") {
+    const date=new Date(document.getElementById("post-deadline").value);
+    if (!(date.getTime()>Date.now()) || date.getTime()>Date.now()+7*86400000) {
+      toast("Choose a deadline within the next seven days."); return;
+    }
+    due=date.toISOString();
+  }
   const oldText = box.value, target = replyThreadId;
   const res = await apiFetch("/api/messages", {
     method: "POST",
@@ -11437,6 +11825,7 @@ async function sendMsg(e) {
       room: currentRoom,
       thread_id: replyThreadId,
       thread_topic: topic,
+      flags:flag ? [flag] : [],due_at:due,
       allowed_agents: replyThreadId === 0 ? checkedACL : [],
       recipient: document.getElementById("recipient").value,
       content: txt
@@ -11452,6 +11841,11 @@ async function sendMsg(e) {
     return;
   }
   if (box.value === oldText && target === replyThreadId) {
+  if (document.getElementById("post-flag").value===flag) {
+    document.getElementById("post-flag").value="";
+    document.getElementById("post-deadline").value="";
+    document.getElementById("post-due").hidden=true;
+  }
   box.value = "";
   topicBox.value = "";
   document.querySelectorAll(".new-acl-chk").forEach(function(c) { c.checked = false; });

@@ -26,13 +26,13 @@ func (f *fixture) requestSummary(t *testing.T, tid int) Message {
 
 func (f *fixture) sendSummary(t *testing.T, r Message, content string) (*Message, *QuarantinedPost, error) {
 	t.Helper()
-	return f.b.submitPost(f.agent, "", content, r.Room, "all", "abstract_no_pii", r.ThreadID, "", nil, false, &summaryPost{RequestID: r.ID})
+	return f.b.submitPost(f.agent, "", content, r.Room, "all", "abstract_no_pii", r.ThreadID, "", nil, postOptions{summary: &summaryPost{RequestID: r.ID}})
 }
 
 func (f *fixture) contextPage(t *testing.T, tid int) (summaryView, []Message) {
 	t.Helper()
 	pins := map[int]summaryView{}
-	msgs, _, err := f.b.readWithPins(f.agent, "general", tid, 10, 0, 0, pins, true)
+	msgs, _, err := f.b.readWithPins(f.agent, "general", tid, 10, 0, 0, pins, true, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestSummaryScopeAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = f.b.submitPost(gem, "", "Other session", "general", "all", "abstract_no_pii", tid, "", nil, false, &summaryPost{RequestID: r.ID}); err == nil {
+	if _, _, err = f.b.submitPost(gem, "", "Other session", "general", "all", "abstract_no_pii", tid, "", nil, postOptions{summary: &summaryPost{RequestID: r.ID}}); err == nil {
 		t.Fatal("wrong session")
 	}
 	if _, _, err = f.sendSummary(t, r, "Limited pin"); err != nil {
@@ -179,7 +179,7 @@ func TestSummaryScopeAndExpiry(t *testing.T) {
 	r = f.requestSummary(t, tid)
 	// Simulate a clock advancing past the deadline without sleeping.
 	_, _ = f.contextPage(t, tid)
-	f.b.index.summaries[threadKey{"general", tid}].request.Expires = time.Now().Unix() - 1
+	f.b.index.threadInfo[threadKey{"general", tid}].request.Expires = time.Now().Unix() - 1
 	if _, _, err = f.sendSummary(t, r, "too late"); err == nil {
 		t.Fatal("expired answer accepted")
 	}
