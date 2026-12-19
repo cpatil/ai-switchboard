@@ -26,11 +26,11 @@
 package main
 
 import (
-	"context"
 	"archive/tar"
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
@@ -1231,7 +1231,76 @@ func NewTenantBoard(boardID, dir string, createKeys bool) (*Board, error) {
 			return b.savePolicyUnlocked(defaultPrivacyPolicy())
 		})
 	}
+	if e := b.recoverMessageTail(); e != nil {
+		return nil, e
+	}
 	return b, nil
+}
+
+// Appends are newline terminated and fsynced. On restart only examine the last
+// byte unless a write was interrupted. Preserve a torn JSON suffix separately
+// before truncating to the previous complete line. Never skip interior damage.
+func (b *Board) recoverMessageTail() error {
+	return b.withLock(true, func() error {
+		f, err := os.OpenFile(b.messagesPath, os.O_RDWR, 0600)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil || fi.Size() == 0 {
+			return err
+		}
+		size := fi.Size()
+		var last [1]byte
+		if _, err = f.ReadAt(last[:], size-1); err != nil {
+			return err
+		}
+		if last[0] == '\n' {
+			return nil
+		}
+		start := max(int64(0), size-(4<<20))
+		buf := make([]byte, size-start)
+		if _, err = f.ReadAt(buf, start); err != nil {
+			return err
+		}
+		cut := bytes.LastIndexByte(buf, '\n') + 1
+		if cut == 0 && start > 0 {
+			return errors.New("message suffix too large for safe recovery")
+		}
+		tail := buf[cut:]
+		if json.Valid(tail) {
+			if _, err = b.decodeMessage(tail); err != nil {
+				return err
+			}
+			if _, err = f.WriteAt([]byte{'\n'}, size); err != nil {
+				return err
+			}
+		} else {
+			// Only an incomplete final object is recoverable automatically.
+			if !bytes.HasPrefix(bytes.TrimSpace(tail), []byte("{")) || bytes.HasSuffix(bytes.TrimSpace(tail), []byte("}")) {
+				return errors.New("unrecognized message suffix")
+			}
+			backup, err := os.CreateTemp(b.dir, ".interrupted-*")
+			if err != nil {
+				return err
+			}
+			_, err = backup.Write(tail)
+			if err == nil {
+				err = backup.Sync()
+			}
+			if ce := backup.Close(); err == nil {
+				err = ce
+			}
+			if err != nil {
+				return err
+			}
+			if err = f.Truncate(start + int64(cut)); err != nil {
+				return err
+			}
+		}
+		return f.Sync()
+	})
 }
 
 func (b *Board) boardBaseURL() string {
@@ -3082,7 +3151,7 @@ func (b *Board) appendMessageUnlocked(m Message) error {
 
 // allocThreadIDUnlocked hands out a thread ID that no message, quarantine item, thread ACL
 // or earlier allocation has used. Caller holds the exclusive board lock and MUST save pol.
-func allocThreadIDUnlocked(pol *PrivacyPolicy, all []Message, qList []QuarantinedPost) int {
+func allocThreadIDUnlocked(pol *PrivacyPolicy, all []messageHeader, qList []QuarantinedPost) int {
 	hi := pol.NextThreadID
 	for _, m := range all {
 		hi = max(hi, m.ID, m.ThreadID)
@@ -3112,7 +3181,7 @@ func claimThreadACL(pol *PrivacyPolicy, cred *AgentCredential, tid int, allow []
 	return nil
 }
 
-func resolveThreadUnlocked(all []Message, qList []QuarantinedPost, room string, reqThreadID int, reqTopic, content string, fallbackID int) (int, string, []string) {
+func resolveThreadUnlocked(all []messageHeader, qList []QuarantinedPost, room string, reqThreadID int, reqTopic, content string, fallbackID int) (int, string, []string) {
 	if reqThreadID > 0 {
 		// Match on ThreadID only: message IDs and QIDs are separate counters and must never
 		// alias a thread (legacy rows already get ThreadID = ID / QID at load time).
@@ -4445,11 +4514,18 @@ type msgPosition struct {
 	off int64
 	n   int
 }
+type messageHeader struct {
+	ID, ThreadID              int
+	Room, Status, ThreadTopic string
+	AllowedAgents             []string
+}
 type messageIndex struct {
-	file  os.FileInfo
-	meta  []Message
-	pos   []msgPosition
-	roots map[threadKey]int
+	rooms   map[string]RoomInfo
+	threads map[threadKey][]int
+	file    os.FileInfo
+	meta    []messageHeader
+	pos     []msgPosition
+	roots   map[threadKey]int
 }
 type threadKey struct {
 	room string
@@ -4479,6 +4555,29 @@ func (b *Board) decodeMessage(line []byte) (Message, error) {
 
 // Under flock. Serialize the first cold read and incremental indexing. Existing
 // readers see immutable prefixes. Replacement logs automatically invalidate offsets.
+func (ix *messageIndex) add(m messageHeader, p msgPosition) {
+	if ix.threads == nil {
+		ix.threads = make(map[threadKey][]int)
+		ix.rooms = make(map[string]RoomInfo)
+	}
+	k := threadKey{m.Room, m.ThreadID}
+	n := len(ix.meta)
+	if _, ok := ix.roots[k]; !ok {
+		ix.roots[k] = n
+	}
+	ix.threads[k] = append(ix.threads[k], n)
+	counts := ix.rooms[m.Room]
+	counts.Room = m.Room
+	counts.LastID = m.ID
+	if m.Status == "blocked" {
+		counts.BlockedCount++
+	} else {
+		counts.Count++
+	}
+	ix.rooms[m.Room] = counts
+	ix.meta = append(ix.meta, m)
+	ix.pos = append(ix.pos, p)
+}
 func (b *Board) indexUnlocked() (*messageIndex, error) {
 	b.indexMu.Lock()
 	defer b.indexMu.Unlock()
@@ -4527,12 +4626,7 @@ func (b *Board) indexUnlocked() (*messageIndex, error) {
 		if n := len(ix.meta); n > 0 && m.ID <= ix.meta[n-1].ID {
 			return nil, errors.New("message IDs out of order")
 		}
-		key := threadKey{m.Room, m.ThreadID}
-		if _, ok := ix.roots[key]; !ok {
-			ix.roots[key] = len(ix.meta)
-		}
-		ix.meta = append(ix.meta, Message{ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents})
-		ix.pos = append(ix.pos, pos)
+		ix.add(messageHeader{ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents}, pos)
 		if len(ix.meta)%indexGroup == 0 {
 			b.checkpoint(ix, fi)
 		}
@@ -4542,7 +4636,7 @@ func (b *Board) indexUnlocked() (*messageIndex, error) {
 	return ix, nil
 }
 
-func (b *Board) messageHeadersUnlocked() ([]Message, error) {
+func (b *Board) messageHeadersUnlocked() ([]messageHeader, error) {
 	ix, err := b.indexUnlocked()
 	if err != nil {
 		return nil, err
@@ -4596,13 +4690,23 @@ func (b *Board) readPage(cred *AgentCredential, room string, threadID, limit, si
 		if beforeID > 0 {
 			hi = sort.Search(hi, func(i int) bool { return ix.meta[i].ID >= beforeID })
 		}
+		var slots []int
+		if threadID > 0 {
+			slots = ix.threads[threadKey{room, threadID}]
+			lo = sort.SearchInts(slots, lo)
+			hi = sort.SearchInts(slots, hi)
+		}
 		step, start := 1, lo
 		if sinceID == 0 {
 			step, start = -1, hi-1
 		}
 		var f *os.File
 		for i := start; i >= lo && i < hi && len(out) < limit; i += step {
-			m := ix.meta[i]
+			slot := i
+			if threadID > 0 {
+				slot = slots[i]
+			}
+			m := ix.meta[slot]
 			if m.Room != room || (threadID != 0 && m.ThreadID != threadID) || (m.Status == "blocked" && cred.Role != "admin") {
 				continue
 			}
@@ -4616,7 +4720,7 @@ func (b *Board) readPage(cred *AgentCredential, room string, threadID, limit, si
 				}
 				defer f.Close()
 			}
-			p := ix.pos[i]
+			p := ix.pos[slot]
 			line := make([]byte, p.n)
 			if _, err := f.ReadAt(line, p.off); err != nil {
 				return err
@@ -4644,7 +4748,7 @@ func (b *Board) readPage(cred *AgentCredential, room string, threadID, limit, si
 const indexGroup = 128
 
 type indexBlock struct {
-	Meta    []Message
+	Meta    []messageHeader
 	Offsets []int64
 }
 
@@ -4653,7 +4757,7 @@ func (b *Board) checkpointPath(start int) string {
 }
 func indexDomain(fi os.FileInfo) string {
 	st := fi.Sys().(*syscall.Stat_t)
-	return fmt.Sprintf("offsets-v1-%d-%d", st.Dev, st.Ino)
+	return fmt.Sprintf("offsets-v2-%d-%d", st.Dev, st.Ino)
 }
 func (b *Board) checkpoint(ix *messageIndex, fi os.FileInfo) {
 	n := len(ix.meta)
@@ -4708,12 +4812,7 @@ func (b *Board) restoreIndex(ix *messageIndex, fi os.FileInfo) int64 {
 			if next <= p || (len(ix.meta) > 0 && m.ID <= ix.meta[len(ix.meta)-1].ID) {
 				return end
 			}
-			key := threadKey{m.Room, m.ThreadID}
-			if _, ok := ix.roots[key]; !ok {
-				ix.roots[key] = len(ix.meta)
-			}
-			ix.meta = append(ix.meta, m)
-			ix.pos = append(ix.pos, msgPosition{p, int(next - p)})
+			ix.add(m, msgPosition{p, int(next - p)})
 			end = next
 		}
 	}
@@ -4734,27 +4833,26 @@ func (b *Board) ListRooms(cred *AgentCredential) ([]RoomInfo, error) {
 				stats[r] = &RoomInfo{Room: r, AllowedACL: acl}
 			}
 		}
-		all, err := b.messageHeadersUnlocked()
+		ix, err := b.indexUnlocked()
 		if err != nil {
 			return err
 		}
-		for _, m := range all {
-			if !isAgentAllowedInThread(pol, cred, m.Room, m.ThreadID, m.AllowedAgents) {
-				continue
+		if cred.Role == "admin" {
+			for r, c := range ix.rooms {
+				c.AllowedACL = pol.RoomACLs[r]
+				stats[r] = &c
 			}
-			st, ok := stats[m.Room]
-			if !ok {
-				st = &RoomInfo{Room: m.Room, AllowedACL: pol.RoomACLs[m.Room]}
-				stats[m.Room] = st
-			}
-			if m.Status == "blocked" {
-				if cred.Role == "admin" {
-					st.BlockedCount++
+		} else {
+			for _, m := range ix.meta {
+				if m.Status == "blocked" || !isAgentAllowedInThread(pol, cred, m.Room, m.ThreadID, m.AllowedAgents) {
+					continue
 				}
-			} else {
+				st, ok := stats[m.Room]
+				if !ok {
+					st = &RoomInfo{Room: m.Room, AllowedACL: pol.RoomACLs[m.Room]}
+					stats[m.Room] = st
+				}
 				st.Count++
-			}
-			if m.ID > st.LastID {
 				st.LastID = m.ID
 			}
 		}

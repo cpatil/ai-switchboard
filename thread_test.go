@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -210,5 +211,100 @@ func TestPageAndRecovery(t *testing.T) {
 	rows, _, err := b.ReadForAgent(f.admin, "general", 0, 200, 0)
 	if err != nil || len(rows) != 1 || rows[0].ID != 130 {
 		t.Fatal("invalidated index", err)
+	}
+}
+
+func TestRestartRestoresLogBoundary(t *testing.T) {
+	f := setup(t)
+	a := f.post(t, 0)
+	b := f.b
+	raw, e := os.ReadFile(b.messagesPath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(b.messagesPath, raw[:len(raw)-1], 0600); e != nil {
+		t.Fatal(e)
+	}
+	b, e = NewTenantBoard(b.boardID, b.dir, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if x, e := os.ReadFile(b.messagesPath); e != nil || string(x) != string(raw) {
+		t.Fatal("lost complete record")
+	}
+	if e = os.WriteFile(b.messagesPath, append(raw, []byte("{\"v\":")...), 0600); e != nil {
+		t.Fatal(e)
+	}
+	b, e = NewTenantBoard(b.boardID, b.dir, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if x, e := os.ReadFile(b.messagesPath); e != nil || string(x) != string(raw) {
+		t.Fatal("torn suffix not recovered")
+	}
+	if files, _ := filepath.Glob(filepath.Join(b.dir, ".interrupted-*")); len(files) != 1 {
+		t.Fatal("suffix not preserved")
+	}
+	f.b = b
+	if f.post(t, a.ThreadID).ID != a.ID+1 {
+		t.Fatal("bad next ID")
+	}
+}
+func TestFinishInterruptedPrune(t *testing.T) {
+	f := setup(t)
+	b := f.b
+	f.post(t, 0)
+	if err := os.WriteFile(b.messagesPath+".prune", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.messagesPath+".commit", []byte("ready\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b, e := NewTenantBoard(b.boardID, b.dir, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	rows, _, e := b.ReadForAgent(f.admin, "general", 0, 10, 0)
+	if e != nil || len(rows) != 0 {
+		t.Fatal("pending commit not recovered", e)
+	}
+}
+func TestDeleteFilesAndHistory(t *testing.T) {
+	f := setup(t)
+	b := f.b
+	m := f.post(t, 0)
+	next := f.post(t, 0)
+	paths := []string{"blb_first", "blb_next"}
+	var blobs []BlobRecord
+	for i, root := range []*Message{m, next} {
+		blobs = append(blobs, BlobRecord{NumID: i + 1, ThreadID: root.ThreadID, Room: "general", BlobID: paths[i], Backend: "local"})
+		if err := os.WriteFile(filepath.Join(b.localBlobsDir, paths[i]+".enc"), []byte("test"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e := b.saveBlobsUnlocked(blobs); e != nil {
+		t.Fatal(e)
+	}
+	if e := b.saveSealedUnlocked([]SealedSecret{{NumericID: 1, ThreadID: m.ThreadID}, {NumericID: 2, ThreadID: next.ThreadID}}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := b.DeleteThread(f.admin, "general", m.ThreadID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Stat(filepath.Join(b.localBlobsDir, paths[0]+".enc")); !os.IsNotExist(e) {
+		t.Fatal("file left")
+	}
+	if q, e := b.loadBlobsUnlocked(); e != nil || len(q) != 1 || q[0].ThreadID != next.ThreadID {
+		t.Fatal("other attachment")
+	}
+	if q, e := b.loadSealedUnlocked(); e != nil || len(q) != 1 || q[0].ThreadID != next.ThreadID {
+		t.Fatal("other binding")
+	}
+	for i := 0; i < maxHistory+10; i++ {
+		b.note(f.agent.ID, "connect", "")
+	}
+	b.flushActivity()
+	if len(b.activity.History) != maxHistory {
+		t.Fatal("history not capped")
 	}
 }

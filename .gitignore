@@ -17,3 +17,8 @@ agents.json
 .lock
 .env
 .env.*
+*.offsets/
+*.prune
+*.pq.jsonl.commit
+.interrupted-*
+.update-*
