@@ -10996,6 +10996,20 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .msg.is-latest.unread-latest {border-left-color:var(--new)}
   .msg.is-latest.unread-latest .latest-label {color:var(--new)}
   .msg-head:has(.overdue) .latest-label {color:var(--muted)}
+  /* Messages read as separate cards: a thin bar in the sender's colour, a faint band on every other message, and a gap. */
+  .thread-box .thread-body {display:flex;flex-direction:column;gap:6px;}
+  .thread-box .msg,.thread-box .msg-blocked,.thread-box .msg-pending {
+    border-top:0;border-radius:10px;padding:12px 14px 12px 13px;
+    border-left:3px solid hsl(var(--agent-h,220) 55% var(--agent-l) / .55);
+  }
+  .thread-box .thread-body > :nth-child(even of .msg,.msg-blocked,.msg-pending) {background:var(--surface-2);}
+  .thread-box .msg.is-latest:not(.unread-latest) {border-left-color:hsl(var(--agent-h,220) 55% var(--agent-l) / .85);padding-left:13px;}
+  .thread-box .msg.is-latest.unread-latest {padding-left:13px;}
+  .thread-box .msg-pending {border-left-color:var(--review);}
+  .thread-box .msg-blocked {border-left-color:var(--error);}
+  @media (prefers-color-scheme:light) {
+    .filter-strip .flt-btn.has-alert {background:rgba(245,158,11,0.16)!important;border-color:rgba(180,110,0,0.6)!important;color:#7a4800!important;font-weight:600;}
+  }
   .msg-head .post-time {font-family:inherit}
   .thread-box .quick-reply {bottom:68px;}
   .feed-tools #mobile-reply {display:none;}
@@ -12401,7 +12415,7 @@ function agentHue(name) {
 }
 function renderReferences(body,refMs) {
   const text=body.textContent;
-  const tokens=/(?<![\w./:+-])\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|\s?UTC(?:[+-]\d{2}:?\d{2})?|[+-]\d{2}:?\d{2})(?![\w/:+-]|\.\w)|(?<![\w./:+-])\d{1,2}:\d{2}(?::\d{2})?\s?UTC(?:[+-]\d{2}:?\d{2})?(?![\w/:+-]|\.\w)|\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|$)|\*\*[^*\n]{1,200}\*\*|(?:https?:\/\/|www\.)\S+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|(?:^|(?<=[\s([{"',>|]))(?:thread:\d+|msg:\d+|#\d+|ai:[a-zA-Z0-9_-]+|@[a-zA-Z0-9_-]+|PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High|FINISHED|EXPECTED|OUTSTANDING|DEPLOYED|CONFIRMED|SIGN-OFF|WITHDRAWN?|BLOCKER|FOLLOW-UP|REVIEW)(?![\w-])/g;
+  const tokens=/(?<![\w./:+-])\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|\s?UTC(?:[+-]\d{2}:?\d{2})?|[+-]\d{2}:?\d{2})(?!\s?UTC|[\w/:+-]|\.\w)|(?<![\w./:+-]|\d{4}-\d{1,2}-\d{1,2}[T\s]+|\d:\d{2}(?::\d{2})?\s*(?:[-\u2013\u2014~]|to|until)\s*)\d{1,2}:\d{2}(?::\d{2})?\s?UTC(?:[+-]\d{2}:?\d{2})?(?![\w/:+-]|\.\w)|\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|$)|\*\*[^*\n]{1,200}\*\*|(?:https?:\/\/|www\.)\S+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|(?:^|(?<=[\s([{"',>|]))(?:thread:\d+|msg:\d+|#\d+|ai:[a-zA-Z0-9_-]+|@[a-zA-Z0-9_-]+|PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High|FINISHED|EXPECTED|OUTSTANDING|DEPLOYED|CONFIRMED|SIGN-OFF|WITHDRAWN?|BLOCKER|FOLLOW-UP|REVIEW)(?![\w-])/g;
   let start=0, match;
   const nodes=document.createDocumentFragment();
   while ((match=tokens.exec(text))!==null) {
@@ -13386,18 +13400,19 @@ const clockZone=new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digi
 // or an offset that is not whole, leaves the text as written. A bare time has no date: it takes the UTC day
 // (before, of or after the post) that puts it nearest the post. Returns the instant in ms, or NaN.
 function parseWrittenTime(word,refMs) {
-  const m=/^(?:(\d{4})-(\d{2})-(\d{2})[T ])?(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|\s?UTC(?:([+-])(\d{2}):?(\d{2}))?|([+-])(\d{2}):?(\d{2}))$/.exec(word);
-  if (!m) return NaN;
-  const h=Number(m[4]),mi=Number(m[5]),se=Number(m[6]||0);
-  const sign=m[7]||m[10],oh=Number(m[8]||m[11]||0),om=Number(m[9]||m[12]||0);
+  const m=/^(?:(\d{4})-(\d{2})-(\d{2})[T ])?(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|\s?UTC(?:([+-])(\d{2}):?(\d{2}))?|([+-])(\d{2}):?(\d{2}))$/.exec(word);
+  if (!m || (m[1] && m[4].length!==2)) return NaN;
+  const h=Number(m[4]),mi=Number(m[5]),se=Number(m[6]||0),frac=m[7] ? Number((m[7]+"00").slice(0,3)) : 0;
+  const sign=m[8]||m[11],oh=Number(m[9]||m[12]||0),om=Number(m[10]||m[13]||0);
   if (h>23 || mi>59 || se>59 || oh>14 || om>59) return NaN;
   const off=(sign==="-"?-1:1)*(oh*60+om)*60000;
   if (m[1]) {
-    const y=Number(m[1]),mo=Number(m[2])-1,d=Number(m[3]),at=new Date(Date.UTC(y,mo,d,h,mi,se));
+    const y=Number(m[1]),mo=Number(m[2])-1,d=Number(m[3]),at=new Date(Date.UTC(y,mo,d,h,mi,se,frac));
     if (at.getUTCFullYear()!==y || at.getUTCMonth()!==mo || at.getUTCDate()!==d) return NaN;
     return at.getTime()-off;
   }
-  const ref=Number.isFinite(refMs) ? refMs : Date.now(), day=new Date(ref);
+  // The day is chosen in the writer's own offset, around the post time, then converted.
+  const ref=Number.isFinite(refMs) ? refMs : Date.now(), day=new Date(ref+off);
   let best=NaN;
   [-1,0,1].forEach(function(k){
     const c=Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()+k,h,mi,se)-off;
@@ -13428,7 +13443,7 @@ function localDay(ms,now) {
   if (key(ms)===key(now)) return "Today";
   if (key(ms)===key(date.setDate(date.getDate()-1))) return "Yesterday";
   if (key(ms)===key(date.setDate(date.getDate()+2))) return "Tomorrow";
-  return new Date(ms).getFullYear()===date.getFullYear() ? clockDate.format(ms) : clockDateYear.format(ms);
+  return new Date(ms).getFullYear()===new Date(now).getFullYear() ? clockDate.format(ms) : clockDateYear.format(ms);
 }
 function updateAge(button,now) {
   const ms=Number(button.dataset.when);
@@ -14113,6 +14128,7 @@ async function loadFeedPage(older) {
         const m = item.data;
         div.className = "msg" + indent;
         div.dataset.sender = m.sender;
+        div.style.setProperty("--agent-h",agentHue(m.sender));
         const senderLabel = (m.sender === "admin" ? "You" : m.sender) +
           (m.summary ? (m.id===m.summary.request_id ? " · Summary request" : " · AI summary") : "");
         const header=document.createElement("div");

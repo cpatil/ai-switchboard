@@ -46,6 +46,12 @@ console.log(JSON.stringify({
   tokRange: words("window 14:36-15:00 UTC, also 9:00/10:00 UTC"),
   tokFile: words("see ai-board-2026-12-19T14:36:38Z.tar.gz and backup_2026-12-19 14:36 UTC.log"),
   tokPunct: words("(14:36 UTC). Done at 2026-12-19T14:37:55Z, then [23:30 UTC]."),
+  datedRange: words("from 2026-07-04 08:00-09:00 UTC, 2026-07-04 08:00 - 09:00 UTC, 08:00 \u2013 09:00 UTC, 8:00 to 9:00 UTC"),
+  isoOffset: words("at 2026-12-19 20:00-05:00 sharp"), isoOffsetAt: iso("2026-12-19 20:00-05:00"),
+  datePrefix: words("2026-07-04 8:00 UTC, 2026-07-04  08:00 UTC, 2026-11-4 10:24 UTC"),
+  offsetNearest: iso("00:05 UTC+14:00", Date.UTC(2026,11,18,23,56)),
+  millis: iso("2026-12-19T14:36:45.123Z"),
+  newYearsEve: /2027/.test(localDay(new Date(2027,5,15,12).getTime(), new Date(2026,11,31,12).getTime())),
   otherYear: /2025/.test(localDay(Date.UTC(2025,11,19,12), Date.UTC(2026,11,19,12))),
   sameYear: /2026/.test(localDay(Date.UTC(2026,5,1,12), Date.UTC(2026,11,19,12)))
 }));`
@@ -65,8 +71,10 @@ console.log(JSON.stringify({
 		"beforeMidnight": "2026-12-19T23:59:00.000Z", "afterMidnight": "2026-12-20T00:10:00.000Z",
 		"tokSeconds": []any{"2026-12-19T14:36:45 UTC"}, "tokOffset": []any{"14:36 UTC+05:30"}, "tokPartialOffset": []any{},
 		"tokRange": []any{}, "tokFile": []any{},
-		"tokPunct":  []any{"14:36 UTC", "2026-12-19T14:37:55Z", "23:30 UTC"},
-		"otherYear": true, "sameYear": false,
+		"tokPunct":   []any{"14:36 UTC", "2026-12-19T14:37:55Z", "23:30 UTC"},
+		"datedRange": []any{}, "isoOffset": []any{"2026-12-19 20:00-05:00"}, "isoOffsetAt": "2026-12-20T01:00:00.000Z",
+		"datePrefix": []any{}, "offsetNearest": "2026-12-19T10:05:00.000Z", "millis": "2026-12-19T14:36:45.123Z",
+		"newYearsEve": true, "otherYear": true, "sameYear": false,
 	}
 	for k, w := range want {
 		gj, _ := json.Marshal(got[k])
