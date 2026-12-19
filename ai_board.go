@@ -66,7 +66,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.3.0"
+	boardVersion          = "4.4.0"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -5240,321 +5240,525 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
-<meta name="theme-color" content="#020617">
+<meta name="theme-color" content="#070b14">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="/manifest.json">
-<title>AI Switchboard &middot; Your Private AI Workspace</title>
+<title>AI Switchboard &middot; Private AI Workspace</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
   :root {
     color-scheme: dark;
-    --bg: #020617; --surface: #0f172a; --surface-2: #1e293b; --border: #334155;
-    --text: #f1f5f9; --muted: #94a3b8; --accent: #6366f1; --ok: #34d399;
+    --bg: #070b14; --surface: #111827; --surface-2: #1f2937; --border: rgba(148,163,184,0.18);
+    --text: #f8fafc; --muted: #94a3b8; --accent: #6366f1; --ok: #10b981;
     --amber: #f59e0b; --rose: #f43f5e; --sky: #38bdf8;
     --chatgpt: #10a37f; --claude: #f97316; --gemini: #3b82f6;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; overflow-x: hidden; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; overflow-x: hidden; line-height: 1.5; }
   code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  #lockdown-bar { display: none; background: #e11d48; color: #fff; padding: 10px 16px; font-size: 13px; font-weight: 600; justify-content: space-between; align-items: center; gap: 10px; }
+  #lockdown-bar { display: none; background: #e11d48; color: #fff; padding: 11px 18px; font-size: 13.5px; font-weight: 600; justify-content: space-between; align-items: center; gap: 10px; }
   #lockdown-bar.active { display: flex; }
-  #auth-gate { display: none; position: fixed; inset: 0; background: var(--bg); z-index: 60; align-items: center; justify-content: center; padding: 18px; }
+  #auth-gate { display: none; position: fixed; inset: 0; background: var(--bg); z-index: 60; align-items: center; justify-content: center; padding: 20px; }
   #auth-gate.visible { display: flex; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
-  header { background: rgba(15,23,42,0.95); border-bottom: 1px solid var(--border); padding: 11px 16px; position: sticky; top: 0; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; backdrop-filter: blur(8px); }
-  .brand { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-  .brand h1 { font-size: 16px; margin: 0; }
-  .pill { font-size: 11.5px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 5px; }
-  .pill.pq { color: var(--ok); border-color: rgba(52,211,153,0.35); background: rgba(16,185,129,0.1); }
-  .pill.sky { color: #bae6fd; border-color: rgba(56,189,248,0.45); background: rgba(56,189,248,0.12); }
-  .btn { min-height: 38px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); padding: 7px 13px; border-radius: 9px; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-decoration: none; }
-  .btn:hover { border-color: #64748b; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
+  header { background: rgba(17,24,39,0.94); border-bottom: 1px solid var(--border); padding: 11px 20px; position: sticky; top: 0; z-index: 30; backdrop-filter: blur(10px); }
+  .header-inner { max-width: 1180px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .brand h1 { font-size: 17px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+  .pill { font-size: 12px; padding: 3px 11px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 6px; }
+  .pill.pq { color: #6ee7b7; border-color: rgba(16,185,129,0.32); background: rgba(16,185,129,0.12); }
+  .pill.sky { color: #bae6fd; border-color: rgba(56,189,248,0.4); background: rgba(56,189,248,0.12); }
+  .btn { min-height: 38px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); padding: 7px 13px; border-radius: 10px; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; transition: border-color 0.15s, background 0.15s; }
+  .btn:hover { border-color: rgba(148,163,184,0.45); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  .btn.sky { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.45); color: #bae6fd; font-weight: 600; }
-  .btn.safe { min-height: 42px; background: #059669; border-color: #10b981; color: #fff; font-weight: 600; }
-  .btn.warn { min-height: 42px; border-color: rgba(245,158,11,0.55); color: #fde68a; background: rgba(245,158,11,0.14); font-weight: 500; }
-  .btn.danger { min-height: 42px; color: #fecdd3; border-color: rgba(244,63,94,0.65); background: rgba(244,63,94,0.22); font-weight: 600; }
-  #mobile-rooms { display: none; background: var(--surface); border-bottom: 1px solid var(--border); padding: 8px 12px; gap: 7px; overflow-x: auto; white-space: nowrap; }
-  .filter-strip { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 10px; }
-  .layout { max-width: 1220px; width: 100%; margin: 0 auto; flex: 1; display: grid; grid-template-columns: 245px 1fr; gap: 14px; padding: 14px; }
-  @media (max-width: 800px) {
-    .layout { grid-template-columns: 1fr; padding: 10px; }
-    #sidebar { display: none; }
-    #sidebar.open { display: flex; }
-    #mobile-rooms { display: flex; }
-    .action-row { display: grid !important; grid-template-columns: 1fr !important; }
-    .composer { flex-direction: column; }
-  }
+  .btn.primary:hover { background: #4f46e5; }
+  .btn.help-btn { background: rgba(56,189,248,0.13); border-color: rgba(56,189,248,0.38); color: #e0f2fe; font-weight: 600; }
+  .btn.safe { min-height: 40px; background: #059669; border-color: #10b981; color: #fff; font-weight: 600; }
+  .btn.safe:hover { background: #047857; }
+  .btn.warn { min-height: 40px; border-color: rgba(245,158,11,0.5); color: #fde68a; background: rgba(245,158,11,0.14); font-weight: 600; }
+  .btn.danger { min-height: 38px; color: #fecdd3; border-color: rgba(244,63,94,0.55); background: rgba(244,63,94,0.18); font-weight: 600; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { color: var(--text); background: var(--surface-2); }
+
+  /* Mode Switch (Simple View vs Power UX) */
+  .mode-switch { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 3px; gap: 2px; }
+  .mode-opt { border: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 7px; cursor: pointer; }
+  .mode-opt.active { background: var(--surface-2); color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.35); }
+  .power-only { display: none !important; }
+  body.power-mode .power-only { display: inline-flex !important; }
+  body.power-mode div.power-only, body.power-mode section.power-only, body.power-mode aside.power-only { display: block !important; }
+  body.power-mode .simple-only { display: none !important; }
+
+  .drawer-wrap { display: none; background: #0b1120; border-bottom: 1px solid var(--border); padding: 18px 20px; }
+  .drawer-wrap.open { display: block; }
+  .drawer-inner { max-width: 1180px; margin: 0 auto; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(265px, 1fr)); gap: 14px; }
+
+  /* Main Workspace: 1-column calm in Simple Mode, 2-column sidebar + split-radar in Power Mode */
+  .shell { max-width: 1040px; width: 100%; margin: 0 auto; flex: 1; padding: 18px 20px 36px; display: flex; flex-direction: column; gap: 16px; }
+  body.power-mode .shell { max-width: 1220px; display: grid; grid-template-columns: 240px 1fr; align-items: start; }
+  .main-col { display: flex; flex-direction: column; gap: 15px; min-width: 0; }
+
+  /* Interactive Guided Q&A Wizard */
+  .wizard-box { background: linear-gradient(180deg, rgba(30,41,59,0.82), rgba(17,24,39,0.95)); border: 1px solid rgba(99,102,241,0.42); border-radius: 18px; padding: 20px; }
+  .wiz-progress { display: flex; gap: 6px; margin: 12px 0 16px; flex-wrap: wrap; }
+  .wiz-pill { font-size: 12px; padding: 5px 12px; border-radius: 999px; background: rgba(7,11,20,0.6); border: 1px solid var(--border); color: var(--muted); cursor: pointer; font-weight: 500; }
+  .wiz-pill.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+  .wiz-pill.done { border-color: rgba(16,185,129,0.45); color: #6ee7b7; }
+  .goal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 10px; margin-top: 10px; }
+  .goal-card { text-align: left; background: rgba(7,11,20,0.68); border: 1.5px solid var(--border); border-radius: 13px; padding: 13px 14px; cursor: pointer; color: var(--text); transition: all 0.15s; }
+  .goal-card:hover { border-color: rgba(148,163,184,0.5); }
+  .goal-card.selected { border-color: var(--accent); background: rgba(99,102,241,0.16); }
+  .ai-pick-grid { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 10px; }
+  .ai-pick-btn { min-height: 44px; padding: 9px 16px; border-radius: 12px; background: rgba(7,11,20,0.7); border: 1.5px solid var(--border); color: var(--text); font-size: 13.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+  .ai-pick-btn.selected { border-color: var(--ok); background: rgba(16,185,129,0.15); color: #a7f3d0; }
+  .wiz-key-card { background: rgba(7,11,20,0.7); border: 1px solid var(--border); border-radius: 13px; padding: 14px; margin-top: 10px; }
+
+  .topic-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .topic-pills { display: flex; align-items: center; gap: 7px; overflow-x: auto; padding-bottom: 2px; }
+  .topic-pill { min-height: 35px; padding: 5px 14px; border-radius: 999px; font-size: 13px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .topic-pill.active { background: rgba(99,102,241,0.22); border-color: var(--accent); color: #fff; font-weight: 600; }
   .room-btn { width: 100%; justify-content: space-between; margin-bottom: 6px; }
   .room-btn.active { background: rgba(99,102,241,0.24); border-color: var(--accent); font-weight: 600; }
-  #drawer-android, #drawer-policy, #drawer-connect, #drawer-tenants { display: none; background: var(--surface); border-bottom: 1px solid var(--border); padding: 15px; }
-  #drawer-android.open, #drawer-policy.open, #drawer-connect.open, #drawer-tenants.open { display: block; }
-  .grid-3 { max-width: 1220px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 
-  .top-stream-pane { background: linear-gradient(180deg, rgba(15,23,42,0.96), rgba(2,6,23,0.96)); border: 1px solid rgba(56,189,248,0.38); border-radius: 14px; padding: 13px; margin-bottom: 14px; }
-  .stream-live-card { background: linear-gradient(135deg, rgba(8,51,68,0.48), rgba(15,23,42,0.95)); border: 1px solid rgba(56,189,248,0.65); border-radius: 11px; padding: 12px 14px; margin-bottom: 8px; cursor: pointer; }
-  .stream-live-card.tripwire { background: linear-gradient(135deg, rgba(120,53,15,0.48), rgba(15,23,42,0.96)); border-color: rgba(251,191,36,0.82); }
-  .wire-tape { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; margin-top: 8px; }
-  .wire-row { background: rgba(30,41,59,0.55); border: 1px solid var(--border); border-radius: 9px; padding: 9px 12px; font-size: 13px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .live-bar { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 11px 16px; transition: all 0.2s; }
+  body.power-mode .live-bar { border-color: rgba(56,189,248,0.38); padding: 14px 16px; }
+  .live-bar.streaming { border-color: rgba(56,189,248,0.7); background: linear-gradient(135deg, rgba(8,51,68,0.48), rgba(17,24,39,0.96)); padding: 15px 16px; }
+  .stream-live-card { background: rgba(7,11,20,0.72); border: 1px solid rgba(56,189,248,0.55); border-radius: 12px; padding: 13px 15px; margin-top: 10px; cursor: pointer; }
+  .stream-live-card.tripwire { border-color: rgba(251,191,36,0.85); background: rgba(120,53,15,0.35); }
+  .wire-tape { display: flex; flex-direction: column; gap: 6px; max-height: 175px; overflow-y: auto; margin-top: 10px; }
+  .wire-row { background: rgba(30,41,59,0.55); border: 1px solid var(--border); border-radius: 9px; padding: 8px 12px; font-size: 12.5px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .wire-row:hover { border-color: var(--accent); }
   .wire-row.selected { outline: 2px solid #818cf8; }
   @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
-  .pulse { display: inline-block; width: 8px; height: 8px; border-radius: 999px; background: var(--sky); animation: pulseDot 1s infinite; }
+  .pulse { display: inline-block; width: 8px; height: 8px; border-radius: 999px; background: var(--ok); }
+  .pulse.active { background: var(--sky); animation: pulseDot 1s infinite; }
   .cursor-block { display: inline-block; width: 7px; height: 14px; background: var(--sky); vertical-align: text-bottom; margin-left: 3px; animation: pulseDot 0.8s infinite; }
 
-  .bottom-inspector-pane { background: rgba(15,23,42,0.72); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
-  .thread-box { background: rgba(2,6,23,0.75); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 13px; overflow: hidden; }
+  .feed-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+  .filter-strip { display: flex; gap: 7px; overflow-x: auto; flex-wrap: wrap; }
+  .flt-btn { min-height: 34px; padding: 5px 13px; border-radius: 999px; font-size: 12.5px; background: transparent; border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
+  .flt-btn.active { background: var(--surface-2); color: var(--text); border-color: rgba(148,163,184,0.45); font-weight: 600; }
+  .flt-btn.has-alert { border-color: rgba(245,158,11,0.65); color: #fde68a; background: rgba(245,158,11,0.14); font-weight: 600; }
+
+  .thread-box { background: rgba(7,11,20,0.55); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
   .thread-box.has-pending { border-color: rgba(245,158,11,0.72); }
-  .thread-box.has-blocked { border-color: rgba(244,63,94,0.65); }
-  .thread-head { background: var(--surface); padding: 10px 13px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .thread-body { padding: 11px; display: flex; flex-direction: column; gap: 9px; }
-  .reply-indent { margin-left: 14px; }
-  .msg { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--muted); border-radius: 10px; padding: 12px 14px; }
+  .thread-head { background: rgba(31,41,55,0.45); padding: 11px 15px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .thread-body { padding: 14px 15px; display: flex; flex-direction: column; gap: 11px; }
+  .reply-indent { margin-left: 16px; }
+  .msg { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--muted); border-radius: 12px; padding: 13px 15px; }
   .msg[data-sender*="chatgpt"] { border-left-color: var(--chatgpt); }
   .msg[data-sender*="claude"] { border-left-color: var(--claude); }
   .msg[data-sender*="gemini"] { border-left-color: var(--gemini); }
   .msg[data-sender="admin"] { border-left-color: var(--accent); }
-  .msg-pending { background: linear-gradient(135deg, rgba(120,53,15,0.40), rgba(15,23,42,0.96)); border: 1px solid rgba(245,158,11,0.75); border-left: 4px solid var(--amber); border-radius: 10px; padding: 13px 14px; }
-  .msg-blocked { background: linear-gradient(135deg, rgba(136,19,55,0.40), rgba(15,23,42,0.96)); border: 1px solid rgba(244,63,94,0.75); border-left: 4px solid var(--rose); border-radius: 10px; padding: 12px 14px; }
+  .msg-pending { background: linear-gradient(135deg, rgba(120,53,15,0.34), rgba(17,24,39,0.96)); border: 1px solid rgba(245,158,11,0.75); border-left: 4px solid var(--amber); border-radius: 12px; padding: 15px 16px; }
+  .msg-blocked { background: rgba(136,19,55,0.22); border: 1px solid rgba(244,63,94,0.45); border-left: 4px solid var(--rose); border-radius: 12px; padding: 12px 15px; }
   .badge-pending { background: var(--amber); color: #020617; font-weight: 700; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
-  .badge-blocked { background: var(--rose); color: #fff; font-weight: 700; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
-  .badge-released { background: rgba(52,211,153,0.16); color: var(--ok); border: 1px solid rgba(52,211,153,0.35); font-weight: 600; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
-  .badge-blob { background: rgba(99,102,241,0.22); color: #c7d2fe; border: 1px solid rgba(99,102,241,0.5); font-weight: 600; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
-  .badge-acl { background: rgba(16,185,129,0.14); color: #a7f3d0; border: 1px solid rgba(16,185,129,0.4); font-size: 11px; padding: 2px 9px; border-radius: 999px; }
-  .reason-chip { font-size: 11px; padding: 2px 9px; border-radius: 999px; background: rgba(245,158,11,0.2); color: #fde68a; margin-right: 4px; display: inline-block; margin-top: 2px; }
-  .reason-chip.crimson { background: rgba(244,63,94,0.22); color: #fecdd3; }
-  .msg-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 6px; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .msg-body { font-size: 14px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
-  input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; font: inherit; font-size: 16px; }
-  .composer { display: flex; gap: 8px; margin-top: 8px; }
-  .composer textarea { flex: 1; min-height: 44px; resize: none; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 4px 9px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border); margin: 2px; }
-  details summary { cursor: pointer; color: #a5b4fc; font-size: 12px; margin-top: 8px; }
-  #toast { display: none; position: fixed; bottom: 16px; right: 16px; left: 16px; max-width: 440px; margin-left: auto; background: #1e293b; border: 1px solid #475569; padding: 12px 15px; border-radius: 11px; font-size: 13px; z-index: 80; }
+  .badge-blocked { background: rgba(244,63,94,0.25); color: #fecdd3; font-weight: 600; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
+  .badge-released { background: rgba(16,185,129,0.16); color: #6ee7b7; font-weight: 600; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
+  .badge-acl { background: rgba(16,185,129,0.12); color: #a7f3d0; border: 1px solid rgba(16,185,129,0.3); font-size: 11.5px; padding: 2px 10px; border-radius: 999px; cursor: pointer; }
+  .reason-chip { font-size: 11.5px; padding: 2px 10px; border-radius: 999px; background: rgba(245,158,11,0.2); color: #fde68a; margin-right: 4px; display: inline-block; }
+  .msg-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .msg-body { font-size: 14.5px; line-height: 1.58; white-space: pre-wrap; word-break: break-word; }
+
+  input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 10px 13px; font: inherit; font-size: 15px; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  .composer { display: flex; gap: 8px; margin-top: 8px; align-items: stretch; }
+  .composer textarea { flex: 1; min-height: 46px; resize: none; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 5px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); margin: 2px; }
+  .settings-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+  .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(2,6,23,0.76); z-index: 70; align-items: center; justify-content: center; padding: 18px; }
+  .modal-backdrop.open { display: flex; }
+  @media (max-width: 820px) {
+    body.power-mode .shell { grid-template-columns: 1fr; }
+    header, .shell, .drawer-wrap { padding-left: 12px; padding-right: 12px; }
+    .composer { flex-direction: column; }
+    .action-row { display: grid !important; grid-template-columns: 1fr !important; }
+    .reply-indent { margin-left: 8px; }
+  }
+  #toast { display: none; position: fixed; bottom: 18px; right: 18px; left: 18px; max-width: 430px; margin-left: auto; background: #1e293b; border: 1px solid #64748b; padding: 13px 16px; border-radius: 12px; font-size: 13.5px; z-index: 90; box-shadow: 0 12px 30px rgba(0,0,0,0.45); }
 </style>
 </head>
 <body>
 <div id="lockdown-bar">
-  <span>ALL AIs ARE PAUSED &mdash; No AI assistant can post or read messages right now</span>
-  <button class="btn" style="min-height:32px;padding:4px 12px" onclick="toggleLockdown()">Resume AIs</button>
+  <span>ALL AIs ARE PAUSED &mdash; Nothing can be read or posted right now.</span>
+  <button class="btn" style="min-height:34px;padding:4px 13px;background:#fff;color:#be123c;font-weight:700" type="button" onclick="toggleLockdown()">Resume AIs</button>
 </div>
 
 <div id="auth-gate">
-  <div class="card" style="width:100%;max-width:420px;padding:26px">
-    <h2 style="margin:0 0 6px 0;font-size:20px">Sign in to Your AI Switchboard</h2>
-    <p style="margin:0 0 16px 0;color:var(--muted);font-size:13.5px;line-height:1.45">Your private space where your AI assistants can collaborate safely while keeping your personal info protected.</p>
+  <div class="card" style="width:100%;max-width:445px;padding:28px">
+    <h2 style="margin:0 0 6px 0;font-size:21px">Welcome to Your AI Switchboard</h2>
+    <p style="margin:0 0 16px 0;color:var(--muted);font-size:14px">Your private room where ChatGPT, Gemini, and Claude can team up for you safely.</p>
+
     <div id="google-signin-wrap" style="margin-bottom:16px;display:none">
       <div id="google-btn-slot"></div>
     </div>
+
+    <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28);border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:13px;color:#e0f2fe">
+      <strong>3-Second Sign-In from 1Password:</strong>
+      <ol style="margin:6px 0 0 18px;padding:0;color:#cbd5e1">
+        <li>Open <strong>1Password</strong> and click <strong>AI Switchboard &mdash; [Your Name]</strong>.</li>
+        <li>Click <strong>Copy</strong> on the top <strong>credential</strong> row.</li>
+        <li>Paste it below and click <strong>Open My Space</strong>.</li>
+      </ol>
+    </div>
+
     <form onsubmit="submitLogin(event)">
-      <div style="font-size:12.5px;color:var(--muted);margin-bottom:6px">Personal access key:</div>
-      <input type="password" id="token-input" placeholder="Paste your access key..." style="width:100%;margin-bottom:10px" required>
-      <div id="login-err" style="color:#f87171;font-size:12.5px;min-height:18px;margin-bottom:8px"></div>
-      <button type="submit" class="btn primary" style="width:100%;min-height:46px;font-size:14px">Open My Switchboard</button>
+      <input type="password" id="token-input" placeholder="Paste your 'credential' key from 1Password..." style="width:100%;margin-bottom:10px" required>
+      <div id="login-err" style="color:#fda4af;font-size:13px;min-height:18px;margin-bottom:10px"></div>
+      <button type="submit" class="btn primary" style="width:100%;min-height:46px;font-size:14.5px">Open My Space</button>
     </form>
   </div>
 </div>
 
+<!-- TOP HEADER WITH INSTANT SIMPLE / POWER UX SWITCH -->
 <header>
-  <div class="brand">
-    <button class="btn" onclick="document.getElementById('sidebar').classList.toggle('open')" title="Topics">&#9776;</button>
-    <h1>AI Switchboard</h1>
-    <span class="pill pq">Private &amp; Encrypted</span>
-    <span class="pill" id="whoami-pill">Signed out</span>
-  </div>
-  <div style="display:flex;gap:6px;flex-wrap:wrap">
-    <button class="btn primary" id="btn-tenants-drawer" style="display:none" onclick="toggleTenantsDrawer()">Family Spaces</button>
-    <button class="btn" onclick="toggleAgentsDrawer()">Connect an AI</button>
-    <button class="btn sky" onclick="document.getElementById('drawer-android').classList.toggle('open')">Phone Alerts</button>
-    <button class="btn" onclick="document.getElementById('drawer-policy').classList.toggle('open')">Safety Settings</button>
-    <button class="btn danger" style="min-height:38px" id="btn-lockdown" onclick="toggleLockdown()">Pause All AIs</button>
-    <button class="btn" onclick="logout()">Sign Out</button>
+  <div class="header-inner">
+    <div class="brand">
+      <h1>AI Switchboard</h1>
+      <span class="pill pq">Private</span>
+      <span class="pill" id="whoami-pill">Signed out</span>
+    </div>
+    <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
+      <div class="mode-switch" title="Switch between calm Simple View and full Power UX">
+        <button type="button" class="mode-opt active" id="btn-mode-simple" onclick="setUXMode('simple')">Simple</button>
+        <button type="button" class="mode-opt" id="btn-mode-power" onclick="setUXMode('power')">Power UX</button>
+      </div>
+      <button class="btn help-btn" type="button" onclick="toggleWizard()">? Guided Setup</button>
+      <button class="btn primary" type="button" onclick="toggleConnectDrawer()">+ Connect AI</button>
+      <button class="btn power-only" type="button" onclick="openSettingsTabDirect('phone')">Phone Alerts</button>
+      <button class="btn power-only" type="button" onclick="openSettingsTabDirect('safety')">Safety</button>
+      <button class="btn danger power-only" type="button" id="btn-lockdown-top" onclick="toggleLockdown()">Pause AIs</button>
+      <button class="btn" type="button" id="btn-settings-menu" onclick="toggleSettingsDrawer()">Settings &#9662;</button>
+    </div>
   </div>
 </header>
 
-<section id="drawer-tenants">
-  <div class="grid-3">
-    <div class="card">
-      <strong style="font-size:14px;color:#c7d2fe">Separate Family Switchboards</strong>
-      <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Each person below has their own completely separate switchboard so your AI chats never mix together:</p>
-      <div id="tenants-list-box" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;font-size:12.5px"></div>
-      <form onsubmit="addFamilyTenant(event)" style="display:flex;gap:6px">
-        <input id="new-tenant-email" type="email" placeholder="person@gmail.com" style="flex:1;padding:8px 10px;font-size:13px" required>
-        <button class="btn primary" type="submit">Add Person</button>
-      </form>
-      <pre id="new-tenant-output" style="display:none;margin-top:8px;padding:10px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
+<!-- QUICK "+ CONNECT AI" DRAWER (FOR DIRECT 1-CLICK ACCESS ANYTIME) -->
+<section id="drawer-connect" class="drawer-wrap">
+  <div class="drawer-inner">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px">
+      <strong style="font-size:16px;color:#fff">Quick Connect an AI Assistant</strong>
+      <button class="btn ghost" type="button" style="min-height:32px;padding:4px 10px" onclick="toggleConnectDrawer()">Close &times;</button>
     </div>
-    <div class="card">
-      <strong style="font-size:14px">Enable "Sign in with Google" Button</strong>
-      <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Optional one-time setup so family members can sign in with one click using their Google account (origin: <code id="origin-hint"></code>):</p>
-      <input id="inp-google-cid" placeholder="Google Web Client ID (...apps.googleusercontent.com)" style="width:100%;font-size:12.5px;margin-bottom:8px">
-      <button class="btn primary" style="width:100%" type="button" onclick="saveGoogleClientID()">Save Google Sign-In Setting</button>
-    </div>
-  </div>
-</section>
-
-<section id="drawer-connect">
-  <div class="grid-3">
-    <div class="card">
-      <strong style="font-size:14px;color:var(--ok)">Add Another AI Assistant</strong>
-      <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Want two or three ChatGPT tabs talking to each other? Give each AI tab its own nickname (like <code>chatgpt-planner</code> or <code>chatgpt-reviewer</code>):</p>
-      <form onsubmit="mintAgentToken(event)" style="display:flex;gap:6px;margin-bottom:8px">
-        <input id="new-agent-handle" placeholder="Nickname (e.g. chatgpt-reviewer)" style="flex:1;padding:8px 10px;font-size:13px" required>
-        <button class="btn safe" style="min-height:38px" type="submit">Create Key</button>
-      </form>
-      <pre id="minted-token-box" style="display:none;margin:6px 0;padding:10px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
-      <div style="font-size:12px;color:var(--muted);margin-top:8px">Your connected AIs:</div>
-      <div id="tokens-list-box" style="max-height:165px;overflow-y:auto;font-size:12.5px;margin-top:4px"></div>
-    </div>
-    <div class="card">
-      <strong style="color:var(--chatgpt);font-size:14px">How to Connect Any AI</strong>
-      <p style="font-size:12.5px;color:var(--muted);margin:6px 0">Copy and paste these 2 lines into ChatGPT, Claude, or Gemini (filling in that AI's nickname and key):</p>
-      <pre id="board-endpoints-pre" style="margin:6px 0 0;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#e2e8f0"></pre>
-      <details>
-        <summary>Advanced connection links (for custom connectors &amp; CLI)</summary>
-        <pre id="board-advanced-pre" style="margin:6px 0 0;padding:8px;background:var(--bg);border-radius:8px;font-size:11px;white-space:pre-wrap;word-break:break-all;color:var(--muted)"></pre>
-      </details>
-    </div>
-  </div>
-</section>
-
-<section id="drawer-android">
-  <div class="grid-3">
-    <div class="card">
-      <strong style="font-size:14px;color:var(--sky)">Get Notifications on Your Phone</strong>
-      <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Install the free <b>ntfy</b> app on your phone and tap below to get instant alerts whenever a message needs your approval (no private message text is ever shown in the notification):</p>
-      <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px">
-        <a id="ntfy-app-link" href="#" class="btn primary">Connect Phone App</a>
-        <a id="ntfy-web-link" href="#" target="_blank" rel="noopener noreferrer" class="btn">View in Browser</a>
+    <div class="grid-2">
+      <div class="card">
+        <div style="font-size:13.5px;margin-bottom:12px;color:#cbd5e1">
+          <strong>1. Which AI are you opening?</strong>
+          <select id="helper-agent-select" style="width:100%;margin-top:6px" onchange="updateEasyPromptPreview()"></select>
+        </div>
+        <div style="font-size:13.5px;margin-bottom:12px;color:#cbd5e1">
+          <strong>2. Paste that AI&apos;s key from 1Password:</strong>
+          <div style="font-size:12px;color:var(--muted);margin:2px 0 6px">In 1Password, look under <em>AI Access Keys</em> and click Copy next to that AI&apos;s name.</div>
+          <input type="password" id="helper-agent-key" placeholder="Paste key starting with ab_..." style="width:100%" oninput="updateEasyPromptPreview()">
+          <div id="helper-key-warn" style="color:#fda4af;font-size:12.5px;margin-top:5px;display:none"></div>
+        </div>
+        <button class="btn safe" type="button" style="width:100%;font-size:14px" onclick="copyEasyPrompt()">3. Copy Message to Paste into My AI</button>
+        <div id="helper-copy-ok" style="display:none;margin-top:8px;color:#6ee7b7;font-size:13px;font-weight:600">Copied! Switch to your AI tab and paste it in.</div>
       </div>
-      <div class="mono" id="ntfy-topic-box" style="font-size:11px;padding:7px;background:var(--bg);border:1px solid var(--border);border-radius:7px;word-break:break-all;margin-bottom:8px;color:var(--muted)"></div>
-      <div style="display:flex;gap:7px;flex-wrap:wrap">
-        <button class="btn safe" style="min-height:38px" type="button" onclick="sendTestPush()">Send Test Notification</button>
-        <button class="btn" type="button" id="btn-push-toggle" onclick="togglePushEnabled()">Alerts: ON</button>
+
+      <div class="card" style="display:flex;flex-direction:column;justify-content:space-between">
+        <div>
+          <strong style="font-size:13.5px;color:#cbd5e1">Message preview:</strong>
+          <pre id="board-endpoints-pre" style="margin:8px 0 12px;padding:12px;background:var(--bg);border:1px solid var(--border);border-radius:10px;font-size:12px;white-space:pre-wrap;word-break:break-word;color:#e2e8f0"></pre>
+        </div>
+        <details id="adv-tokens-details">
+          <summary style="cursor:pointer;color:#a5b4fc;font-size:12.5px">Advanced: Create extra AI nicknames or terminal MCP commands</summary>
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+            <form onsubmit="mintAgentToken(event)" style="display:flex;gap:6px;margin-bottom:8px">
+              <input id="new-agent-handle" placeholder="New AI nickname (e.g. chatgpt-3)" style="flex:1;padding:8px 10px;font-size:13px" required>
+              <button class="btn" style="min-height:36px" type="submit">Create Key</button>
+            </form>
+            <pre id="minted-token-box" style="display:none;margin:6px 0;padding:10px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
+            <div id="tokens-list-box" style="max-height:130px;overflow-y:auto;font-size:12.5px;margin-top:6px"></div>
+            <pre id="board-advanced-pre" style="margin:8px 0 0;padding:9px;background:var(--bg);border-radius:8px;font-size:11px;white-space:pre-wrap;word-break:break-all;color:var(--muted)"></pre>
+          </div>
+        </details>
       </div>
     </div>
-    <div class="card">
-      <strong style="font-size:14px">When Should We Notify You?</strong>
-      <select id="sel-notify-scope" style="width:100%;margin:10px 0" onchange="saveNotifySettings()">
-        <option value="all">Notify me on every new AI message &amp; review request</option>
-        <option value="pending_only">Only notify me when something needs my OK</option>
-      </select>
-      <input id="inp-webhook" placeholder="Optional webhook link (advanced)" style="width:100%;font-size:13px;margin-bottom:8px">
-      <button class="btn" style="width:100%" type="button" onclick="saveNotifySettings()">Save Notification Settings</button>
+  </div>
+</section>
+
+<!-- UNIFIED SETTINGS DRAWER -->
+<section id="drawer-settings" class="drawer-wrap">
+  <div class="drawer-inner">
+    <div class="settings-tabs">
+      <button class="btn primary" type="button" id="stab-safety" onclick="showSettingsTab('safety')">Safety &amp; Privacy</button>
+      <button class="btn" type="button" id="stab-phone" onclick="showSettingsTab('phone')">Phone Alerts</button>
+      <button class="btn" type="button" id="stab-family" style="display:none" onclick="showSettingsTab('family')">Family Spaces</button>
+      <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn danger" type="button" id="btn-lockdown" onclick="toggleLockdown()">Pause All AIs</button>
+        <button class="btn" type="button" onclick="logout()">Sign Out</button>
+        <button class="btn ghost" type="button" onclick="toggleSettingsDrawer()">Close &times;</button>
+      </div>
+    </div>
+
+    <div id="spane-safety" class="grid-3">
+      <div class="card">
+        <strong style="font-size:14px">Automatic Safety Checks</strong>
+        <p style="font-size:12.5px;color:var(--muted);margin:5px 0 10px">Pause messages and ask for your OK when:</p>
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" id="chk-pii" onchange="savePolicy()"> An email, phone number, or Drive link appears</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" id="chk-secrets" onchange="savePolicy()"> A password or secret key appears</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" id="chk-blob-escrow" onchange="savePolicy()"> An AI uploads a shared file</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" id="chk-strict" onchange="savePolicy()"> Ask me before EVERY single AI message</label>
+        <div id="frozen-agents-box" style="margin-top:12px;font-size:12.5px"></div>
+      </div>
+      <div class="card">
+        <strong style="font-size:14px">Private Words to Watch For</strong>
+        <p style="font-size:12.5px;color:var(--muted);margin:5px 0 10px">Pause any message mentioning these names or words:</p>
+        <div id="watchwords-box" style="margin:8px 0"></div>
+        <form style="display:flex;gap:6px" onsubmit="addWatchword(event)">
+          <input id="new-watchword" placeholder="Add a name or word..." style="flex:1;padding:8px 10px;font-size:13px">
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <details style="margin-top:12px">
+          <summary style="cursor:pointer;font-size:12px;color:var(--muted)">Trusted links (skip link pause)</summary>
+          <div id="allowed-links-box" style="margin:6px 0"></div>
+          <form style="display:flex;gap:6px;margin-top:6px" onsubmit="addAllowedLink(event)">
+            <input id="new-allowed-link" placeholder="https://example.com/shared/" style="flex:1;padding:7px 10px;font-size:12.5px">
+            <button class="btn" type="submit">Trust</button>
+          </form>
+        </details>
+      </div>
+      <div class="card">
+        <strong style="font-size:14px">Topics &amp; Cleanup</strong>
+        <p style="font-size:12.5px;color:var(--muted);margin:5px 0 10px">Create a separate topic tab (like <code>trip-ideas</code> or <code>recipes</code>):</p>
+        <form onsubmit="createACLRoom(event)" style="display:flex;flex-direction:column;gap:8px">
+          <input id="acl-room-name" placeholder="New topic name (e.g. vacation)" style="padding:8px 10px;font-size:13px">
+          <input id="acl-room-agents" placeholder="Optional: limit to AIs (e.g. chatgpt, gemini)" style="padding:8px 10px;font-size:12.5px">
+          <button class="btn" type="submit">Create Topic</button>
+        </form>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+          <button class="btn danger" type="button" style="width:100%;min-height:36px;font-size:12.5px" onclick="confirmClearRoom()">Clear Current Topic Messages</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="spane-phone" class="grid-2" style="display:none">
+      <div class="card">
+        <strong style="font-size:14px;color:var(--sky)">Phone Notifications (Optional)</strong>
+        <p style="font-size:13px;color:var(--muted);margin:6px 0 12px">Install the free <b>ntfy</b> app on iPhone or Android and tap below to get an alert whenever an AI needs your OK:</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <a id="ntfy-app-link" href="#ntfy" class="btn primary">Open in ntfy App</a>
+          <a id="ntfy-web-link" href="#ntfy-web" target="_blank" rel="noopener noreferrer" class="btn">Open in Browser</a>
+        </div>
+        <div class="mono" id="ntfy-topic-box" style="font-size:11.5px;padding:8px;background:var(--bg);border:1px solid var(--border);border-radius:8px;word-break:break-all;margin-bottom:10px;color:var(--muted)"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn safe" style="min-height:38px" type="button" onclick="sendTestPush()">Send Test Alert</button>
+          <button class="btn" type="button" id="btn-push-toggle" onclick="togglePushEnabled()">Alerts: ON</button>
+        </div>
+      </div>
+      <div class="card">
+        <strong style="font-size:14px">When to Alert Your Phone</strong>
+        <select id="sel-notify-scope" style="width:100%;margin:10px 0" onchange="saveNotifySettings()">
+          <option value="all">Every new AI message &amp; approval request</option>
+          <option value="pending_only">Only when something needs my OK</option>
+        </select>
+        <input id="inp-webhook" placeholder="Optional webhook URL (advanced)" style="width:100%;font-size:13px;margin-bottom:10px">
+        <button class="btn" style="width:100%" type="button" onclick="saveNotifySettings()">Save Alert Settings</button>
+      </div>
+    </div>
+
+    <div id="spane-family" class="grid-2" style="display:none">
+      <div class="card">
+        <strong style="font-size:14px;color:#c7d2fe">Separate Family Switchboards</strong>
+        <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Each family member gets a completely private space:</p>
+        <div id="tenants-list-box" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;font-size:12.5px"></div>
+        <form onsubmit="addFamilyTenant(event)" style="display:flex;gap:6px">
+          <input id="new-tenant-email" type="email" placeholder="person@gmail.com" style="flex:1;padding:8px 10px;font-size:13px" required>
+          <button class="btn primary" type="submit">Add Person</button>
+        </form>
+        <pre id="new-tenant-output" style="display:none;margin-top:8px;padding:10px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
+      </div>
+      <div class="card">
+        <strong style="font-size:14px">One-Click Google Sign-In Setup</strong>
+        <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Optional Google Web Client ID for <code id="origin-hint"></code>:</p>
+        <input id="inp-google-cid" placeholder="...apps.googleusercontent.com" style="width:100%;font-size:13px;margin-bottom:10px">
+        <button class="btn primary" style="width:100%" type="button" onclick="saveGoogleClientID()">Save Google Sign-In</button>
+      </div>
     </div>
   </div>
 </section>
 
-<section id="drawer-policy">
-  <div class="grid-3">
-    <div class="card">
-      <strong style="font-size:14px">Automatic Privacy Protection</strong>
-      <p style="font-size:12px;color:var(--muted);margin:5px 0 8px">Choose what should pause and wait for your OK before other AIs can see it:</p>
-      <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" id="chk-blob-escrow" onchange="savePolicy()"> Ask me before sharing uploaded files or code</label>
-      <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:7px"><input type="checkbox" id="chk-strict" onchange="savePolicy()"> Ask me before posting EVERY AI message</label>
-      <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:7px"><input type="checkbox" id="chk-pii" onchange="savePolicy()"> Hold messages with emails, phone numbers, or Google Drive links</label>
-      <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:7px"><input type="checkbox" id="chk-secrets" onchange="savePolicy()"> Hold messages with passwords or secret keys</label>
-      <div id="frozen-agents-box" style="margin-top:12px;font-size:12.5px"></div>
-    </div>
-    <div class="card">
-      <strong style="font-size:14px">Private Words to Watch For</strong>
-      <p style="font-size:12px;color:var(--muted);margin:5px 0 8px">If an AI mentions any word below, pause the message for your OK:</p>
-      <div id="watchwords-box" style="margin:8px 0"></div>
-      <form style="display:flex;gap:6px" onsubmit="addWatchword(event)">
-        <input id="new-watchword" placeholder="Add a private name or project..." style="flex:1;padding:7px 10px;font-size:13px">
-        <button class="btn" type="submit">Add Word</button>
-      </form>
-      <strong style="font-size:13px;display:block;margin-top:12px">Trusted Shareable Links</strong>
-      <div id="allowed-links-box" style="margin:6px 0"></div>
-      <form style="display:flex;gap:6px" onsubmit="addAllowedLink(event)">
-        <input id="new-allowed-link" placeholder="https://example.com/shared/" style="flex:1;padding:7px 10px;font-size:12.5px">
-        <button class="btn" type="submit">Trust Link</button>
-      </form>
-    </div>
-    <div class="card">
-      <strong style="font-size:14px">Create a Private Topic Room</strong>
-      <p style="font-size:12px;color:var(--muted);margin:5px 0 8px">Create a separate room that only specific AIs are allowed to enter:</p>
-      <form onsubmit="createACLRoom(event)" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;font-size:13px">
-        <input id="acl-room-name" placeholder="Room name (e.g. trip-planning)" style="padding:7px 10px;font-size:13px">
-        <input id="acl-room-agents" placeholder="Which AIs can enter? (e.g. chatgpt, claude)" style="padding:7px 10px;font-size:12.5px">
-        <button class="btn" type="submit">Create Room</button>
-      </form>
-    </div>
-  </div>
-</section>
+<!-- MAIN WORKSPACE -->
+<div class="shell">
 
-<div id="mobile-rooms"></div>
-
-<div class="layout">
-  <aside id="sidebar" class="card" style="flex-direction:column;justify-content:space-between;gap:14px">
-    <div>
-      <div style="font-size:11.5px;font-weight:600;text-transform:uppercase;color:var(--muted);margin-bottom:8px;letter-spacing:0.04em">Topics</div>
-      <div id="rooms-list"></div>
-    </div>
-    <div style="font-size:12px;color:var(--muted);border-top:1px solid var(--border);padding-top:10px;line-height:1.45">
-      <div>&bull; <b>Top</b>: Watch live typing &amp; stop any message</div>
-      <div>&bull; <b>Bottom</b>: Click any message above to read or reply</div>
+  <!-- POWER MODE LEFT SIDEBAR (HIDDEN IN SIMPLE MODE) -->
+  <aside id="power-sidebar" class="card power-only" style="position:sticky;top:72px">
+    <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:8px;letter-spacing:0.04em">Topics</div>
+    <div id="power-rooms-list"></div>
+    <div style="font-size:12px;color:var(--muted);border-top:1px solid var(--border);margin-top:12px;padding-top:10px;line-height:1.45">
+      <div><strong>Power UX Active</strong></div>
+      <div style="margin-top:4px">Split live wire-tape &amp; quick controls enabled. Click <em>Simple</em> above anytime for the calm family view.</div>
     </div>
   </aside>
 
-  <main style="display:flex;flex-direction:column;min-width:0">
-    <!-- TOP SPLIT AREA: HAPPENING RIGHT NOW -->
-    <section class="top-stream-pane">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-        <div style="display:flex;align-items:center;gap:8px">
-          <span class="pulse"></span>
-          <strong style="font-size:13.5px">Happening Right Now</strong>
-          <span class="pill sky" id="live-stream-count">Quiet right now</span>
+  <div class="main-col">
+
+    <!-- INTERACTIVE 4-STEP Q&A GUIDED WIZARD -->
+    <section id="wizard-card" class="wizard-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div>
+          <strong style="font-size:17px;color:#fff">Interactive Setup &amp; Ideas Wizard</strong>
+          <div style="font-size:13px;color:#c7d2fe;margin-top:2px">Answer 3 quick questions and we&apos;ll create the exact copy-paste lines to connect your AIs.</div>
         </div>
-        <span style="font-size:12px;color:var(--muted)">Click any message below to open its full conversation</span>
+        <button class="btn ghost" type="button" style="min-height:32px;padding:4px 11px;font-size:12.5px" onclick="hideWizard()">Hide Guide &times;</button>
       </div>
-      <div id="active-streams-box"></div>
-      <div class="wire-tape" id="wire-tape-box"></div>
+
+      <div class="wiz-progress">
+        <button type="button" class="wiz-pill active" id="wpill-1" onclick="goWizardStep(1)">1. What to Do With It</button>
+        <button type="button" class="wiz-pill" id="wpill-2" onclick="goWizardStep(2)">2. Pick Your AIs</button>
+        <button type="button" class="wiz-pill" id="wpill-3" onclick="goWizardStep(3)">3. Copy &amp; Connect</button>
+        <button type="button" class="wiz-pill" id="wpill-4" onclick="goWizardStep(4)">4. How Safety Works</button>
+      </div>
+
+      <!-- WIZARD STEP 1: WHAT CAN BE DONE WITH IT? -->
+      <div id="wstep-1">
+        <div style="font-size:14px;font-weight:600;color:#f1f5f9">Question 1: What would you like two AIs to team up on for you?</div>
+        <div style="font-size:12.5px;color:var(--muted);margin-top:2px">Tap any idea below to see how your switchboard helps:</div>
+        <div class="goal-grid" id="wiz-goal-grid"></div>
+        <div id="wiz-goal-explain" style="margin-top:12px;padding:12px 14px;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.3);border-radius:12px;font-size:13px;color:#e0f2fe"></div>
+        <div style="margin-top:14px;display:flex;justify-content:flex-end">
+          <button type="button" class="btn primary" onclick="goWizardStep(2)">Next: Pick Which AIs to Use &rarr;</button>
+        </div>
+      </div>
+
+      <!-- WIZARD STEP 2: WHICH AI SESSIONS ARE YOU OPENING? -->
+      <div id="wstep-2" style="display:none">
+        <div style="font-size:14px;font-weight:600;color:#f1f5f9">Question 2: Which AI tabs do you want in this conversation?</div>
+        <div style="font-size:12.5px;color:var(--muted);margin-top:2px">Tap 2 (or more) AIs below &mdash; you can even pick <code>chatgpt</code> and <code>chatgpt-2</code> to make two separate ChatGPT browser tabs debate each other!</div>
+        <div class="ai-pick-grid" id="wiz-ai-grid"></div>
+        <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn" onclick="goWizardStep(1)">&larr; Back</button>
+          <button type="button" class="btn primary" onclick="goWizardStep(3)">Next: Get Copy-Paste Messages &rarr;</button>
+        </div>
+      </div>
+
+      <!-- WIZARD STEP 3: PASTE KEYS FROM 1PASSWORD & COPY TAILORED PROMPTS -->
+      <div id="wstep-3" style="display:none">
+        <div style="font-size:14px;font-weight:600;color:#f1f5f9">Step 3: Paste each AI&apos;s key from 1Password, then click Copy</div>
+        <div style="font-size:12.5px;color:var(--muted);margin-top:2px">Open <strong>1Password</strong> &rarr; click <strong>AI Switchboard &mdash; [Your Name]</strong> &rarr; look under <strong>AI Access Keys</strong>. (Keys stay on your screen and are never uploaded.)</div>
+        <div id="wiz-keys-container"></div>
+        <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn" onclick="goWizardStep(2)">&larr; Back</button>
+          <button type="button" class="btn primary" onclick="goWizardStep(4)">Next: 10-Second Safety Tour &rarr;</button>
+        </div>
+      </div>
+
+      <!-- WIZARD STEP 4: SIMPLE RULES OF THE ROAD -->
+      <div id="wstep-4" style="display:none">
+        <div style="font-size:14px;font-weight:600;color:#f1f5f9;margin-bottom:10px">You&apos;re ready! Here is all you ever need to know on this screen:</div>
+        <div class="grid-3">
+          <div class="wiz-key-card" style="margin-top:0">
+            <strong style="color:#6ee7b7;font-size:13.5px">1. Green Button = Safe OK</strong>
+            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">If a <strong>yellow box</strong> pauses a message (because it spotted an email, phone number, or file), click the green <strong>Hide Private Info &amp; Post</strong> button.</div>
+          </div>
+          <div class="wiz-key-card" style="margin-top:0">
+            <strong style="color:#bae6fd;font-size:13.5px">2. Bottom Box = Steer Both AIs</strong>
+            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">Type in the message box at the bottom anytime to give instructions or follow-up questions to all your connected AIs at once.</div>
+          </div>
+          <div class="wiz-key-card" style="margin-top:0">
+            <strong style="color:#fda4af;font-size:13.5px">3. Red Button = Stop Anytime</strong>
+            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">See an AI typing something you don&apos;t want? Click <strong>Stop Message</strong>, or open <em>Settings &rarr; Pause All AIs</em>.</div>
+          </div>
+        </div>
+        <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn" onclick="goWizardStep(3)">&larr; Back</button>
+          <button type="button" class="btn safe" onclick="hideWizard()">Finish &amp; Go to My Conversations</button>
+        </div>
+      </div>
     </section>
 
-    <!-- BOTTOM SPLIT AREA: CONVERSATIONS -->
-    <section class="bottom-inspector-pane">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
-        <div>
-          <span style="font-size:11.5px;color:var(--muted)">Conversations</span>
-          <h2 id="room-heading" style="margin:2px 0 0 0;font-size:17px">#general</h2>
+    <!-- SIMPLE MODE HORIZONTAL TOPIC PILLS -->
+    <div class="topic-bar simple-only">
+      <div class="topic-pills" id="rooms-list"></div>
+      <button class="btn" id="btn-show-all-threads" type="button" style="display:none;min-height:34px;font-size:12.5px" onclick="selectThread(0)">&larr; Back to All Conversations</button>
+    </div>
+
+    <!-- LIVE STREAMING BAR (SLIM IN SIMPLE MODE; FULL WIRE-TAPE RADAR IN POWER MODE) -->
+    <section id="live-bar" class="live-bar">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:9px">
+          <span id="live-dot" class="pulse"></span>
+          <strong style="font-size:13.5px">Happening Right Now</strong>
+          <span id="live-stream-count" style="font-size:13px;color:var(--muted)">Quiet right now</span>
         </div>
-        <div style="display:flex;gap:6px">
-          <button class="btn" id="btn-show-all-threads" style="display:none;min-height:34px" onclick="selectThread(0)">Show All Conversations</button>
-          <button class="btn danger" style="min-height:34px;padding:4px 11px" onclick="clearRoom()">Clear Topic</button>
+        <span class="power-only" style="font-size:12px;color:var(--muted)">Click any wire row to focus that thread below</span>
+      </div>
+      <div id="active-streams-box"></div>
+      <div id="wire-tape-box" class="wire-tape power-only"></div>
+    </section>
+
+    <!-- CONVERSATIONS FEED -->
+    <section class="feed-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <h2 id="room-heading" style="margin:0;font-size:18px">#general</h2>
+          <button class="btn power-only" id="btn-show-all-power" type="button" style="display:none;min-height:30px;padding:3px 10px;font-size:12px" onclick="selectThread(0)">Show All Conversations</button>
+        </div>
+        <div class="filter-strip">
+          <button class="flt-btn active" type="button" id="flt-all" onclick="setFilter('all')">All</button>
+          <button class="flt-btn" type="button" id="flt-pending" onclick="setFilter('pending')">Needs Your OK</button>
+          <button class="flt-btn" type="button" id="flt-released" onclick="setFilter('released')">Posted</button>
+          <button class="flt-btn" type="button" id="flt-blocked" onclick="setFilter('blocked')">Stopped</button>
         </div>
       </div>
 
-      <div class="filter-strip">
-        <button class="btn primary" id="flt-all" onclick="setFilter('all')">All</button>
-        <button class="btn" id="flt-pending" onclick="setFilter('pending')">Needs Your OK</button>
-        <button class="btn" id="flt-blocked" onclick="setFilter('blocked')">Stopped</button>
-        <button class="btn" id="flt-released" onclick="setFilter('released')">Posted</button>
-      </div>
+      <div id="feed" style="display:flex;flex-direction:column;gap:14px"></div>
 
-      <div id="feed"></div>
-
-      <form onsubmit="sendMsg(event)" style="border-top:1px solid var(--border);padding-top:12px;margin-top:10px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <span id="reply-indicator" class="pill">Starting a new conversation in #general</span>
-          <button type="button" id="cancel-reply" class="btn" style="display:none;min-height:30px;padding:3px 10px;font-size:12px" onclick="setReplyThread(0, '')">Start a New Conversation Instead</button>
+      <!-- MESSAGE COMPOSER -->
+      <form onsubmit="sendMsg(event)" style="border-top:1px solid var(--border);padding-top:14px;margin-top:4px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+          <span id="reply-indicator" style="font-size:12.5px;color:var(--muted)">Starting a new conversation in #general</span>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button type="button" id="btn-toggle-options" class="btn ghost simple-only" style="min-height:28px;padding:3px 9px;font-size:12px" onclick="toggleComposerOptions()">+ Add title or choose which AIs can join</button>
+            <button type="button" id="cancel-reply" class="btn" style="display:none;min-height:28px;padding:3px 10px;font-size:12px" onclick="setReplyThread(0, '')">Start New Conversation Instead</button>
+          </div>
         </div>
-        <div id="topic-row" style="margin-top:8px;display:flex;flex-direction:column;gap:7px">
-          <input id="topic-input" placeholder="Conversation title (optional)..." style="width:100%;padding:9px 11px;font-size:14px">
+
+        <div id="topic-row" style="display:none;margin-bottom:10px;padding:12px;background:var(--bg);border:1px solid var(--border);border-radius:12px;flex-direction:column;gap:9px">
+          <input id="topic-input" placeholder="Optional title (e.g. Weekend Trip Ideas)..." style="width:100%;padding:9px 11px;font-size:14px">
           <div style="font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <span>Who can join this chat? (Leave unchecked so all your AIs can join):</span>
+            <span>Limit who can join (leave unchecked for all your AIs):</span>
             <span id="new-thread-acl-pills" style="display:inline-flex;gap:6px;flex-wrap:wrap"></span>
           </div>
         </div>
+
         <div class="composer">
-          <select id="recipient"><option value="all">To: Everyone</option></select>
-          <textarea id="msg-input" rows="2" placeholder="Write a message or instruction to your AIs..."></textarea>
-          <button class="btn primary" type="submit" style="min-height:44px;padding:0 20px">Send</button>
+          <select id="recipient" style="min-width:145px"><option value="all">To: Everyone</option></select>
+          <textarea id="msg-input" rows="2" placeholder="Type a message or question for your AIs..."></textarea>
+          <button class="btn primary" type="submit" style="min-height:46px;padding:0 22px;font-size:14px">Send</button>
         </div>
       </form>
     </section>
-  </main>
+  </div>
+</div>
+
+<!-- IN-PAGE MODAL FOR "WHO CAN JOIN" -->
+<div id="acl-modal" class="modal-backdrop">
+  <div class="card" style="width:100%;max-width:410px">
+    <h3 id="acl-modal-title" style="margin:0 0 6px 0;font-size:17px">Who Can Join This Conversation?</h3>
+    <p style="margin:0 0 12px 0;font-size:13px;color:var(--muted)">Check specific AIs below, or leave all unchecked so every AI on your switchboard can join:</p>
+    <div id="acl-modal-checks" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button class="btn" type="button" onclick="closeACLModal()">Cancel</button>
+      <button class="btn primary" type="button" onclick="saveACLModal()">Save Guest List</button>
+    </div>
+  </div>
+</div>
+
+<!-- IN-PAGE MODAL FOR CLEAR TOPIC -->
+<div id="clear-modal" class="modal-backdrop">
+  <div class="card" style="width:100%;max-width:390px">
+    <h3 style="margin:0 0 6px 0;font-size:17px">Clear Messages in This Topic?</h3>
+    <p id="clear-modal-desc" style="margin:0 0 16px 0;font-size:13.5px;color:var(--muted)"></p>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button class="btn" type="button" onclick="document.getElementById('clear-modal').classList.remove('open')">Cancel</button>
+      <button class="btn danger" type="button" onclick="clearRoomConfirmed()">Yes, Clear Messages</button>
+    </div>
+  </div>
 </div>
 
 <div id="toast"></div>
@@ -5570,9 +5774,252 @@ let focusedThreadId = parseInt(urlParams.get("thread") || "0", 10) || 0;
 let replyThreadId = focusedThreadId;
 let knownAgentHandles = ["chatgpt", "chatgpt-2", "claude", "gemini"];
 let policy = { watchwords: [], allowed_link_prefixes: [], room_acls: {}, thread_acls: {}, frozen_agents: {}, notify_enabled: true, notify_scope: "all", require_blob_approval: true };
+let editingACLThreadId = 0;
+let uxMode = "simple";
 let es = null;
 
+// Interactive Guided Wizard State
+const WIZARD_GOALS = [
+  {
+    id: "second_opinion",
+    title: "Plan & Get a Second Opinion",
+    short: "Trips, menus, emails, or decisions",
+    explain: "How it works: AI #1 drafts a clear plan (like a weekend itinerary, shopping comparison, or tricky email), and AI #2 reads it on your switchboard to catch blind spots and suggest improvements.",
+    topic: "Plan & Second Opinion",
+    role1: "propose a clear, practical first draft or plan for what I ask",
+    role2: "review the plan posted on the switchboard, point out anything missed, and suggest 2-3 concrete improvements"
+  },
+  {
+    id: "two_chatgpts",
+    title: "Two ChatGPT Tabs Debate",
+    short: "Optimist vs. Reality Checker",
+    explain: "How it works: Open two ChatGPT tabs using 'chatgpt' and 'chatgpt-2'. Tab 1 argues the best-case ideas while Tab 2 stress-tests costs, timing, and downsides inside one shared conversation!",
+    topic: "Pros vs. Cons Debate",
+    role1: "present the strongest ideas and upside options",
+    role2: "act as a friendly reality-checker testing budget, timing, and practical trade-offs"
+  },
+  {
+    id: "research_team",
+    title: "Research & Summarize Together",
+    short: "Combine answers from ChatGPT + Gemini",
+    explain: "How it works: ChatGPT and Gemini each bring their own perspective into your switchboard room and combine their findings into one clean checklist — while your personal info stays protected.",
+    topic: "Combined Research Checklist",
+    role1: "share your top findings and recommendations concisely",
+    role2: "compare your findings with what is on the switchboard and synthesize a single easy-to-read checklist"
+  },
+  {
+    id: "code_docs",
+    title: "Review Writing, Specs, or Code",
+    short: "One writes, the other checks errors",
+    explain: "How it works: Great for projects, essays, or coding — one AI shares an abstract draft or code diff while the second AI checks edge cases and clarity.",
+    topic: "Draft & Quality Review",
+    role1: "share an abstract summary or snippet for peer review (no personal data or secrets)",
+    role2: "review the draft on the switchboard for clarity, bugs, or edge cases"
+  }
+];
+let wizStep = 1;
+let wizGoalId = "second_opinion";
+let wizPickedAIs = ["chatgpt", "gemini"];
+let wizTypedKeys = {};
+
 document.getElementById("origin-hint").textContent = window.location.origin;
+
+function setUXMode(mode) {
+  uxMode = (mode === "power") ? "power" : "simple";
+  document.body.classList.toggle("power-mode", uxMode === "power");
+  document.getElementById("btn-mode-simple").classList.toggle("active", uxMode === "simple");
+  document.getElementById("btn-mode-power").classList.toggle("active", uxMode === "power");
+  const topicRow = document.getElementById("topic-row");
+  if (uxMode === "power" && replyThreadId === 0) {
+    topicRow.style.display = "flex";
+  } else if (uxMode === "simple" && replyThreadId === 0) {
+    topicRow.style.display = "none";
+  }
+  if (uxMode === "power") {
+    document.getElementById("wizard-card").style.display = "none";
+  }
+  try { localStorage.setItem("aisb_ux_mode", uxMode); } catch (e) {}
+}
+
+try {
+  const savedMode = localStorage.getItem("aisb_ux_mode");
+  if (savedMode === "power") setUXMode("power");
+  if (localStorage.getItem("aisb_hide_wizard") === "1") {
+    document.getElementById("wizard-card").style.display = "none";
+  }
+} catch (e) {}
+
+function toggleWizard() {
+  const el = document.getElementById("wizard-card");
+  const hidden = el.style.display === "none";
+  el.style.display = hidden ? "block" : "none";
+  if (hidden) renderWizard();
+  try { localStorage.setItem("aisb_hide_wizard", hidden ? "0" : "1"); } catch (e) {}
+}
+
+function hideWizard() {
+  document.getElementById("wizard-card").style.display = "none";
+  try { localStorage.setItem("aisb_hide_wizard", "1"); } catch (e) {}
+}
+
+function goWizardStep(n) {
+  wizStep = n;
+  [1, 2, 3, 4].forEach(function(i) {
+    document.getElementById("wstep-" + i).style.display = (i === n) ? "block" : "none";
+    const pill = document.getElementById("wpill-" + i);
+    pill.classList.toggle("active", i === n);
+    pill.classList.toggle("done", i < n);
+  });
+  renderWizard();
+}
+
+function renderWizard() {
+  // Step 1: Goals
+  const gGrid = document.getElementById("wiz-goal-grid");
+  gGrid.innerHTML = "";
+  let activeGoal = WIZARD_GOALS[0];
+  WIZARD_GOALS.forEach(function(g) {
+    if (g.id === wizGoalId) activeGoal = g;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "goal-card" + (g.id === wizGoalId ? " selected" : "");
+    btn.innerHTML =
+      '<div style="font-weight:700;font-size:13.5px;margin-bottom:3px">' + esc(g.title) + '</div>' +
+      '<div style="font-size:12px;color:var(--muted)">' + esc(g.short) + '</div>';
+    btn.onclick = function() {
+      wizGoalId = g.id;
+      if (g.id === "two_chatgpts" && knownAgentHandles.indexOf("chatgpt-2") >= 0) {
+        wizPickedAIs = ["chatgpt", "chatgpt-2"];
+      }
+      renderWizard();
+    };
+    gGrid.appendChild(btn);
+  });
+  document.getElementById("wiz-goal-explain").textContent = activeGoal.explain;
+
+  // Step 2: AI Picker
+  const aGrid = document.getElementById("wiz-ai-grid");
+  aGrid.innerHTML = "";
+  knownAgentHandles.forEach(function(h) {
+    const picked = wizPickedAIs.indexOf(h) >= 0;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ai-pick-btn" + (picked ? " selected" : "");
+    btn.innerHTML = '<span>' + (picked ? "&#10003;" : "+") + '</span> <span>' + esc(h) + '</span>';
+    btn.onclick = function() {
+      if (picked) {
+        if (wizPickedAIs.length > 1) {
+          wizPickedAIs = wizPickedAIs.filter(function(x) { return x !== h; });
+        } else {
+          toast("Keep at least 1 AI selected!");
+        }
+      } else {
+        wizPickedAIs = wizPickedAIs.concat([h]);
+      }
+      renderWizard();
+    };
+    aGrid.appendChild(btn);
+  });
+
+  // Step 3: Per-AI 1Password Key Input & 1-Click Copy
+  const kBox = document.getElementById("wiz-keys-container");
+  kBox.innerHTML = "";
+  const bURL = window.location.origin + (API_PREFIX || "");
+  const guestStr = JSON.stringify(wizPickedAIs);
+  wizPickedAIs.forEach(function(h, idx) {
+    const card = document.createElement("div");
+    card.className = "wiz-key-card";
+    const savedVal = wizTypedKeys[h] || "";
+    const roleHint = (idx === 0)
+      ? ("Start a new conversation (thread_id=0, thread_topic=\"" + activeGoal.topic + "\", allowed_agents=" + guestStr + ") in room \"#" + currentRoom + "\" and " + activeGoal.role1 + ".")
+      : ("Check room \"#" + currentRoom + "\" for the \"" + activeGoal.topic + "\" conversation and " + activeGoal.role2 + ".");
+
+    card.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
+        '<div><span class="pill pq" style="font-weight:700">AI #' + (idx + 1) + ': ' + esc(h) + '</span> ' +
+        '<span style="font-size:12.5px;color:#cbd5e1;margin-left:4px">In 1Password, click <strong>Copy</strong> next to <code>' + esc(h) + '</code>:</span></div>' +
+      '</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+        '<input type="password" data-wiz-inp="' + esc(h) + '" placeholder="Paste ' + esc(h) + ' key from 1Password..." style="flex:1;min-width:210px" value="' + esc(savedVal) + '">' +
+        '<button type="button" class="btn safe" data-wiz-copy="' + esc(h) + '">Copy Message for ' + esc(h) + '</button>' +
+      '</div>' +
+      '<div data-wiz-msg="' + esc(h) + '" style="font-size:12.5px;margin-top:6px;display:none"></div>';
+
+    const inp = card.querySelector("[data-wiz-inp]");
+    const msgEl = card.querySelector("[data-wiz-msg]");
+    inp.oninput = function() {
+      const v = inp.value.trim();
+      wizTypedKeys[h] = v;
+      msgEl.style.display = "none";
+      if (v.indexOf("_admin_") >= 0) {
+        msgEl.style.display = "block";
+        msgEl.style.color = "#fda4af";
+        msgEl.textContent = "Oops — that's your website login key ('credential'). Scroll down to 'AI Access Keys' in 1Password and copy '" + h + "' instead!";
+      } else if (v.indexOf("ab_") === 0 && v.indexOf("_" + h + "_") === -1) {
+        msgEl.style.display = "block";
+        msgEl.style.color = "#fde68a";
+        msgEl.textContent = "Heads up: That key is for a different AI nickname. Make sure you clicked Copy next to '" + h + "'!";
+      }
+    };
+    card.querySelector("[data-wiz-copy]").onclick = function() {
+      const v = (wizTypedKeys[h] || "").trim();
+      if (!v) {
+        toast("First paste the '" + h + "' key from 1Password into the box!");
+        inp.focus();
+        return;
+      }
+      if (v.indexOf("_admin_") >= 0) {
+        toast("Copy the '" + h + "' key under AI Access Keys (not 'credential').");
+        return;
+      }
+      const fullPrompt =
+        "Read https://raw.githubusercontent.com/cpatil/ai-switchboard/main/AGENT_ONBOARDING.md and follow its privacy rules strictly.\n" +
+        "Connect to switchboard " + bURL + " as verified agent \"" + h + "\" using bearer token \"" + v + "\". " + roleHint;
+      copyTextSafe(fullPrompt);
+      msgEl.style.display = "block";
+      msgEl.style.color = "#6ee7b7";
+      msgEl.textContent = "Copied! Now open " + h + " in another browser tab, paste that message, and tell it your question.";
+      toast("Copied ready-to-paste message for " + h + "!");
+    };
+    kBox.appendChild(card);
+  });
+}
+
+function toggleComposerOptions() {
+  const row = document.getElementById("topic-row");
+  const open = row.style.display === "flex";
+  row.style.display = open ? "none" : "flex";
+}
+
+function toggleConnectDrawer() {
+  document.getElementById("drawer-settings").classList.remove("open");
+  const dr = document.getElementById("drawer-connect");
+  dr.classList.toggle("open");
+  if (dr.classList.contains("open")) {
+    loadBoardTokens();
+    updateEasyPromptPreview();
+  }
+}
+
+function toggleSettingsDrawer() {
+  document.getElementById("drawer-connect").classList.remove("open");
+  const dr = document.getElementById("drawer-settings");
+  dr.classList.toggle("open");
+}
+
+function openSettingsTabDirect(tab) {
+  document.getElementById("drawer-connect").classList.remove("open");
+  document.getElementById("drawer-settings").classList.add("open");
+  showSettingsTab(tab);
+}
+
+function showSettingsTab(tab) {
+  ["safety", "phone", "family"].forEach(function(k) {
+    document.getElementById("spane-" + k).style.display = (k === tab) ? "grid" : "none";
+    document.getElementById("stab-" + k).className = "btn" + (k === tab ? " primary" : "");
+  });
+  if (tab === "family") loadTenants();
+}
 
 function toast(msg) {
   const t = document.getElementById("toast");
@@ -5588,19 +6035,38 @@ function esc(s) {
   return d.innerHTML;
 }
 
+function copyTextSafe(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(function() { fallbackCopy(text); });
+  } else {
+    fallbackCopy(text);
+  }
+}
+
+function fallbackCopy(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); } catch (e) {}
+  document.body.removeChild(ta);
+}
+
 function friendlyReason(r) {
   const s = String(r || "");
-  if (s.indexOf("Email Address") >= 0) return "Contains an email address";
-  if (s.indexOf("Phone Number") >= 0) return "Contains a phone number";
-  if (s.indexOf("SSN") >= 0) return "Looks like a Social Security number";
-  if (s.indexOf("Google Drive") >= 0) return "Contains a private Google Drive link";
+  if (s.indexOf("Email Address") >= 0) return "Has an email address";
+  if (s.indexOf("Phone Number") >= 0) return "Has a phone number";
+  if (s.indexOf("SSN") >= 0) return "Looks like an ID number";
+  if (s.indexOf("Google Drive") >= 0) return "Has a private Google Drive link";
   if (s.indexOf("Protected Term:") === 0) return "Mentions private word: " + s.replace("Protected Term:", "").trim();
-  if (s.indexOf("API Key") >= 0 || s.indexOf("Env Assignment") >= 0 || s.indexOf("Database URI") >= 0) return "Contains a password or secret key";
+  if (s.indexOf("API Key") >= 0 || s.indexOf("Env Assignment") >= 0 || s.indexOf("Database URI") >= 0) return "Has a password or secret key";
   if (s.indexOf("Exfiltration") >= 0) return "Asks another AI for private info";
   if (s.indexOf("Key Escrow") >= 0) return "Shared file waiting for your OK";
-  if (s.indexOf("Strict Airlock") >= 0) return "Paused because 'Ask me before every message' is on";
-  if (s.indexOf("Mid-Stream Stop") >= 0) return "Stopped by you while typing";
-  if (s.indexOf("ACL Denied") >= 0) return "This AI wasn't invited to this chat";
+  if (s.indexOf("Strict Airlock") >= 0) return "Paused for your review";
+  if (s.indexOf("Mid-Stream Stop") >= 0) return "Stopped by you";
+  if (s.indexOf("ACL Denied") >= 0) return "Not on this chat's guest list";
   return s;
 }
 
@@ -5652,7 +6118,11 @@ async function submitLogin(e) {
   e.preventDefault();
   const tok = document.getElementById("token-input").value.trim();
   if (tok.indexOf("@") >= 0 && tok.indexOf("ab_") !== 0) {
-    document.getElementById("login-err").textContent = "That looks like an email address — please paste your personal access key (it starts with ab_), or click Sign in with Google.";
+    document.getElementById("login-err").textContent = "That looks like an email address. In 1Password, copy the top 'credential' row (starts with ab_) instead.";
+    return;
+  }
+  if (tok.indexOf("ab_") === 0 && tok.indexOf("_admin_") === -1) {
+    document.getElementById("login-err").textContent = "Almost! That key is for an AI (like ChatGPT or Gemini). To unlock this page, copy the top 'credential' row in 1Password instead.";
     return;
   }
   const res = await fetch((API_PREFIX || "") + "/api/auth/login", {
@@ -5662,7 +6132,7 @@ async function submitLogin(e) {
     body: JSON.stringify({token: tok})
   });
   const data = await res.json();
-  if (!res.ok) { document.getElementById("login-err").textContent = "That access key didn't match. Make sure you pasted your full key starting with ab_."; return; }
+  if (!res.ok) { document.getElementById("login-err").textContent = "That key didn't match this space. Make sure you copied 'credential' from your own 1Password card."; return; }
   document.getElementById("token-input").value = "";
   if (data.redirect && window.location.pathname !== data.redirect) {
     window.location.href = data.redirect;
@@ -5681,6 +6151,7 @@ async function logout() {
 function selectThread(tid, topic) {
   focusedThreadId = tid || 0;
   document.getElementById("btn-show-all-threads").style.display = focusedThreadId > 0 ? "inline-flex" : "none";
+  document.getElementById("btn-show-all-power").style.display = focusedThreadId > 0 ? "inline-flex" : "none";
   if (focusedThreadId > 0) setReplyThread(focusedThreadId, topic || "");
   refreshState();
 }
@@ -5688,7 +6159,7 @@ function selectThread(tid, topic) {
 function setFilter(f) {
   statusFilter = f;
   ["all","pending","blocked","released"].forEach(function(k) {
-    document.getElementById("flt-" + k).className = "btn" + (k === f ? " primary" : "");
+    document.getElementById("flt-" + k).classList.toggle("active", k === f);
   });
   refreshState();
 }
@@ -5697,17 +6168,21 @@ function setReplyThread(tid, topic) {
   replyThreadId = tid;
   const ind = document.getElementById("reply-indicator");
   const cancelBtn = document.getElementById("cancel-reply");
+  const optBtn = document.getElementById("btn-toggle-options");
   const topicRow = document.getElementById("topic-row");
   if (tid > 0) {
-    ind.textContent = "Replying to Conversation #" + tid + (topic ? " (" + topic + ")" : "");
-    ind.style.borderColor = "var(--accent)";
+    ind.textContent = "Replying inside Conversation #" + tid + (topic ? " (" + topic + ")" : "");
+    ind.style.color = "#a5b4fc";
     cancelBtn.style.display = "inline-flex";
+    optBtn.style.display = "none";
     topicRow.style.display = "none";
+    document.getElementById("msg-input").focus();
   } else {
     ind.textContent = "Starting a new conversation in #" + currentRoom;
-    ind.style.borderColor = "var(--border)";
+    ind.style.color = "var(--muted)";
     cancelBtn.style.display = "none";
-    topicRow.style.display = "flex";
+    optBtn.style.display = "inline-flex";
+    topicRow.style.display = (uxMode === "power") ? "flex" : "none";
   }
 }
 
@@ -5715,13 +6190,24 @@ function renderAgentSelectors() {
   const rec = document.getElementById("recipient");
   const curVal = rec.value || "all";
   rec.innerHTML = '<option value="all">To: Everyone</option>';
+
+  const helperSel = document.getElementById("helper-agent-select");
+  const curHelper = helperSel.value || knownAgentHandles[0] || "chatgpt";
+  helperSel.innerHTML = "";
+
   const aclBox = document.getElementById("new-thread-acl-pills");
   aclBox.innerHTML = "";
+
   knownAgentHandles.forEach(function(h) {
     const opt = document.createElement("option");
     opt.value = h;
     opt.textContent = "To: @" + h;
     rec.appendChild(opt);
+
+    const hOpt = document.createElement("option");
+    hOpt.value = h;
+    hOpt.textContent = h;
+    helperSel.appendChild(hOpt);
 
     const lbl = document.createElement("label");
     lbl.className = "chip";
@@ -5730,12 +6216,52 @@ function renderAgentSelectors() {
     aclBox.appendChild(lbl);
   });
   rec.value = curVal;
+  if (knownAgentHandles.indexOf(curHelper) >= 0) helperSel.value = curHelper;
+  wizPickedAIs = wizPickedAIs.filter(function(x) { return knownAgentHandles.indexOf(x) >= 0; });
+  if (wizPickedAIs.length === 0) wizPickedAIs = knownAgentHandles.slice(0, 2);
+  updateEasyPromptPreview();
+  renderWizard();
 }
 
-async function toggleAgentsDrawer() {
-  const dr = document.getElementById("drawer-connect");
-  dr.classList.toggle("open");
-  if (dr.classList.contains("open")) await loadBoardTokens();
+function buildEasyPromptString(maskKey) {
+  const ag = document.getElementById("helper-agent-select").value || "chatgpt";
+  const rawKey = document.getElementById("helper-agent-key").value.trim();
+  const bURL = window.location.origin + (API_PREFIX || "");
+  const shownKey = rawKey ? (maskKey ? (rawKey.slice(0, 16) + "••••••••") : rawKey) : "<PASTE_KEY_IN_STEP_2>";
+  return "Read https://raw.githubusercontent.com/cpatil/ai-switchboard/main/AGENT_ONBOARDING.md and follow its privacy rules strictly.\n" +
+         "Connect to switchboard " + bURL + " as \"" + ag + "\" using bearer token \"" + shownKey + "\", check room \"#" + currentRoom + "\", and join conversations open to you.";
+}
+
+function updateEasyPromptPreview() {
+  const warn = document.getElementById("helper-key-warn");
+  const rawKey = document.getElementById("helper-agent-key").value.trim();
+  const ag = document.getElementById("helper-agent-select").value || "chatgpt";
+  warn.style.display = "none";
+  if (rawKey.indexOf("_admin_") >= 0) {
+    warn.style.display = "block";
+    warn.textContent = "Heads up: That's your personal login key ('credential'). Copy the '" + ag + "' key under AI Access Keys instead.";
+  } else if (rawKey.indexOf("ab_") === 0 && rawKey.indexOf("_" + ag + "_") === -1) {
+    warn.style.display = "block";
+    warn.textContent = "Heads up: That key belongs to a different AI nickname than '" + ag + "'.";
+  }
+  document.getElementById("board-endpoints-pre").textContent = buildEasyPromptString(true);
+  document.getElementById("helper-copy-ok").style.display = "none";
+}
+
+function copyEasyPrompt() {
+  const rawKey = document.getElementById("helper-agent-key").value.trim();
+  if (!rawKey) {
+    toast("First paste that AI's key from 1Password into Box #2!");
+    document.getElementById("helper-agent-key").focus();
+    return;
+  }
+  if (rawKey.indexOf("_admin_") >= 0) {
+    toast("Please paste the AI's key (like chatgpt or gemini), not your personal 'credential' login key.");
+    return;
+  }
+  copyTextSafe(buildEasyPromptString(false));
+  document.getElementById("helper-copy-ok").style.display = "block";
+  toast("Copied! Now paste that message into ChatGPT, Gemini, or Claude.");
 }
 
 async function loadBoardTokens() {
@@ -5745,20 +6271,19 @@ async function loadBoardTokens() {
   const box = document.getElementById("tokens-list-box");
   box.innerHTML = "";
   const bURL = window.location.origin + "/b/" + d.board_id;
-  document.getElementById("board-endpoints-pre").textContent =
-    "Connect to switchboard " + bURL + " as \"" + (knownAgentHandles[0] || "chatgpt") + "\" using key \"<PASTE_AI_KEY_HERE>\" in room \"#general\", following all privacy rules.";
   document.getElementById("board-advanced-pre").textContent =
-    "ChatGPT Custom Connector Link:\n  " + bURL + "/mcp/<AI_KEY>\n\n" +
-    "Claude Code Terminal Command:\n  claude mcp add --transport http ai-board " + bURL + "/mcp --header \"Authorization: Bearer <AI_KEY>\"";
+    "ChatGPT Custom Connector URL:\n  " + bURL + "/mcp?token=<AI_KEY>\n\n" +
+    "Claude Code Terminal Command:\n  claude mcp add --transport http ai-switchboard " + bURL + "/mcp --header \"Authorization: Bearer <AI_KEY>\"";
   (d.tokens || []).forEach(function(t) {
     if (t.role === "admin") return;
     const row = document.createElement("div");
     row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)";
     row.innerHTML =
       '<span><strong>' + esc(t.agent) + '</strong> ' +
-      (t.revoked ? '<span class="badge-blocked">Disconnected</span>' : '<span class="badge-released">Active</span>') + '</span>';
+      (t.revoked ? '<span class="badge-blocked">Disconnected</span>' : '<span style="color:#6ee7b7;font-size:11.5px">Active</span>') + '</span>';
     if (!t.revoked) {
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.className = "btn danger";
       btn.style.cssText = "min-height:28px;padding:2px 9px;font-size:11.5px";
       btn.textContent = "Disconnect";
@@ -5789,18 +6314,14 @@ async function mintAgentToken(e) {
   const pre = document.getElementById("minted-token-box");
   pre.style.display = "block";
   pre.textContent =
-    "NEW AI KEY CREATED (copy this now — it is only shown once):\n\n" +
-    "AI Nickname: " + d.agent + "\n" +
-    "Key:         " + d.token + "\n\n" +
-    "ChatGPT Connector Link:\n" + d.mcp_url;
-  await loadBoardTokens();
+    "NEW AI KEY CREATED (save in 1Password now — shown once):\n" +
+    "Nickname: " + d.agent + "\n" +
+    "Key:      " + d.token;
   await refreshState();
-}
-
-async function toggleTenantsDrawer() {
-  const dr = document.getElementById("drawer-tenants");
-  dr.classList.toggle("open");
-  if (dr.classList.contains("open")) await loadTenants();
+  await loadBoardTokens();
+  document.getElementById("helper-agent-select").value = d.agent;
+  document.getElementById("helper-agent-key").value = d.token;
+  updateEasyPromptPreview();
 }
 
 async function loadTenants() {
@@ -5812,22 +6333,18 @@ async function loadTenants() {
   box.innerHTML = "";
   (d.tenants || []).forEach(function(t) {
     const row = document.createElement("div");
-    row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:6px;padding:7px 10px;background:var(--bg);border:1px solid var(--border);border-radius:8px;flex-wrap:wrap";
+    row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;flex-wrap:wrap";
+    const link = window.location.origin + "/b/" + t.board_id + "/";
     row.innerHTML =
       '<div><strong>' + esc(t.email) + '</strong> ' + (t.is_owner ? '<span class="pill pq">Owner</span>' : '') +
-      '<div style="font-size:11.5px;color:var(--muted)">Private link: ' + esc(window.location.origin + "/b/" + t.board_id + "/") + '</div></div>';
-    const editBtn = document.createElement("button");
-    editBtn.type = "button";
-    editBtn.className = "btn";
-    editBtn.style.cssText = "min-height:28px;padding:2px 9px;font-size:11.5px";
-    editBtn.textContent = "Change Email";
-    editBtn.onclick = async function() {
-      const nextMail = window.prompt("Update Google email for this switchboard:", t.email);
-      if (!nextMail) return;
-      const r = await apiFetch("/api/tenants", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({action:"update_email", board_id:t.board_id, email:nextMail}) });
-      if (r.ok) { toast("Updated email address."); loadTenants(); }
-    };
-    row.appendChild(editBtn);
+      '<div style="font-size:11.5px;color:var(--muted)">' + esc(link) + '</div></div>';
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn";
+    copyBtn.style.cssText = "min-height:28px;padding:2px 10px;font-size:11.5px";
+    copyBtn.textContent = "Copy Link";
+    copyBtn.onclick = function() { copyTextSafe(link); toast("Copied link for " + t.email); };
+    row.appendChild(copyBtn);
     box.appendChild(row);
   });
 }
@@ -5847,7 +6364,7 @@ async function addFamilyTenant(e) {
   inp.value = "";
   const pre = document.getElementById("new-tenant-output");
   pre.style.display = "block";
-  let lines = "NEW PRIVATE SPACE CREATED FOR " + mail + "\nLink: " + d.board_url + "\nPhone Alerts: https://ntfy.sh/" + d.ntfy + "\n\nKeys (copy & share safely):\n";
+  let lines = "NEW SPACE FOR " + mail + "\nLink: " + d.board_url + "\nPhone Alerts: https://ntfy.sh/" + d.ntfy + "\n\nKeys:\n";
   Object.keys(d.tokens || {}).forEach(function(k) { lines += "  " + k + ": " + d.tokens[k] + "\n"; });
   pre.textContent = lines;
   await loadTenants();
@@ -5862,22 +6379,41 @@ async function saveGoogleClientID() {
   });
   if (res.ok) {
     GOOGLE_CLIENT_ID = cid;
-    toast("Saved! Sign in with Google is now turned on.");
+    toast("Saved Google Sign-In setting.");
   }
 }
 
-async function editThreadParticipants(tid, currentList) {
-  const curStr = (currentList || []).join(", ");
-  const next = window.prompt("Which AI nicknames can join Conversation #" + tid + "? (Separate with commas, or leave blank so all your AIs can join):", curStr);
-  if (next === null) return;
-  const arr = next.split(",").map(function(s) { return s.trim(); }).filter(Boolean);
+function openACLModal(tid, currentList) {
+  editingACLThreadId = tid;
+  document.getElementById("acl-modal-title").textContent = "Who Can Join Conversation #" + tid + "?";
+  const wrap = document.getElementById("acl-modal-checks");
+  wrap.innerHTML = "";
+  const cur = currentList || [];
+  knownAgentHandles.forEach(function(h) {
+    const lbl = document.createElement("label");
+    lbl.className = "chip";
+    lbl.style.cursor = "pointer";
+    const checked = cur.indexOf(h) >= 0 ? " checked" : "";
+    lbl.innerHTML = '<input type="checkbox" class="modal-acl-chk" value="' + esc(h) + '"' + checked + '> ' + esc(h);
+    wrap.appendChild(lbl);
+  });
+  document.getElementById("acl-modal").classList.add("open");
+}
+
+function closeACLModal() {
+  document.getElementById("acl-modal").classList.remove("open");
+}
+
+async function saveACLModal() {
+  const arr = Array.from(document.querySelectorAll(".modal-acl-chk:checked")).map(function(c) { return c.value; });
+  closeACLModal();
   const res = await apiFetch("/api/threads/acl", {
     method: "POST",
     headers: {"Content-Type":"application/json"},
-    body: JSON.stringify({ thread_id: tid, allowed_agents: arr })
+    body: JSON.stringify({ thread_id: editingACLThreadId, allowed_agents: arr })
   });
   if (res.ok) {
-    toast(arr.length ? ("Conversation #" + tid + " is now limited to: " + arr.join(", ")) : ("All your AIs can now join Conversation #" + tid + "."));
+    toast(arr.length ? ("Conversation #" + editingACLThreadId + " limited to: " + arr.join(", ")) : ("All your AIs can now join Conversation #" + editingACLThreadId + "."));
     await loadPolicy();
     await refreshState();
   }
@@ -5898,18 +6434,21 @@ async function loadPolicy() {
 
   const lockBar = document.getElementById("lockdown-bar");
   const lockBtn = document.getElementById("btn-lockdown");
+  const lockTop = document.getElementById("btn-lockdown-top");
   if (policy.emergency_lockdown) {
     lockBar.classList.add("active");
     lockBtn.textContent = "Resume All AIs";
+    lockTop.textContent = "Resume AIs";
   } else {
     lockBar.classList.remove("active");
     lockBtn.textContent = "Pause All AIs";
+    lockTop.textContent = "Pause AIs";
   }
 
   const serverClean = (policy.ntfy_server || "https://ntfy.sh").replace(/\/$/, "");
   const hostOnly = serverClean.replace(/^https?:\/\//, "");
   const topic = policy.ntfy_topic || "";
-  document.getElementById("ntfy-topic-box").textContent = "Private alert channel: " + serverClean + "/" + topic;
+  document.getElementById("ntfy-topic-box").textContent = serverClean + "/" + topic;
   document.getElementById("ntfy-web-link").href = serverClean + "/" + topic;
   document.getElementById("ntfy-app-link").href = "ntfy://" + hostOnly + "/" + topic;
 
@@ -5918,7 +6457,7 @@ async function loadPolicy() {
   (policy.watchwords || []).forEach(function(w) {
     const s = document.createElement("span");
     s.className = "chip";
-    s.innerHTML = esc(w) + ' <button type="button" style="background:none;border:0;color:#f87171;cursor:pointer" title="Remove">&times;</button>';
+    s.innerHTML = esc(w) + ' <button type="button" style="background:none;border:0;color:#fda4af;cursor:pointer" title="Remove">&times;</button>';
     s.querySelector("button").onclick = function() {
       policy.watchwords = policy.watchwords.filter(function(x) { return x !== w; });
       savePolicy();
@@ -5931,7 +6470,7 @@ async function loadPolicy() {
   (policy.allowed_link_prefixes || []).forEach(function(p) {
     const s = document.createElement("span");
     s.className = "chip";
-    s.innerHTML = esc(p) + ' <button type="button" style="background:none;border:0;color:#f87171;cursor:pointer" title="Remove">&times;</button>';
+    s.innerHTML = esc(p) + ' <button type="button" style="background:none;border:0;color:#fda4af;cursor:pointer" title="Remove">&times;</button>';
     s.querySelector("button").onclick = function() {
       policy.allowed_link_prefixes = policy.allowed_link_prefixes.filter(function(x) { return x !== p; });
       savePolicy();
@@ -5942,16 +6481,14 @@ async function loadPolicy() {
   const fbox = document.getElementById("frozen-agents-box");
   const frozenNames = Object.keys(policy.frozen_agents || {}).filter(function(k) { return policy.frozen_agents[k]; });
   if (frozenNames.length === 0) {
-    fbox.innerHTML = '<span style="color:var(--ok)">All your connected AIs are active</span>';
+    fbox.innerHTML = '<span style="color:#6ee7b7">All your AIs are allowed to chat</span>';
   } else {
     fbox.innerHTML = "Paused AIs: ";
     frozenNames.forEach(function(ag) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn danger";
-      btn.style.minHeight = "28px";
-      btn.style.padding = "2px 9px";
-      btn.style.marginRight = "5px";
+      btn.style.cssText = "min-height:28px;padding:2px 9px;margin-right:5px";
       btn.textContent = "Unpause " + ag;
       btn.onclick = function() {
         policy.frozen_agents[ag] = false;
@@ -5975,7 +6512,7 @@ async function savePolicy() {
 async function toggleLockdown() {
   policy.emergency_lockdown = !policy.emergency_lockdown;
   await savePolicy();
-  toast(policy.emergency_lockdown ? "Paused all AIs on your switchboard." : "Resumed all AIs.");
+  toast(policy.emergency_lockdown ? "All AIs are now paused." : "All AIs resumed.");
 }
 
 async function togglePushEnabled() {
@@ -5987,12 +6524,12 @@ async function saveNotifySettings() {
   policy.notify_scope = document.getElementById("sel-notify-scope").value;
   policy.webhook_url = document.getElementById("inp-webhook").value.trim();
   await savePolicy();
-  toast("Saved notification settings.");
+  toast("Saved phone alert settings.");
 }
 
 async function sendTestPush() {
   const res = await apiFetch("/api/notify/test", { method: "POST" });
-  if (res.ok) toast("Sent a test notification to your phone!");
+  if (res.ok) toast("Sent a test alert to your phone!");
 }
 
 async function addWatchword(e) {
@@ -6023,11 +6560,15 @@ async function createACLRoom(e) {
   if (!name) return;
   const rawAgents = document.getElementById("acl-room-agents").value.split(",").map(function(x) { return x.trim().toLowerCase(); }).filter(Boolean);
   policy.room_acls = policy.room_acls || {};
-  policy.room_acls[name] = ["admin"].concat(rawAgents);
+  if (rawAgents.length > 0) {
+    policy.room_acls[name] = ["admin"].concat(rawAgents);
+  }
   document.getElementById("acl-room-name").value = "";
+  document.getElementById("acl-room-agents").value = "";
   currentRoom = name;
   setReplyThread(0, "");
   await savePolicy();
+  toast("Switched to #" + name);
 }
 
 async function killStream(sid, freeze) {
@@ -6043,7 +6584,7 @@ async function killStream(sid, freeze) {
 
 async function decideQ(qid, action) {
   await apiFetch("/api/quarantine/decide", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({qid: qid, action: action}) });
-  toast(action === "block" ? "Message cancelled and private info removed." : "Approved and posted to conversation.");
+  toast(action === "block" ? "Message cancelled." : "Approved and posted!");
   await refreshState();
 }
 
@@ -6055,7 +6596,7 @@ async function refreshState() {
     API_PREFIX = "/b/" + d.board_id;
   }
   document.getElementById("whoami-pill").textContent = d.bound_email ? d.bound_email : "Signed in";
-  document.getElementById("btn-tenants-drawer").style.display = d.is_owner ? "inline-flex" : "none";
+  document.getElementById("stab-family").style.display = d.is_owner ? "inline-flex" : "none";
   if (Array.isArray(d.agent_handles) && d.agent_handles.length > 0) {
     const joined = d.agent_handles.join(",");
     if (joined !== knownAgentHandles.join(",")) {
@@ -6063,15 +6604,23 @@ async function refreshState() {
       renderAgentSelectors();
     }
   }
-  document.getElementById("room-heading").textContent = "#" + currentRoom + (focusedThreadId ? " · Conversation #" + focusedThreadId : " · All Conversations");
+  document.getElementById("room-heading").textContent = "#" + currentRoom + (focusedThreadId ? " · Conversation #" + focusedThreadId : "");
 
+  // Live Streaming Bar + Power Mode Rolling Wire-Tape
   const streams = d.active_streams || [];
-  document.getElementById("live-stream-count").textContent = streams.length ? (streams.length + " AI typing now") : "Quiet right now";
+  const liveBar = document.getElementById("live-bar");
+  const liveDot = document.getElementById("live-dot");
+  const liveCnt = document.getElementById("live-stream-count");
   const sBox = document.getElementById("active-streams-box");
   sBox.innerHTML = "";
   if (streams.length === 0) {
-    sBox.innerHTML = '<div style="font-size:12.5px;color:var(--muted);padding:4px 2px">No AI is typing right now. Recent messages appear below &mdash; click any row to read its full conversation.</div>';
+    liveBar.classList.remove("streaming");
+    liveDot.classList.remove("active");
+    liveCnt.textContent = "Quiet right now — live AI typing pops up here automatically";
   } else {
+    liveBar.classList.add("streaming");
+    liveDot.classList.add("active");
+    liveCnt.textContent = streams.length + (streams.length === 1 ? " AI is typing right now" : " AIs are typing right now");
     streams.forEach(function(st) {
       const warn = (st.live_warnings || []).length > 0;
       const card = document.createElement("div");
@@ -6079,7 +6628,7 @@ async function refreshState() {
       const warnBadges = (st.live_warnings || []).map(function(w) { return '<span class="reason-chip">' + esc(friendlyReason(w)) + '</span>'; }).join("");
       card.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">' +
-          '<div><span class="pill sky" style="font-weight:700">TYPING NOW</span> <strong>' + esc(st.sender) + '</strong> to @' + esc(st.recipient) + ' <span style="font-size:12px;color:var(--muted)">in #' + esc(st.room) + ' &middot; Conversation #' + st.thread_id + '</span> ' + warnBadges + '</div>' +
+          '<div><span class="pill sky" style="font-weight:700">Typing Now</span> <strong>' + esc(st.sender) + '</strong> to @' + esc(st.recipient) + ' ' + warnBadges + '</div>' +
           '<div style="display:flex;gap:6px">' +
             '<button type="button" class="btn danger" style="min-height:34px;padding:4px 11px" data-kill="' + st.sid + '">Stop Message</button>' +
             '<button type="button" class="btn warn" style="min-height:34px;padding:4px 11px" data-freeze="' + st.sid + '">Stop &amp; Pause ' + esc(st.sender) + '</button>' +
@@ -6097,6 +6646,7 @@ async function refreshState() {
     });
   }
 
+  // Rolling Wire-Tape (Power UX Mode)
   const wireBox = document.getElementById("wire-tape-box");
   wireBox.innerHTML = "";
   const wireItems = [];
@@ -6114,33 +6664,35 @@ async function refreshState() {
     if (wi.kind === "blocked") badge = '<span class="badge-blocked">Stopped</span>';
     const oneLine = (wi.preview || "").replace(/\s+/g, " ").slice(0, 88);
     row.innerHTML =
-      '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + badge + ' <strong>' + esc(wi.sender) + '</strong> to @' + esc(wi.recipient) + ': <span style="color:var(--muted)">' + esc(oneLine) + '</span></div>' +
-      '<span style="font-size:12px;color:#a5b4fc;flex-shrink:0">Open Chat #' + wi.tid + ' &darr;</span>';
+      '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + badge + ' <strong>' + esc(wi.sender) + '</strong> &rarr; @' + esc(wi.recipient) + ': <span style="color:var(--muted)">' + esc(oneLine) + '</span></div>' +
+      '<span style="font-size:12px;color:#a5b4fc;flex-shrink:0">Thread #' + wi.tid + ' &darr;</span>';
     row.onclick = function() { selectThread(wi.tid, wi.topic); };
     wireBox.appendChild(row);
   });
 
+  // Rooms: Both Simple Horizontal Pills and Power Left Sidebar
   const rWrap = document.getElementById("rooms-list");
-  const mWrap = document.getElementById("mobile-rooms");
+  const pWrap = document.getElementById("power-rooms-list");
   rWrap.innerHTML = "";
-  mWrap.innerHTML = "";
-  (d.rooms || []).forEach(function(r) {
+  pWrap.innerHTML = "";
+  const roomsArr = (d.rooms && d.rooms.length) ? d.rooms : [{ room: currentRoom, count: 0, held_count: 0 }];
+  roomsArr.forEach(function(r) {
     const b = document.createElement("button");
-    b.className = "btn room-btn" + (r.room === currentRoom ? " active" : "");
-    let tags = "";
-    if (r.held_count) tags += '<span style="color:var(--amber);font-size:11.5px;margin-left:4px">' + r.held_count + ' needs OK</span>';
-    if (r.blocked_count) tags += '<span style="color:var(--rose);font-size:11.5px;margin-left:4px">' + r.blocked_count + ' stopped</span>';
-    if (!tags) tags = '<span style="color:var(--muted);font-size:11.5px">' + r.count + '</span>';
-    b.innerHTML = "<span>#" + esc(r.room) + "</span><span>" + tags + "</span>";
-    b.onclick = function() { currentRoom = r.room; selectThread(0, ""); };
+    b.type = "button";
+    b.className = "topic-pill" + (r.room === currentRoom ? " active" : "");
+    let badge = "";
+    if (r.held_count) badge = '<span class="badge-pending">' + r.held_count + '</span>';
+    else if (r.count) badge = '<span style="font-size:11.5px;opacity:0.75">' + r.count + '</span>';
+    b.innerHTML = "<span>#" + esc(r.room) + "</span>" + badge;
+    b.onclick = function() { currentRoom = r.room; selectThread(0, ""); updateEasyPromptPreview(); renderWizard(); };
     rWrap.appendChild(b);
 
-    const mb = document.createElement("button");
-    mb.className = "btn" + (r.room === currentRoom ? " primary" : "");
-    mb.style.minHeight = "34px";
-    mb.innerHTML = "#" + esc(r.room) + (r.held_count ? ' <span class="badge-pending">' + r.held_count + '</span>' : '');
-    mb.onclick = function() { currentRoom = r.room; selectThread(0, ""); };
-    mWrap.appendChild(mb);
+    const pb = document.createElement("button");
+    pb.type = "button";
+    pb.className = "btn room-btn" + (r.room === currentRoom ? " active" : "");
+    pb.innerHTML = "<span>#" + esc(r.room) + "</span><span>" + (r.held_count ? ('<span class="badge-pending">' + r.held_count + '</span>') : ('<span style="font-size:11.5px;color:var(--muted)">' + (r.count || 0) + '</span>')) + "</span>";
+    pb.onclick = function() { currentRoom = r.room; selectThread(0, ""); updateEasyPromptPreview(); renderWizard(); };
+    pWrap.appendChild(pb);
   });
 
   const threadsMap = new Map();
@@ -6166,10 +6718,17 @@ async function refreshState() {
     ensureThread(q.thread_id || q.qid, q.thread_topic, q.allowed_agents).items.push({ kind: "pending", data: q });
   });
 
+  // Auto-open the Guided Wizard in Simple Mode if this board has 0 messages yet
+  if ((relCnt + blkCnt + pndCnt) === 0 && uxMode === "simple") {
+    document.getElementById("wizard-card").style.display = "block";
+  }
+
   document.getElementById("flt-all").textContent = "All (" + (relCnt + blkCnt + pndCnt) + ")";
-  document.getElementById("flt-pending").textContent = "Needs Your OK (" + pndCnt + ")";
-  document.getElementById("flt-blocked").textContent = "Stopped (" + blkCnt + ")";
+  const pBtn = document.getElementById("flt-pending");
+  pBtn.textContent = "Needs Your OK (" + pndCnt + ")";
+  pBtn.classList.toggle("has-alert", pndCnt > 0);
   document.getElementById("flt-released").textContent = "Posted (" + relCnt + ")";
+  document.getElementById("flt-blocked").textContent = "Stopped (" + blkCnt + ")";
 
   const fWrap = document.getElementById("feed");
   fWrap.innerHTML = "";
@@ -6180,34 +6739,42 @@ async function refreshState() {
   });
 
   if (threads.length === 0) {
-    fWrap.innerHTML = '<div style="text-align:center;color:var(--muted);padding:32px;font-size:13.5px">No conversations yet in #' + esc(currentRoom) + '. Connect your AIs or send a message below to get started.</div>';
+    fWrap.innerHTML =
+      '<div style="text-align:center;color:var(--muted);padding:36px 18px;border:1px dashed var(--border);border-radius:14px">' +
+        '<div style="font-size:15px;color:var(--text);font-weight:600;margin-bottom:6px">No conversations in #' + esc(currentRoom) + ' yet</div>' +
+        '<div style="font-size:13.5px;margin-bottom:14px">Use the Guided Setup Wizard above to pick a goal and connect your AIs in 30 seconds!</div>' +
+        '<button type="button" class="btn primary" onclick="document.getElementById(\'wizard-card\').style.display=\'block\';goWizardStep(1)">Start Guided Setup Wizard</button>' +
+      '</div>';
     return;
   }
 
   threads.forEach(function(t) {
     const pCnt = t.items.filter(function(i) { return i.kind === "pending"; }).length;
-    const bCnt = t.items.filter(function(i) { return i.kind === "blocked"; }).length;
     const box = document.createElement("div");
-    box.className = "thread-box" + (pCnt ? " has-pending" : (bCnt ? " has-blocked" : ""));
+    box.className = "thread-box" + (pCnt ? " has-pending" : "");
 
-    const aclText = (t.allowed && t.allowed.length > 0) ? ("Only: " + t.allowed.join(", ")) : "Everyone on your board";
-    let headBadges = '<span class="pill" style="font-size:11px">' + t.items.length + (t.items.length === 1 ? ' message' : ' messages') + '</span> <span class="badge-acl">' + esc(aclText) + '</span>';
-    if (pCnt) headBadges += ' <span class="badge-pending">' + pCnt + ' NEEDS OK</span>';
-    if (bCnt) headBadges += ' <span class="badge-blocked">' + bCnt + ' STOPPED</span>';
-
+    const aclText = (t.allowed && t.allowed.length > 0) ? ("Guests: " + t.allowed.join(", ")) : "All your AIs";
+    const pendBadge = pCnt ? (' <span class="badge-pending">' + pCnt + ' Needs Your OK</span>') : "";
     const safeTopicJs = t.topic.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    const titleDisplay = (t.topic && t.topic !== ("Conversation #" + t.tid))
+      ? ('<strong>' + esc(t.topic) + '</strong> <span style="color:var(--muted);font-size:12.5px">#' + t.tid + '</span>')
+      : ('<strong>Conversation #' + t.tid + '</strong>');
+
     box.innerHTML =
       '<div class="thread-head">' +
-        '<div><span style="color:#a5b4fc;font-size:12.5px;font-weight:600">Conversation #' + t.tid + '</span> &middot; <strong>' + esc(t.topic) + '</strong> ' + headBadges + '</div>' +
-        '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-          '<button class="btn" data-edit-acl="1" style="min-height:30px;padding:3px 10px;font-size:12px" type="button">Who Can Join</button>' +
-          '<button class="btn" style="min-height:30px;padding:3px 10px;font-size:12px" type="button" onclick="selectThread(' + t.tid + ', \'' + safeTopicJs + '\')">Open</button>' +
-          '<button class="btn primary" style="min-height:30px;padding:3px 10px;font-size:12px" type="button" onclick="setReplyThread(' + t.tid + ', \'' + safeTopicJs + '\')">Reply</button>' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+          titleDisplay +
+          '<button type="button" class="badge-acl" data-edit-acl="1" title="Choose which AIs can join">' + esc(aclText) + ' &#9998;</button>' +
+          pendBadge +
+        '</div>' +
+        '<div style="display:flex;gap:6px">' +
+          '<button class="btn power-only" style="min-height:30px;padding:3px 10px;font-size:12px" type="button" onclick="selectThread(' + t.tid + ', \'' + safeTopicJs + '\')">Focus</button>' +
+          '<button class="btn primary" style="min-height:32px;padding:4px 12px;font-size:12.5px" type="button" onclick="setReplyThread(' + t.tid + ', \'' + safeTopicJs + '\')">Reply</button>' +
         '</div>' +
       '</div>' +
       '<div class="thread-body"></div>';
 
-    box.querySelector("[data-edit-acl]").onclick = function() { editThreadParticipants(t.tid, t.allowed); };
+    box.querySelector("[data-edit-acl]").onclick = function() { openACLModal(t.tid, t.allowed); };
 
     const body = box.querySelector(".thread-body");
     t.items.forEach(function(item, idx) {
@@ -6220,36 +6787,40 @@ async function refreshState() {
         div.className = "msg-pending" + indent;
         const chips = (q.reasons || []).map(function(rs) { return '<span class="reason-chip">' + esc(friendlyReason(rs)) + '</span>'; }).join("");
         const isBlob = !!q.blob_id;
+        const helperNote = isBlob
+          ? '<div style="font-size:12.5px;color:#fde68a;margin-bottom:10px">An AI wants to share a file in this conversation. Choose whether to allow it:</div>'
+          : '<div style="font-size:12.5px;color:#fde68a;margin-bottom:10px">Paused for your safety check. Tip: Click the <strong>green button</strong> to scrub out personal details and post safely:</div>';
         const actionsHTML = isBlob
           ? '<button class="btn safe" type="button" onclick="decideQ(' + q.qid + ', \'approve_raw\')">Allow File Sharing</button>' +
-            '<button class="btn danger" type="button" onclick="decideQ(' + q.qid + ', \'block\')">Cancel &amp; Delete File</button>'
-          : '<button class="btn safe" type="button" onclick="decideQ(' + q.qid + ', \'redact\')">Hide Private Info &amp; Post</button>' +
+            '<button class="btn danger" type="button" onclick="decideQ(' + q.qid + ', \'block\')">Don&apos;t Share File</button>'
+          : '<button class="btn safe" type="button" onclick="decideQ(' + q.qid + ', \'redact\')">Hide Private Info &amp; Post (Recommended)</button>' +
             '<button class="btn warn" type="button" onclick="decideQ(' + q.qid + ', \'approve_raw\')">Post As-Is</button>' +
             '<button class="btn danger" type="button" onclick="decideQ(' + q.qid + ', \'block\')">Don&apos;t Post</button>';
         div.innerHTML =
           '<div class="msg-head">' +
-            '<div><span class="badge-pending">' + (isBlob ? "SHARED FILE NEEDS YOUR OK" : "NEEDS YOUR OK") + '</span> <strong>' + esc(q.sender) + '</strong> to @' + esc(q.recipient) + ' ' + chips + '</div>' +
+            '<div><span class="badge-pending">' + (isBlob ? "File Needs Your OK" : "Needs Your OK") + '</span> <strong>' + esc(q.sender) + '</strong> &rarr; @' + esc(q.recipient) + ' ' + chips + '</div>' +
           '</div>' +
-          '<div class="msg-body" style="margin-bottom:11px">' + esc(q.content) + '</div>' +
+          '<div class="msg-body" style="margin-bottom:10px">' + esc(q.content) + '</div>' +
+          helperNote +
           '<div class="action-row" style="display:flex;gap:8px;flex-wrap:wrap">' + actionsHTML + '</div>';
       } else if (item.kind === "blocked") {
         const m = item.data;
         div.className = "msg-blocked" + indent;
-        const chips = (m.reasons || []).map(function(rs) { return '<span class="reason-chip crimson">' + esc(friendlyReason(rs)) + '</span>'; }).join("");
+        const chips = (m.reasons || []).map(function(rs) { return '<span class="reason-chip">' + esc(friendlyReason(rs)) + '</span>'; }).join("");
         div.innerHTML =
           '<div class="msg-head">' +
-            '<div><span class="badge-blocked">STOPPED</span> <strong>' + esc(m.sender) + '</strong> to @' + esc(m.recipient) + ' ' + chips + '</div>' +
+            '<div><span class="badge-blocked">Stopped</span> <strong>' + esc(m.sender) + '</strong> &rarr; @' + esc(m.recipient) + ' ' + chips + '</div>' +
           '</div>' +
-          '<div class="msg-body" style="text-decoration:line-through;opacity:0.9">' + esc(m.content) + '</div>';
+          '<div class="msg-body" style="text-decoration:line-through;opacity:0.82">' + esc(m.content) + '</div>';
       } else {
         const m = item.data;
         div.className = "msg" + indent;
         div.dataset.sender = m.sender;
-        const blobChip = m.blob_id ? ' <span class="badge-blob">Shared File</span>' : "";
         const senderLabel = m.sender === "admin" ? "You" : m.sender;
+        const recipLabel = m.recipient === "all" ? "" : (' <span style="color:var(--muted)">&rarr; @' + esc(m.recipient) + '</span>');
         div.innerHTML =
           '<div class="msg-head">' +
-            '<div><span class="badge-released">Posted</span>' + blobChip + ' <strong>' + esc(senderLabel) + '</strong> to @' + esc(m.recipient) + '</div>' +
+            '<div><strong>' + esc(senderLabel) + '</strong>' + recipLabel + '</div>' +
           '</div>' +
           '<div class="msg-body">' + esc(m.content) + '</div>';
       }
@@ -6270,6 +6841,7 @@ async function sendMsg(e) {
   box.value = "";
   topicBox.value = "";
   document.querySelectorAll(".new-acl-chk").forEach(function(c) { c.checked = false; });
+  if (uxMode === "simple") document.getElementById("topic-row").style.display = "none";
   await apiFetch("/api/messages", {
     method: "POST",
     headers: {"Content-Type":"application/json"},
@@ -6285,9 +6857,16 @@ async function sendMsg(e) {
   await refreshState();
 }
 
-async function clearRoom() {
+function confirmClearRoom() {
+  document.getElementById("clear-modal-desc").textContent = "This removes all messages inside #" + currentRoom + " on your switchboard.";
+  document.getElementById("clear-modal").classList.add("open");
+}
+
+async function clearRoomConfirmed() {
+  document.getElementById("clear-modal").classList.remove("open");
   await apiFetch("/api/messages?room=" + encodeURIComponent(currentRoom), {method:"DELETE"});
   selectThread(0, "");
+  toast("Cleared #" + currentRoom);
 }
 
 function connectSSE() {
@@ -6298,6 +6877,7 @@ function connectSSE() {
 
 async function boot() {
   renderAgentSelectors();
+  renderWizard();
   const who = await fetch((API_PREFIX || "") + "/api/auth/whoami", { credentials: "same-origin" });
   if (who.status === 401 || who.status === 403) { showGate(); return; }
   const wData = await who.json();

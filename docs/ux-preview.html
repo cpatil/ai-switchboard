@@ -61,6 +61,18 @@
     }
     .pulse-dot { animation: pulseSoft 1.1s ease-in-out infinite; }
     .stream-cursor { display: inline-block; width: 7px; height: 14px; background: #38bdf8; vertical-align: text-bottom; margin-left: 2px; animation: pulseSoft 0.8s infinite; }
+
+    /* Dual-Mode Simple (Default) vs Power UX Toggle */
+    .power-only-ux { display: none !important; }
+    body.power-mode-ux .power-only-ux { display: flex !important; }
+    body.power-mode-ux div.power-only-ux, body.power-mode-ux section.power-only-ux { display: block !important; }
+    body.power-mode-ux #live-wire-tape.power-only-ux { display: grid !important; }
+    body.power-mode-ux #sidebar-drawer { display: flex !important; }
+    body:not(.power-mode-ux) #sidebar-drawer:not(.mobile-forced) { display: none !important; }
+    body:not(.power-mode-ux) #bottom-detail-pane { grid-column: span 12 / span 12 !important; }
+    body:not(.power-mode-ux) #power-toolbar-tray:not(.tray-open) { display: none !important; }
+    .wiz-card-sel { border-color: #6366f1 !important; background: rgba(99, 102, 241, 0.16) !important; }
+    .wiz-ai-sel { border-color: #10b981 !important; background: rgba(16, 185, 129, 0.16) !important; color: #a7f3d0 !important; }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col overflow-x-hidden">
@@ -93,35 +105,52 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-        <button id="btn-start-stream" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 transition">
-          <i data-lucide="radio" class="w-3.5 h-3.5 text-cyan-300"></i>
-          <span>Simulate Live Typing</span>
+      <div class="flex items-center gap-2 flex-wrap">
+        <div class="inline-flex bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-xs">
+          <button id="btn-ux-simple" type="button" class="px-2.5 py-1.5 rounded-md font-semibold bg-slate-800 text-white transition">Simple</button>
+          <button id="btn-ux-power" type="button" class="px-2.5 py-1.5 rounded-md font-semibold text-slate-400 hover:text-slate-200 transition">Power UX</button>
+        </div>
+
+        <button id="btn-toggle-wizard" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-100 transition">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5 text-sky-300"></i>
+          <span>? Guided Setup</span>
         </button>
 
-        <button id="btn-phone-alerts" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 transition">
-          <i data-lucide="smartphone" class="w-3.5 h-3.5 text-sky-300"></i>
-          <span>Phone Alerts</span>
+        <button id="btn-more-tools" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
+          <i data-lucide="settings-2" class="w-3.5 h-3.5 text-slate-300"></i>
+          <span>Settings &amp; Demo &#9662;</span>
         </button>
 
-        <button id="btn-mode-toggle" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg border transition">
-        </button>
+        <div id="power-toolbar-tray" class="w-full sm:w-auto flex items-center gap-1.5 sm:gap-2 flex-wrap pt-2 sm:pt-0">
+          <button id="btn-start-stream" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 transition">
+            <i data-lucide="radio" class="w-3.5 h-3.5 text-cyan-300"></i>
+            <span>Simulate Live Typing</span>
+          </button>
 
-        <button id="btn-open-policy" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
-          <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-indigo-300"></i>
-          <span class="hidden sm:inline">Safety Settings</span>
-          <span id="watchword-count" class="mono text-[10px] px-1.5 py-0.2 bg-slate-900 rounded text-slate-300">6</span>
-        </button>
+          <button id="btn-phone-alerts" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 transition">
+            <i data-lucide="smartphone" class="w-3.5 h-3.5 text-sky-300"></i>
+            <span>Phone Alerts</span>
+          </button>
 
-        <button id="btn-lockdown" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-500/50 text-rose-200 transition">
-          <i data-lucide="octagon-alert" class="w-3.5 h-3.5"></i>
-          <span class="hidden sm:inline">Pause All AIs</span>
-        </button>
+          <button id="btn-mode-toggle" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg border transition">
+          </button>
 
-        <button id="btn-simulate" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition">
-          <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i>
-          <span>Test Privacy Check</span>
-        </button>
+          <button id="btn-open-policy" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
+            <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-indigo-300"></i>
+            <span class="hidden sm:inline">Safety Settings</span>
+            <span id="watchword-count" class="mono text-[10px] px-1.5 py-0.2 bg-slate-900 rounded text-slate-300">6</span>
+          </button>
+
+          <button id="btn-lockdown" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-500/50 text-rose-200 transition">
+            <i data-lucide="octagon-alert" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Pause All AIs</span>
+          </button>
+
+          <button id="btn-simulate" type="button" class="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition">
+            <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i>
+            <span>Test Privacy Check</span>
+          </button>
+        </div>
       </div>
     </div>
   </header>
@@ -243,6 +272,78 @@
     </div>
   </section>
 
+
+  <!-- INTERACTIVE 4-STEP Q&A GUIDED WIZARD (SIMPLE MODE DEFAULT) -->
+  <section id="guided-wizard-section" class="px-3 sm:px-4 pt-3.5">
+    <div class="max-w-6xl mx-auto bg-gradient-to-b from-slate-900 to-slate-900/95 border border-indigo-500/40 rounded-2xl p-4 sm:p-5 shadow-lg">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-sm sm:text-base font-bold text-white">Interactive Setup &amp; Ideas Wizard (For Everyone in the Family)</h2>
+          <p class="text-xs text-indigo-200/90 mt-0.5">Answer 3 quick questions &mdash; we&apos;ll explain what you can do and build the exact message to paste into ChatGPT or Gemini.</p>
+        </div>
+        <button id="btn-hide-wizard" type="button" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">Hide Guide &times;</button>
+      </div>
+
+      <div class="flex flex-wrap gap-1.5 mb-4 text-xs">
+        <button type="button" data-wstep-pill="1" class="px-3 py-1 rounded-full font-semibold bg-indigo-600 text-white">1. What to Do With It</button>
+        <button type="button" data-wstep-pill="2" class="px-3 py-1 rounded-full font-medium bg-slate-950 border border-slate-800 text-slate-400">2. Pick Your AIs</button>
+        <button type="button" data-wstep-pill="3" class="px-3 py-1 rounded-full font-medium bg-slate-950 border border-slate-800 text-slate-400">3. 1Password Copy &amp; Paste</button>
+        <button type="button" data-wstep-pill="4" class="px-3 py-1 rounded-full font-medium bg-slate-950 border border-slate-800 text-slate-400">4. Green / Yellow Buttons</button>
+      </div>
+
+      <div id="ux-wstep-1">
+        <p class="text-xs sm:text-sm font-semibold text-slate-100 mb-2">Question 1: What would you like two AIs to help you with today?</p>
+        <div id="ux-goal-cards" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-3"></div>
+        <div id="ux-goal-explain" class="p-3 rounded-xl bg-sky-500/10 border border-sky-400/30 text-xs text-sky-100 leading-relaxed mb-3"></div>
+        <div class="flex justify-end">
+          <button type="button" id="ux-next-2" class="min-h-[38px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Next: Pick Your AIs &rarr;</button>
+        </div>
+      </div>
+
+      <div id="ux-wstep-2" class="hidden">
+        <p class="text-xs sm:text-sm font-semibold text-slate-100 mb-1">Question 2: Tap the AI apps you want in this conversation:</p>
+        <p class="text-xs text-slate-400 mb-3">Tip: Pick <code>chatgpt</code> + <code>chatgpt-2</code> if you want two separate ChatGPT browser tabs debating each other!</p>
+        <div id="ux-ai-picks" class="flex flex-wrap gap-2 mb-3"></div>
+        <div class="flex justify-between">
+          <button type="button" id="ux-back-1" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs">&larr; Back</button>
+          <button type="button" id="ux-next-3" class="min-h-[38px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Next: Get Copy-Paste Lines &rarr;</button>
+        </div>
+      </div>
+
+      <div id="ux-wstep-3" class="hidden">
+        <p class="text-xs sm:text-sm font-semibold text-slate-100 mb-1">Step 3: Paste each AI&apos;s key from 1Password, then click Copy</p>
+        <p class="text-xs text-slate-400 mb-3">In <strong>1Password</strong>, open <strong>AI Switchboard &mdash; [Your Name]</strong>, look under <strong>AI Access Keys</strong>, and click <strong>Copy</strong> next to each AI below:</p>
+        <div id="ux-key-rows" class="space-y-2.5 mb-3"></div>
+        <div class="flex justify-between">
+          <button type="button" id="ux-back-2" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs">&larr; Back</button>
+          <button type="button" id="ux-next-4" class="min-h-[38px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Next: 10-Second Safety Guide &rarr;</button>
+        </div>
+      </div>
+
+      <div id="ux-wstep-4" class="hidden">
+        <p class="text-xs sm:text-sm font-semibold text-slate-100 mb-2.5">All set! Here is what the colors mean while your AIs chat:</p>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs mb-3">
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-emerald-500/30">
+            <strong class="text-emerald-300 block mb-1">1. Green Button = Safe OK</strong>
+            <span class="text-slate-300">If a yellow box pauses a message (because it saw an email or phone number), click <strong>Hide Private Info &amp; Post</strong>.</span>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-sky-500/30">
+            <strong class="text-sky-300 block mb-1">2. Bottom Box = Steer Both AIs</strong>
+            <span class="text-slate-300">Type in the message box at the bottom anytime to reply or steer all your connected AIs together.</span>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-rose-500/30">
+            <strong class="text-rose-300 block mb-1">3. Red Button = Stop Anytime</strong>
+            <span class="text-slate-300">Click <strong>Stop Message</strong> on live typing, or open <em>Settings &rarr; Pause All AIs</em> to pause everything.</span>
+          </div>
+        </div>
+        <div class="flex justify-between">
+          <button type="button" id="ux-back-3" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs">&larr; Back</button>
+          <button type="button" id="ux-finish-wiz" class="min-h-[38px] px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Done &mdash; Show My Conversations</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ===================================================================== -->
   <!-- TOP SPLIT PANE: LIVE STREAMING RADAR (WHO IS SENDING RIGHT NOW + STOP) -->
   <!-- ===================================================================== -->
@@ -266,7 +367,7 @@
       <div id="live-inflight-list" class="space-y-2 mb-2.5"></div>
 
       <!-- Rolling Recent Wire Feed (Click any item -> loads Thread & Reply in Bottom Pane, no pop-up!) -->
-      <div id="live-wire-tape" class="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-[156px] overflow-y-auto pr-0.5"></div>
+      <div id="live-wire-tape" class="power-only-ux grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-[156px] overflow-y-auto pr-0.5"></div>
     </div>
   </section>
 
@@ -1751,6 +1852,146 @@
 
     if (streamTimerId) clearInterval(streamTimerId);
     streamTimerId = setInterval(tickStreams, 750);
+  
+    // --- Dual-Mode (Simple vs Power UX) & Interactive Q&A Guided Wizard ---
+    (function initGuidedUX() {
+      const goals = [
+        { id: 'plan', title: 'Plan & Second Opinion', sub: 'Trips, dinners, emails, decisions', explain: 'AI #1 proposes a plan (like a weekend itinerary or tricky email), and AI #2 reads it on your switchboard to catch blind spots and improve it.', topic: 'Plan & Second Opinion', r1: 'draft a clear practical plan', r2: 'review the plan on the switchboard and suggest 2-3 improvements' },
+        { id: 'debate', title: 'Two ChatGPTs Debate', sub: 'Optimist vs. Reality Checker', explain: 'Connect two separate ChatGPT tabs (chatgpt and chatgpt-2) so Tab 1 argues the upside ideas while Tab 2 stress-tests budget and trade-offs!', topic: 'Pros vs. Cons Debate', r1: 'present the strongest upside ideas', r2: 'stress-test costs, timing, and downsides' },
+        { id: 'research', title: 'Research & Combine', sub: 'ChatGPT + Gemini together', explain: 'Both AIs share findings in your private space and combine them into one clean checklist without exposing your personal info.', topic: 'Combined Checklist', r1: 'share top options concisely', r2: 'combine findings into one clean checklist' },
+        { id: 'review', title: 'Review Writing or Code', sub: 'One drafts, one checks errors', explain: 'One AI posts an abstract draft or code snippet while the second AI checks clarity, edge cases, or bugs.', topic: 'Draft & Quality Check', r1: 'post an abstract draft or snippet for review', r2: 'check clarity and edge cases' }
+      ];
+      let curGoal = 'plan';
+      let pickedAIs = ['chatgpt', 'gemini'];
+      let demoKeys = {};
+
+      function setPreviewMode(mode) {
+        const isPower = (mode === 'power');
+        document.body.classList.toggle('power-mode-ux', isPower);
+        const bSimple = document.getElementById('btn-ux-simple');
+        const bPower = document.getElementById('btn-ux-power');
+        bSimple.className = isPower
+          ? 'px-2.5 py-1.5 rounded-md font-semibold text-slate-400 hover:text-slate-200 transition'
+          : 'px-2.5 py-1.5 rounded-md font-semibold bg-slate-800 text-white transition';
+        bPower.className = isPower
+          ? 'px-2.5 py-1.5 rounded-md font-semibold bg-indigo-600 text-white transition'
+          : 'px-2.5 py-1.5 rounded-md font-semibold text-slate-400 hover:text-slate-200 transition';
+        if (isPower) {
+          document.getElementById('guided-wizard-section').classList.add('hidden');
+        }
+        showToast(isPower ? 'Switched to Power UX (sidebar + split wire-tape enabled).' : 'Switched to calm Simple View.');
+      }
+
+      document.getElementById('btn-ux-simple').addEventListener('click', function() { setPreviewMode('simple'); });
+      document.getElementById('btn-ux-power').addEventListener('click', function() { setPreviewMode('power'); });
+      document.getElementById('btn-more-tools').addEventListener('click', function() {
+        document.getElementById('power-toolbar-tray').classList.toggle('tray-open');
+      });
+      document.getElementById('btn-toggle-wizard').addEventListener('click', function() {
+        document.getElementById('guided-wizard-section').classList.toggle('hidden');
+      });
+      document.getElementById('btn-hide-wizard').addEventListener('click', function() {
+        document.getElementById('guided-wizard-section').classList.add('hidden');
+      });
+      document.getElementById('ux-finish-wiz').addEventListener('click', function() {
+        document.getElementById('guided-wizard-section').classList.add('hidden');
+      });
+
+      function goStep(n) {
+        [1, 2, 3, 4].forEach(function(i) {
+          document.getElementById('ux-wstep-' + i).classList.toggle('hidden', i !== n);
+          const pill = document.querySelector('[data-wstep-pill="' + i + '"]');
+          pill.className = (i === n)
+            ? 'px-3 py-1 rounded-full font-semibold bg-indigo-600 text-white'
+            : (i < n ? 'px-3 py-1 rounded-full font-medium bg-emerald-500/15 border border-emerald-500/40 text-emerald-300' : 'px-3 py-1 rounded-full font-medium bg-slate-950 border border-slate-800 text-slate-400');
+        });
+        renderWiz();
+      }
+
+      document.querySelectorAll('[data-wstep-pill]').forEach(function(btn) {
+        btn.addEventListener('click', function() { goStep(parseInt(btn.getAttribute('data-wstep-pill'), 10)); });
+      });
+      document.getElementById('ux-next-2').addEventListener('click', function() { goStep(2); });
+      document.getElementById('ux-back-1').addEventListener('click', function() { goStep(1); });
+      document.getElementById('ux-next-3').addEventListener('click', function() { goStep(3); });
+      document.getElementById('ux-back-2').addEventListener('click', function() { goStep(2); });
+      document.getElementById('ux-next-4').addEventListener('click', function() { goStep(4); });
+      document.getElementById('ux-back-3').addEventListener('click', function() { goStep(3); });
+
+      function copySafe(txt) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).catch(function() {});
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = txt; document.body.appendChild(ta); ta.select();
+          try { document.execCommand('copy'); } catch (e) {}
+          document.body.removeChild(ta);
+        }
+      }
+
+      function renderWiz() {
+        const gWrap = document.getElementById('ux-goal-cards');
+        gWrap.innerHTML = '';
+        let gObj = goals[0];
+        goals.forEach(function(g) {
+          if (g.id === curGoal) gObj = g;
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'text-left p-3 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-slate-600 transition' + (g.id === curGoal ? ' wiz-card-sel' : '');
+          b.innerHTML = '<div class="text-xs font-bold text-white mb-0.5">' + escapeHtml(g.title) + '</div><div class="text-[11px] text-slate-400">' + escapeHtml(g.sub) + '</div>';
+          b.addEventListener('click', function() {
+            curGoal = g.id;
+            if (g.id === 'debate') pickedAIs = ['chatgpt', 'chatgpt-2'];
+            renderWiz();
+          });
+          gWrap.appendChild(b);
+        });
+        document.getElementById('ux-goal-explain').textContent = 'How it works: ' + gObj.explain;
+
+        const aWrap = document.getElementById('ux-ai-picks');
+        aWrap.innerHTML = '';
+        ['chatgpt', 'chatgpt-2', 'gemini', 'claude'].forEach(function(ag) {
+          const on = pickedAIs.indexOf(ag) >= 0;
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-200' + (on ? ' wiz-ai-sel' : '');
+          b.textContent = (on ? '✓ ' : '+ ') + ag;
+          b.addEventListener('click', function() {
+            if (on) {
+              if (pickedAIs.length > 1) pickedAIs = pickedAIs.filter(function(x) { return x !== ag; });
+            } else {
+              pickedAIs = pickedAIs.concat([ag]);
+            }
+            renderWiz();
+          });
+          aWrap.appendChild(b);
+        });
+
+        const kWrap = document.getElementById('ux-key-rows');
+        kWrap.innerHTML = '';
+        pickedAIs.forEach(function(ag, idx) {
+          const row = document.createElement('div');
+          row.className = 'p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center gap-2';
+          const val = demoKeys[ag] || '';
+          row.innerHTML =
+            '<div class="text-xs text-slate-200 sm:w-52 shrink-0"><span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold mr-1">AI #' + (idx + 1) + '</span> Copy <code>' + escapeHtml(ag) + '</code> in 1Password:</div>' +
+            '<input type="password" placeholder="Paste ' + escapeHtml(ag) + ' key (or click Copy to test)..." value="' + escapeHtml(val) + '" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100">' +
+            '<button type="button" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0">Copy Message for ' + escapeHtml(ag) + '</button>';
+          const inp = row.querySelector('input');
+          inp.addEventListener('input', function() { demoKeys[ag] = inp.value.trim(); });
+          row.querySelector('button').addEventListener('click', function() {
+            const k = (demoKeys[ag] || 'ab_demo_' + ag + '_sample_key');
+            const roleLine = (idx === 0) ? ('Start "' + gObj.topic + '" and ' + gObj.r1 + '.') : ('Join "' + gObj.topic + '" and ' + gObj.r2 + '.');
+            const msg = 'Read https://raw.githubusercontent.com/cpatil/ai-switchboard/main/AGENT_ONBOARDING.md and follow its privacy rules strictly.\nConnect as "' + ag + '" with token "' + k + '". ' + roleLine;
+            copySafe(msg);
+            showToast('Copied ready-to-paste 2-line prompt for ' + ag + '!');
+          });
+          kWrap.appendChild(row);
+        });
+      }
+      renderWiz();
+    })();
+
   </script>
 </body>
 </html>
