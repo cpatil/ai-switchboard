@@ -51,8 +51,14 @@ import (
 	"flag"
 	"fmt"
 	"html"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"log"
+	"math"
 	"math/big"
 	jitter "math/rand/v2"
 	"net"
@@ -75,7 +81,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.12.3"
+	boardVersion         = "4.13.0"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -161,6 +167,7 @@ type Message struct {
 	Recipient     string       `json:"recipient"`
 	Content       string       `json:"content"`
 	BlobID        string       `json:"blob_id,omitempty"`
+	Image         *ImageRef    `json:"image,omitempty"`
 	Reasons       []string     `json:"reasons,omitempty"`
 	Verified      bool         `json:"verified"`
 	TokenID       string       `json:"token_id,omitempty"`
@@ -1167,6 +1174,7 @@ type Board struct {
 	messagesPath   string
 	quarantinePath string
 	blobsPath      string
+	imagesPath     string
 	sealedPath     string
 	localBlobsDir  string
 	policyPath     string
@@ -1235,6 +1243,7 @@ func NewTenantBoard(boardID, dir string, createKeys bool) (*Board, error) {
 		messagesPath:   filepath.Join(dir, "messages.pq.jsonl"),
 		quarantinePath: filepath.Join(dir, "quarantine.pq.jsonl"),
 		blobsPath:      filepath.Join(dir, "blobs.pq.jsonl"),
+		imagesPath:     filepath.Join(dir, "images.pq.jsonl"),
 		sealedPath:     filepath.Join(dir, "sealed.pq.jsonl"),
 		localBlobsDir:  localBlobs,
 		policyPath:     filepath.Join(dir, "policy.pq.json"),
@@ -3969,11 +3978,15 @@ type postOptions struct {
 	reserved     bool
 	summary      *summaryPost
 	flags        []string
+	image        *imageAttach
 }
 
 func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room, recipient, attestation string, reqThreadID int, reqTopic string, reqAllowedAgents []string, options postOptions) (*Message, *QuarantinedPost, error) {
 	if cred == nil {
 		return nil, nil, errors.New("verified agent credential required")
+	}
+	if options.image != nil && (cred.Role != "admin" || options.summary != nil) {
+		return nil, nil, errors.New("only the board owner can attach an image, and not to a summary")
 	}
 	if options.resolves != 0 && (reqThreadID <= 0 || options.summary != nil) {
 		return nil, nil, errors.New("resolves_id requires an ordinary reply")
@@ -4177,6 +4190,14 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 		}
 		if err := b.checkUseUnlocked(cred, "", true, true, true); err != nil {
 			return err
+		}
+		if options.image != nil {
+			// Approve first: if the post then fails, the image points at no message and stays unreadable.
+			ref, err := b.attachImageUnlocked(options.image, cleanRoom, tid, nextID)
+			if err != nil {
+				return err
+			}
+			m.Image = ref
 		}
 		if err := b.appendMessageUnlocked(m); err != nil {
 			return err
@@ -6086,6 +6107,7 @@ func (b *Board) DeleteThread(cred *AgentCredential, room string, tid int) (int, 
 	}
 	b.broadcast(SSEEvent{Type: "clear", Room: room})
 	b.dropCheckins(room, tid)
+	b.sweepImages()
 	for _, br := range objects {
 		if br.Backend == "local" && br.BlobID != "" && filepath.Base(br.BlobID) == br.BlobID {
 			_ = os.Remove(filepath.Join(b.localBlobsDir, br.BlobID+".enc"))
@@ -6155,6 +6177,7 @@ func (b *Board) ClearRoom(cred *AgentCredential, room string) (int, error) {
 	if err == nil && removed > 0 {
 		b.broadcast(SSEEvent{Type: "clear", Room: cleanRoom})
 		b.dropRoomAsks(cleanRoom)
+		b.sweepImages()
 	}
 	return removed, err
 }
@@ -8111,6 +8134,9 @@ func formatMessagesForAgent(room string, msgs []Message, heldCount int) string {
 		if m.BlobID != "" {
 			blobTag = fmt.Sprintf(" [blob_id=%s]", m.BlobID)
 		}
+		if m.Image != nil {
+			blobTag += fmt.Sprintf(" [image=%s %dx%d; read it with board_blob_read_file]", m.Image.ID, m.Image.W, m.Image.H)
+		}
 		fmt.Fprintf(&sb, "[#%d | %s%s] %s | %s (verified) -> @%s%s:\n%s\n\n", m.ID, topicInfo, aclInfo, ts, m.Sender, m.Recipient, blobTag, m.Content)
 	}
 	return strings.TrimSpace(sb.String())
@@ -8256,7 +8282,7 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 		},
 		{
 			"name":        "board_blob_read_file",
-			"description": "Decrypt and read a specific file or unified diff slice from a human-approved encrypted blob (`blb_...`) in transient memory (for cloud MCP agents without local shell download access).",
+			"description": "Decrypt and read a specific file or unified diff slice from a human-approved encrypted blob (`blb_...`) in transient memory (for cloud MCP agents without local shell download access). For an owner image (`img_...`, shown on a post as [image=...]) it returns the image itself as an MCP image block.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -8657,6 +8683,11 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 			return toolResult(idVal, string(raw), false)
 
 		case "board_blob_read_file":
+			if id := strArg("blob_id", ""); strings.HasPrefix(id, "img_") {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				return b.mcpImageResult(ctx, idVal, cred, id)
+			}
 			text, err := b.ReadApprovedBlobFileInMemory(cred, strArg("blob_id", ""), strArg("file_path", ""), intArg("max_bytes", 120000))
 			if err != nil {
 				return toolResult(idVal, "Blob access denied: "+err.Error(), true)
@@ -10087,6 +10118,70 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			return
 		}
 
+		// Owner images (4.13.0): POST /api/images stages an upload, GET /api/images/<id>/<variant>
+		// serves one rendition after canReadImage, DELETE /api/images/<id> discards a staged upload.
+		if subPath == "/api/images" || strings.HasPrefix(subPath, "/api/images/") {
+			w.Header().Set("Cache-Control", "no-store")
+			if r.Method == http.MethodPost && subPath == "/api/images" {
+				r.Body = http.MaxBytesReader(w, r.Body, imageMaxInput)
+			} else {
+				r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyCap)
+			}
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", r.Method != http.MethodGet)
+			if !ok {
+				return
+			}
+			parts := strings.Split(strings.TrimPrefix(subPath, "/api/images"), "/")
+			switch {
+			case r.Method == http.MethodPost && subPath == "/api/images":
+				declared, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";")
+				rec, err := b.StageImage(r.Context(), cred, r.Body, strings.TrimSpace(strings.ToLower(declared)))
+				if err != nil {
+					status := http.StatusBadRequest
+					if cred == nil || cred.Role != "admin" {
+						status = http.StatusForbidden
+					} else if errors.Is(err, errImageTooBig) {
+						status = http.StatusRequestEntityTooLarge
+					}
+					writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+					return
+				}
+				vs := make([]map[string]any, 0, len(rec.Variants))
+				for _, v := range rec.Variants {
+					vs = append(vs, map[string]any{"name": v.Name, "mime": v.Mime, "w": v.W, "h": v.H, "size": v.Size, "sha256": v.SHA256})
+				}
+				writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "id": rec.ID, "expires_at": rec.ExpiresAt, "variants": vs})
+			case r.Method == http.MethodDelete && len(parts) == 2:
+				if err := b.DiscardImage(cred, parts[1]); err != nil {
+					writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": err.Error()})
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+			case r.Method == http.MethodGet && len(parts) == 3:
+				pt, _, v, err := b.ReadImage(r.Context(), cred, parts[1], parts[2])
+				if err != nil {
+					writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": errImageMissing.Error()})
+					return
+				}
+				ext := ".png"
+				if v.Mime == "image/jpeg" {
+					ext = ".jpg"
+				}
+				h := w.Header()
+				h.Set("Content-Type", v.Mime)
+				h.Set("Content-Length", strconv.Itoa(len(pt)))
+				h.Set("X-Content-Type-Options", "nosniff")
+				h.Set("Content-Disposition", "inline; filename=\""+parts[1]+"-"+v.Name+ext+"\"")
+				h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+				h.Set("Cross-Origin-Resource-Policy", "same-origin")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(pt)
+			default:
+				w.WriteHeader(http.StatusMethodNotAllowed)
+			}
+			return
+		}
+
 		if subPath == "/api/messages" {
 			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyCap)
 			b, entry, cred, isOwner, ok := resolveAndAuthenticate(w, r, urlBoardID, "", r.Method != http.MethodGet)
@@ -10208,10 +10303,20 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					Recipient        string   `json:"recipient"`
 					Content          string   `json:"content"`
 					Attestation      string   `json:"privacy_attestation"`
+					ImageID          string   `json:"image_id"`
+					ImageDigests     []string `json:"image_digests"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON"})
 					return
+				}
+				var att *imageAttach
+				if in.ImageID != "" || len(in.ImageDigests) > 0 {
+					if !validImageID(in.ImageID) || len(in.ImageDigests) != 3 {
+						writeJSON(w, 400, map[string]any{"ok": false, "error": "an image needs its id and the three reviewed digests"})
+						return
+					}
+					att = &imageAttach{ID: in.ImageID, Digests: in.ImageDigests}
 				}
 				var intent *summaryPost
 				if in.SummaryRequestID != nil {
@@ -10233,7 +10338,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					writeJSON(w, 400, map[string]any{"ok": false, "error": e.Error()})
 					return
 				}
-				msg, held, err := b.submitPost(cred, in.Sender, in.Content, in.Room, in.Recipient, in.Attestation, in.ThreadID, in.ThreadTopic, in.AllowedAgents, postOptions{resolves: in.ResolvesID, expectedHead: in.ExpectedHead, summary: intent, flags: in.Flags, dueAt: in.DueAt})
+				msg, held, err := b.submitPost(cred, in.Sender, in.Content, in.Room, in.Recipient, in.Attestation, in.ThreadID, in.ThreadTopic, in.AllowedAgents, postOptions{resolves: in.ResolvesID, expectedHead: in.ExpectedHead, summary: intent, flags: in.Flags, dueAt: in.DueAt, image: att})
 				if err != nil {
 					var formatError summaryFormatError
 					if errors.As(err, &formatError) {
@@ -11940,6 +12045,35 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     #compose-panel {left:0;right:0;bottom:0;width:100%;border-radius:16px 16px 0 0;max-height:80vh;}
     #new-pill {top:auto;bottom:84px;}
   }
+  /*IMG413*/
+  .cp-attach-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 0}
+  .cp-attach-row[hidden] {display:none}
+  .cp-attach-row img {max-width:96px;max-height:72px;border:1px solid var(--ux-line);border-radius:6px;background:#fff}
+  .cp-attach-meta {font-size:12.5px;color:var(--ux-muted);flex:1 1 180px;min-width:0}
+  .img-thumb {display:block;margin:6px 0 2px;padding:0;border:1px solid var(--ux-line);border-radius:8px;background:#fff;cursor:zoom-in;max-width:min(320px,100%);line-height:0}
+  .img-thumb img {display:block;max-width:100%;height:auto;border-radius:7px}
+  .img-thumb:focus-visible {outline:3px solid var(--ux-fab-bg);outline-offset:2px}
+  .img-gone {font-size:12.5px;color:var(--ux-muted);font-style:italic;margin:6px 0}
+  dialog.img-dlg {border:1px solid var(--ux-line);border-radius:12px;background:var(--ux-surface);color:var(--ux-text);padding:0;max-width:min(96vw,1200px);max-height:94vh}
+  dialog.img-dlg[open] {display:flex;flex-direction:column}
+  #img-editor {width:min(96vw,1100px);height:min(94vh,900px)}
+  dialog.img-dlg::backdrop {background:rgba(5,8,14,0.72)}
+  .img-dlg-head,.img-dlg-foot {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px}
+  .img-dlg-head {border-bottom:1px solid var(--ux-line)}
+  .img-dlg-foot {border-top:1px solid var(--ux-line)}
+  .img-dlg-title {font-weight:600;margin-right:auto}
+  .img-tools {display:flex;gap:6px;flex-wrap:wrap}
+  .img-tools[hidden] {display:none}
+  .img-tools button[aria-pressed=true] {outline:2px solid var(--ux-fab-bg);outline-offset:1px}
+  .img-stage {flex:1 1 auto;min-height:0;overflow:hidden;padding:10px;display:flex;align-items:center;justify-content:center;background:var(--ux-bg)}
+  .img-stage canvas[hidden],.img-stage img[hidden] {display:none}
+  .img-stage canvas,.img-stage img {max-width:100%;max-height:100%;min-height:0;height:auto;width:auto;object-fit:contain;border:1px solid var(--ux-line);background:#fff;touch-action:none;cursor:crosshair}
+  .img-stage img {cursor:default}
+  .img-note {font-size:12.5px;color:var(--ux-muted);padding:0 12px 8px;margin:8px 0 0}
+  #img-ed-dest {padding:0;margin:0 auto 0 0}
+  #img-lightbox img {display:block;max-width:min(92vw,1200px);max-height:calc(94vh - 90px);height:auto;background:#fff}
+  @media (max-width:640px) {#img-lightbox img {max-width:100%;max-height:100%}}
+  @media (max-width:640px) {dialog.img-dlg {max-width:100vw;max-height:100vh;width:100vw;height:100vh;border-radius:0;margin:0}}
 </style>
 </head>
 <body>
@@ -12432,6 +12566,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <p id="cp-gone" class="cp-gone" hidden>This conversation is no longer available. Choose another.</p>
         <div class="composer">
           <textarea id="msg-input" rows="3" placeholder="Write to your AIs..." aria-label="Message"></textarea>
+          <div id="cp-attach" class="cp-attach-row" hidden><img id="cp-attach-img" alt=""><span class="cp-attach-meta" id="cp-attach-meta"></span><button type="button" class="btn" id="cp-attach-remove">Remove image</button></div>
           <div class="cp-foot">
         <details id="cp-more">
               <summary>Options</summary>
@@ -12452,6 +12587,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
                 <label id="post-due" hidden>Due within 7 days, local time <input id="post-deadline" type="datetime-local"></label>
               </div>
             </details>
+            <button type="button" class="btn" id="cp-image-btn" onclick="pickImage()">Attach image</button>
+            <input type="file" id="cp-image-file" accept="image/png,image/jpeg,image/webp" hidden>
             <button class="btn primary" id="cp-send" type="submit">Send</button>
           </div>
         </div>
@@ -12460,6 +12597,26 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <button type="button" id="back-pill" hidden><span id="back-label"></span></button>
       <button type="button" id="back-dismiss" hidden aria-label="Dismiss the return button">&times;</button>
       <button type="button" id="new-pill" hidden></button>
+      <dialog id="img-editor" class="img-dlg" aria-labelledby="img-ed-title">
+        <div class="img-dlg-head"><span class="img-dlg-title" id="img-ed-title">Prepare image</span>
+          <span class="img-tools" id="img-tools">
+            <button type="button" class="btn" id="img-mode-hide" aria-pressed="true">Hide area</button>
+            <button type="button" class="btn" id="img-mode-crop" aria-pressed="false">Crop</button>
+            <button type="button" class="btn" id="img-topbar">Crop top bar</button>
+            <button type="button" class="btn" id="img-undo" aria-keyshortcuts="Control+Z Meta+Z">Undo</button>
+            <button type="button" class="btn" id="img-clear">Clear</button>
+          </span>
+        </div>
+        <div class="img-stage"><canvas id="img-canvas" role="img" aria-label="Image being prepared. Drag to cover an area or to crop."></canvas><img id="img-review" alt="" hidden></div>
+        <p class="img-note" id="img-ed-note" aria-live="polite"></p>
+        <div class="img-dlg-foot"><span class="img-note" id="img-ed-dest"></span>
+          <button type="button" class="btn" id="img-ed-cancel">Cancel</button>
+          <button type="button" class="btn primary" id="img-ed-go">Prepare image</button></div>
+      </dialog>
+      <dialog id="img-lightbox" class="img-dlg" aria-labelledby="img-lb-title">
+        <div class="img-dlg-head"><span class="img-dlg-title" id="img-lb-title"></span><button type="button" class="btn" id="img-lb-close">Close</button></div>
+        <div class="img-stage"><img id="img-lb-img" alt=""></div>
+      </dialog>
     </section>
   </div>
 </div>
@@ -13430,6 +13587,8 @@ document.addEventListener("keydown",function(e){
     return;
   }
   if (e.key==="Escape") {
+    // An open image editor or viewer is modal and handles its own Escape.
+    if (document.querySelector("dialog.img-dlg[open]")) return;
     if (peekEls.length) {e.preventDefault();e.stopPropagation();popPeek();return;}
     if (!composePanel.hidden) {e.preventDefault();closeComposer(true);return;}
   }
@@ -15867,6 +16026,7 @@ function refreshState(older) {
         reloadFeed = false;
         await loadFeedPage(wantOlder);
       } while (reloadFeed || queuedOlder);
+      imagesAfterRender();
     } finally { loadingFeed = null; }
   })();
   return loadingFeed;
@@ -16224,6 +16384,7 @@ async function loadFeedPage(older) {
         content.className="msg-body";
         content.textContent=m.content;
         div.append(header,content);
+        if (m.image) div.appendChild(imageThumb(m));
       }
       if (item.kind!=="released") {
         div.querySelector(".msg-body").textContent=item.data.content;
@@ -16540,6 +16701,287 @@ let checkinOpen=false;
 document.addEventListener("visibilitychange",function(){ if (!document.hidden && checkinOpen) drawCheckins(); });
 setInterval(function(){ if (!document.hidden && document.querySelector(".thread-box")) drawCheckins(); },60000);
 
+/* 4.13.0 owner images (#303, #305): edit at source resolution, flatten, upload, review the
+   server-made renditions, then attach. Only the reviewed digests can be posted. */
+let imgAttach=null, imgEd=null, lbMsgId=0, lbReturn=null;
+const IMG_SIDE=2048, IMG_PNG_MAX=4*1024*1024;
+function imageURL(id,v){return (API_PREFIX||"")+"/api/images/"+encodeURIComponent(id)+"/"+v;}
+function imageAllowedType(f){return !!f && /^image\/(png|jpeg|webp)$/.test(f.type);}
+function pickImage(){document.getElementById("cp-image-file").click();}
+function destText(d){
+  if (!d) return "";
+  const acl=!d.tid ? Array.from(document.querySelectorAll(".new-acl-chk:checked")).map(function(c){return "@"+c.value;}) : [];
+  return "Goes to #"+d.room+(d.tid ? " · Conversation #"+d.tid : " · a new conversation")+" · To: "+(d.recipient==="all" ? "Everyone" : "@"+d.recipient)+(acl.length ? " · Only "+acl.join(", ") : "");
+}
+function fmtBytes(n){return n>=1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1,Math.round(n/1024))+" KB";}
+async function openImageEditor(file){
+  if (!composeDest) {toast("Choose where this message goes first.");return;}
+  if (imgAttach) {toast("Remove the attached image before adding another.");return;}
+  if (!imageAllowedType(file)) {toast("Use a PNG, JPEG or WebP image.");return;}
+  if (file.size>10*1024*1024) {toast("Images can be at most 10 MB.");return;}
+  let bmp;
+  try {bmp=await createImageBitmap(file,{imageOrientation:"from-image"});} catch (err) {toast("This image could not be opened.");return;}
+  const src=document.createElement("canvas");
+  src.width=bmp.width;src.height=bmp.height;
+  const sx=src.getContext("2d");
+  sx.fillStyle="#fff";sx.fillRect(0,0,src.width,src.height);
+  sx.drawImage(bmp,0,0);
+  if (bmp.close) bmp.close();
+  imgEd={src:src,boxes:[],crop:null,hist:[],mode:"hide",drag:null,topbar:0,staged:null,opener:document.activeElement};
+  const cv=document.getElementById("img-canvas");
+  cv.width=src.width;cv.height=src.height;cv.hidden=false;
+  document.getElementById("img-review").hidden=true;
+  document.getElementById("img-tools").hidden=false;
+  document.getElementById("img-ed-title").textContent="Prepare image";
+  document.getElementById("img-ed-go").textContent="Prepare image";
+  document.getElementById("img-ed-go").disabled=false;
+  document.getElementById("img-ed-cancel").textContent="Cancel";
+  document.getElementById("img-ed-dest").textContent=destText(composeDest);
+  setEdMode("hide");
+  edNote();
+  edDraw();
+  document.getElementById("img-editor").showModal();
+  document.getElementById("img-mode-hide").focus();
+}
+function edRect(){return imgEd.crop || {x:0,y:0,w:imgEd.src.width,h:imgEd.src.height};}
+function edOutSize(){const c=edRect(), s=Math.min(1,IMG_SIDE/Math.max(c.w,c.h));return {w:Math.max(1,Math.round(c.w*s)),h:Math.max(1,Math.round(c.h*s))};}
+function edNote(msg){
+  const o=edOutSize();
+  document.getElementById("img-ed-note").textContent=msg || ("Drag over anything private to cover it with a solid box. Solid boxes cannot be reversed; blur can. Uploads "+o.w+"×"+o.h+" with location and other hidden data removed. Your original file is not uploaded.");
+}
+function setEdMode(m){
+  imgEd.mode=m;
+  document.getElementById("img-mode-hide").setAttribute("aria-pressed",String(m==="hide"));
+  document.getElementById("img-mode-crop").setAttribute("aria-pressed",String(m==="crop"));
+}
+function edDraw(){
+  const cv=document.getElementById("img-canvas"), x=cv.getContext("2d"), W=cv.width, H=cv.height, lw=Math.max(2,Math.round(Math.max(W,H)/500));
+  x.setLineDash([]);x.drawImage(imgEd.src,0,0);
+  x.fillStyle="#000";imgEd.boxes.forEach(function(b){x.fillRect(b.x,b.y,b.w,b.h);});
+  const c=imgEd.crop;
+  if (c) {
+    x.fillStyle="rgba(0,0,0,0.55)";
+    x.fillRect(0,0,W,c.y);x.fillRect(0,c.y+c.h,W,H-c.y-c.h);x.fillRect(0,c.y,c.x,c.h);x.fillRect(c.x+c.w,c.y,W-c.x-c.w,c.h);
+  }
+  if (imgEd.topbar) {
+    x.fillStyle="rgba(0,0,0,0.55)";x.fillRect(0,0,W,imgEd.topbar);
+    x.strokeStyle="#e0313f";x.lineWidth=lw*2;x.setLineDash([lw*6,lw*4]);
+    x.beginPath();x.moveTo(0,imgEd.topbar);x.lineTo(W,imgEd.topbar);x.stroke();x.setLineDash([]);
+  }
+  const d=imgEd.drag;
+  if (d) {
+    const r=normRect(d);
+    if (imgEd.mode==="hide") {x.fillStyle="rgba(0,0,0,0.7)";x.fillRect(r.x,r.y,r.w,r.h);}
+    else {x.strokeStyle="#4338a5";x.lineWidth=lw;x.setLineDash([lw*4,lw*3]);x.strokeRect(r.x,r.y,r.w,r.h);x.setLineDash([]);}
+  }
+}
+function normRect(d){return {x:Math.min(d.x0,d.x1),y:Math.min(d.y0,d.y1),w:Math.abs(d.x1-d.x0),h:Math.abs(d.y1-d.y0)};}
+function edPoint(e){
+  const cv=document.getElementById("img-canvas"), r=cv.getBoundingClientRect();
+  return {x:Math.round(Math.max(0,Math.min(cv.width,(e.clientX-r.left)*cv.width/r.width))),y:Math.round(Math.max(0,Math.min(cv.height,(e.clientY-r.top)*cv.height/r.height)))};
+}
+function edUndo(){
+  const h=imgEd && imgEd.hist.pop();
+  if (!h) return;
+  if (h.t==="box") imgEd.boxes.pop(); else imgEd.crop=h.prev;
+  edNote();edDraw();
+}
+function edApplyTopbar(){
+  const c=edRect(), cut=imgEd.topbar;
+  imgEd.topbar=0;
+  if (cut>c.y && cut<c.y+c.h-8) {imgEd.hist.push({t:"crop",prev:imgEd.crop});imgEd.crop={x:c.x,y:cut,w:c.w,h:c.y+c.h-cut};}
+  document.getElementById("img-topbar").textContent="Crop top bar";
+  edNote();edDraw();
+}
+function edExport(){
+  const c=edRect(), work=document.createElement("canvas");
+  work.width=c.w;work.height=c.h;
+  const wx=work.getContext("2d");
+  wx.fillStyle="#fff";wx.fillRect(0,0,c.w,c.h);
+  wx.drawImage(imgEd.src,-c.x,-c.y);
+  wx.fillStyle="#000";imgEd.boxes.forEach(function(b){wx.fillRect(b.x-c.x,b.y-c.y,b.w,b.h);});
+  const o=edOutSize();
+  if (o.w===c.w && o.h===c.h) return work;
+  const out=document.createElement("canvas");
+  out.width=o.w;out.height=o.h;
+  const ox=out.getContext("2d");
+  ox.imageSmoothingQuality="high";ox.drawImage(work,0,0,o.w,o.h);
+  return out;
+}
+function canvasBlob(cv,type,q){return new Promise(function(res){cv.toBlob(res,type,q);});}
+async function edPrepare(){
+  const go=document.getElementById("img-ed-go");
+  if (imgEd.staged) {attachStaged();return;}
+  go.disabled=true;
+  edNote("Preparing…");
+  const cv=edExport();
+  let blob=await canvasBlob(cv,"image/png");
+  if (blob && blob.size>IMG_PNG_MAX) blob=await canvasBlob(cv,"image/jpeg",0.85);
+  if (!blob) {go.disabled=false;edNote("The image could not be prepared.");return;}
+  let res, out={};
+  try {
+    res=await apiFetch("/api/images",{method:"POST",headers:{"Content-Type":blob.type},body:blob});
+    out=await res.json().catch(function(){return {};});
+  } catch (err) {res=null;}
+  go.disabled=false;
+  if (!imgEd) return;
+  if (!res || !res.ok) {edNote(out.error || "Upload failed. Nothing was sent.");return;}
+  imgEd.staged=out;
+  const full=out.variants.find(function(v){return v.name==="full";}), agent=out.variants.find(function(v){return v.name==="agent";});
+  const rv=document.getElementById("img-review");
+  rv.alt="Prepared image, "+full.w+" by "+full.h+" pixels";
+  rv.src=imageURL(out.id,"full");
+  rv.hidden=false;
+  document.getElementById("img-canvas").hidden=true;
+  document.getElementById("img-tools").hidden=true;
+  document.getElementById("img-ed-title").textContent="Check the prepared image";
+  go.textContent="Attach to message";
+  document.getElementById("img-ed-cancel").textContent="Back to editing";
+  edNote("This is the exact image the server stored: "+full.w+"×"+full.h+" "+full.mime.replace("image/","").toUpperCase()+", "+fmtBytes(full.size)+". Your AIs receive "+agent.w+"×"+agent.h+" "+agent.mime.replace("image/","").toUpperCase()+", "+fmtBytes(agent.size)+". Your AIs get nothing until you send the message.");
+  go.focus();
+}
+function discardStaged(id){if (id) apiFetch("/api/images/"+encodeURIComponent(id),{method:"DELETE"}).catch(function(){});}
+function attachStaged(){
+  const s=imgEd.staged, full=s.variants.find(function(v){return v.name==="full";});
+  imgAttach={id:s.id,digests:["full","agent","thumb"].map(function(n){return s.variants.find(function(v){return v.name===n;}).sha256;}),dest:destKey(composeDest),w:full.w,h:full.h,mime:full.mime};
+  imgEd.staged=null;
+  closeImageEditor();
+  renderAttach();
+  document.getElementById("msg-input").focus();
+}
+function renderAttach(){
+  const row=document.getElementById("cp-attach");
+  row.hidden=!imgAttach;
+  if (!imgAttach) return;
+  const im=document.getElementById("cp-attach-img");
+  im.src=imageURL(imgAttach.id,"thumb");im.alt="Attached image";
+  document.getElementById("cp-attach-meta").textContent=imgAttach.mime.replace("image/","").toUpperCase()+" "+imgAttach.w+"×"+imgAttach.h+" · checked · "+destText(composeDest);
+}
+function removeAttach(){
+  if (!imgAttach) return;
+  discardStaged(imgAttach.id);
+  imgAttach=null;renderAttach();
+  document.getElementById("cp-image-btn").focus();
+}
+function closeImageEditor(){
+  const dlg=document.getElementById("img-editor");
+  if (dlg.open) dlg.close(); else edCleanup();
+}
+// Runs on every close, including a browser-forced Escape: a staged upload never outlives the editor.
+function edCleanup(){
+  if (!imgEd) return;
+  const back=imgEd.opener;
+  if (imgEd.staged) discardStaged(imgEd.staged.id);
+  imgEd=null;
+  if (back && back.isConnected && !back.disabled) back.focus(); else document.getElementById("msg-input").focus();
+}
+function imageThumb(m){
+  const btn=document.createElement("button");
+  btn.type="button";btn.className="img-thumb";btn.dataset.img=m.image.id;
+  btn.setAttribute("aria-label","Open image from #"+m.id+", "+m.image.w+" by "+m.image.h+" pixels");
+  const im=document.createElement("img");
+  im.alt="";im.width=m.image.tw;im.height=m.image.th;im.loading="lazy";im.decoding="async";
+  im.onerror=function(){const p=document.createElement("p");p.className="img-gone";p.textContent="Image no longer available.";if (btn.isConnected) btn.replaceWith(p);};
+  im.src=imageURL(m.image.id,"thumb");
+  btn.appendChild(im);
+  btn.onclick=function(){openLightbox(m,btn);};
+  if (lbMsgId===m.id) lbReturn=btn;
+  return btn;
+}
+function openLightbox(m,from){
+  const dlg=document.getElementById("img-lightbox"), im=document.getElementById("img-lb-img");
+  document.getElementById("img-lb-title").textContent="Image from #"+m.id+" · "+m.image.w+"×"+m.image.h;
+  im.alt=(m.content && m.content!=="Image") ? m.content.slice(0,160) : "Image from message #"+m.id;
+  im.onerror=function(){if (dlg.open) {dlg.close();toast("This image is no longer available.");}};
+  im.src=imageURL(m.image.id,"full");
+  lbMsgId=m.id;lbReturn=from;
+  dlg.showModal();
+  document.getElementById("img-lb-close").focus();
+}
+function imagesAfterRender(){
+  const dlg=document.getElementById("img-lightbox");
+  if (dlg.open && lbMsgId && !document.getElementById("post-"+lbMsgId)) {
+    dlg.close();
+    toast("That image is no longer available.");
+  }
+}
+(function(){
+  const file=document.getElementById("cp-image-file"), box=document.getElementById("msg-input"), panel=document.getElementById("compose-panel");
+  file.addEventListener("change",function(){const f=file.files && file.files[0];file.value="";if (f) openImageEditor(f);});
+  box.addEventListener("paste",function(e){
+    const f=Array.from((e.clipboardData && e.clipboardData.files) || []).find(imageAllowedType);
+    if (f) {e.preventDefault();openImageEditor(f);}
+  });
+  panel.addEventListener("dragover",function(e){if (e.dataTransfer && Array.from(e.dataTransfer.types||[]).indexOf("Files")>=0) e.preventDefault();});
+  panel.addEventListener("drop",function(e){
+    const f=Array.from((e.dataTransfer && e.dataTransfer.files) || []).find(imageAllowedType);
+    if (f) {e.preventDefault();openImageEditor(f);}
+  });
+  document.getElementById("cp-attach-remove").onclick=removeAttach;
+  const cv=document.getElementById("img-canvas");
+  cv.addEventListener("pointerdown",function(e){
+    if (!imgEd || imgEd.staged) return;
+    const p=edPoint(e);
+    cv.setPointerCapture(e.pointerId);
+    imgEd.drag={x0:p.x,y0:p.y,x1:p.x,y1:p.y};
+  });
+  cv.addEventListener("pointermove",function(e){if (imgEd && imgEd.drag) {const p=edPoint(e);imgEd.drag.x1=p.x;imgEd.drag.y1=p.y;edDraw();}});
+  cv.addEventListener("pointerup",function(){
+    if (!imgEd || !imgEd.drag) return;
+    const r=normRect(imgEd.drag);
+    imgEd.drag=null;
+    if (r.w>=4 && r.h>=4) {
+      if (imgEd.mode==="hide") {imgEd.boxes.push(r);imgEd.hist.push({t:"box"});}
+      else {imgEd.hist.push({t:"crop",prev:imgEd.crop});imgEd.crop=r;}
+    }
+    edNote();edDraw();
+  });
+  cv.addEventListener("pointercancel",function(){if (imgEd) {imgEd.drag=null;edDraw();}});
+  document.getElementById("img-mode-hide").onclick=function(){setEdMode("hide");};
+  document.getElementById("img-mode-crop").onclick=function(){setEdMode("crop");};
+  document.getElementById("img-undo").onclick=edUndo;
+  document.getElementById("img-clear").onclick=function(){if (!imgEd) return;imgEd.boxes=[];imgEd.crop=null;imgEd.hist=[];imgEd.topbar=0;document.getElementById("img-topbar").textContent="Crop top bar";edNote();edDraw();};
+  document.getElementById("img-topbar").onclick=function(){
+    if (!imgEd) return;
+    if (imgEd.topbar) {edApplyTopbar();return;}
+    const c=edRect();
+    imgEd.topbar=c.y+Math.max(24,Math.min(200,Math.round(c.h*0.12)));
+    this.textContent="Apply top bar crop";
+    edNote("The dimmed band above the red line will be removed. Choose Apply top bar crop, or press Escape to keep it.");
+    edDraw();
+  };
+  document.getElementById("img-ed-go").onclick=edPrepare;
+  document.getElementById("img-ed-cancel").onclick=function(){
+    if (imgEd && imgEd.staged) {
+      discardStaged(imgEd.staged.id);imgEd.staged=null;
+      document.getElementById("img-review").hidden=true;document.getElementById("img-canvas").hidden=false;document.getElementById("img-tools").hidden=false;
+      document.getElementById("img-ed-title").textContent="Prepare image";document.getElementById("img-ed-go").textContent="Prepare image";this.textContent="Cancel";
+      edNote();document.getElementById("img-mode-hide").focus();
+      return;
+    }
+    closeImageEditor();
+  };
+  const ed=document.getElementById("img-editor");
+  ed.addEventListener("cancel",function(e){
+    e.preventDefault();
+    if (imgEd && imgEd.topbar) {imgEd.topbar=0;document.getElementById("img-topbar").textContent="Crop top bar";edNote();edDraw();return;}
+    closeImageEditor();
+  });
+  ed.addEventListener("close",edCleanup);
+  ed.addEventListener("keydown",function(e){
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase()==="z" && imgEd && !imgEd.staged) {e.preventDefault();edUndo();}
+  });
+  const lb=document.getElementById("img-lightbox");
+  document.getElementById("img-lb-close").onclick=function(){lb.close();};
+  lb.addEventListener("click",function(e){if (e.target===lb) lb.close();});
+  lb.addEventListener("close",function(){
+    const back=lbReturn;
+    lbMsgId=0;lbReturn=null;
+    document.getElementById("img-lb-img").removeAttribute("src");
+    if (back && back.isConnected) back.focus(); else {const rc=readingControl();if (rc) rc.focus();}
+  });
+})();
+
 async function sendMsg(e) {
   e.preventDefault();
   const d = composeDest;
@@ -16549,7 +16991,9 @@ async function sendMsg(e) {
   const box = document.getElementById("msg-input");
   const topicBox = document.getElementById("topic-input");
   const txt = box.value.trim();
-  if (!txt) return;
+  if (!txt && !imgAttach) return;
+  if (imgAttach && imgAttach.dest !== destKey(d)) { toast("You changed where this goes after checking the image. Remove it and attach it again."); return; }
+  const att = imgAttach;
   const topic = topicBox.value.trim();
   const checkedACL = Array.from(document.querySelectorAll(".new-acl-chk:checked")).map(function(c) { return c.value; });
   const flag=document.getElementById("post-flag").value;
@@ -16576,7 +17020,9 @@ async function sendMsg(e) {
         flags:flag ? [flag] : [],due_at:due,
         allowed_agents: d.tid === 0 ? checkedACL : [],
         recipient: d.recipient,
-        content: txt
+        content: txt || "Image",
+        image_id: att ? att.id : undefined,
+        image_digests: att ? att.digests : undefined
       })
     });
   } catch (err) { res = null; }
@@ -16604,6 +17050,7 @@ async function sendMsg(e) {
     document.querySelectorAll(".new-acl-chk").forEach(function(c) { c.checked = false; });
     drafts.delete(destKey(d));
     saveDrafts();
+    if (att && imgAttach === att) { imgAttach = null; renderAttach(); }
     const tid = (out.message && (out.message.thread_id || out.message.id)) || out.thread_id || d.tid;
     if (!d.tid && tid) { composeDest = {room:d.room, tid:tid, topic:topic, recipient:d.recipient}; replyThreadId = tid; lastConv = {room:d.room, tid:tid, topic:topic}; }
     closeComposer(true);
@@ -17108,4 +17555,719 @@ func main() {
 			_ = srv.ListenAndServe()
 		}
 	}
+}
+
+// ---- 4.13.0 owner image attachments (#303, #305) ----
+//
+// The owner uploads a flattened PNG or JPEG from the dashboard editor. The server re-checks it,
+// decodes it once and builds three fresh renditions from pixels only (full, agent, thumb), each
+// encrypted at rest. Posting binds approval to the three plaintext digests. Every read, from the
+// dashboard or MCP, goes through canReadImage. Agents cannot upload images in this release.
+const (
+	imageMaxInput    = 8 << 20 // encoded upload bytes, checked before any decode
+	imageMaxSide     = 2048    // per side, checked with DecodeConfig before the full decode
+	imageAgentSide   = 1568    // long edge of the rendition agents receive
+	imageThumbSide   = 320     // long edge of the feed thumbnail
+	imageMaxStored   = 4 << 20 // largest stored rendition
+	imageAgentRawMax = 2900000 // raw agent bytes that fit a 4 MiB MCP response after base64
+	imageMaxMCPJSON  = 4 << 20 // serialized MCP response cap, base64 included
+	imagePerThread   = 20      // approved images per conversation
+	imageStagedMax   = 3       // uploads awaiting the owner's review
+	imageStageTTL    = 30 * time.Minute
+	imageAAD         = "ai-board-image-v1|"
+)
+
+var (
+	imageConvertSem = make(chan struct{}, 1) // one decode/encode at a time, uploads and reads alike
+	imageReadSem    = make(chan struct{}, 4) // concurrent decrypts of stored renditions
+	errImageMissing = errors.New("image not found or not available to you")
+	errImageTooBig  = fmt.Errorf("image must be at most %d MiB", imageMaxInput>>20)
+)
+
+type ImageVariant struct {
+	Name      string `json:"name"`
+	Mime      string `json:"mime"`
+	W         int    `json:"w"`
+	H         int    `json:"h"`
+	Size      int    `json:"size"`
+	SHA256    string `json:"sha256"`
+	CipherSHA string `json:"cipher_sha256"`
+	Nonce     string `json:"nonce"`
+}
+
+type ImageRecord struct {
+	NumID     int            `json:"num_id"`
+	ID        string         `json:"id"`
+	Status    string         `json:"status"` // staged, approved
+	Room      string         `json:"room,omitempty"`
+	ThreadID  int            `json:"thread_id,omitempty"`
+	MessageID int            `json:"message_id,omitempty"`
+	CEK       string         `json:"cek"`
+	Variants  []ImageVariant `json:"variants"`
+	CreatedAt string         `json:"created_at"`
+	ExpiresAt string         `json:"expires_at,omitempty"`
+}
+
+// ImageRef is all a message carries: an id and sizes, never bytes or keys.
+type ImageRef struct {
+	ID string `json:"id"`
+	W  int    `json:"w"`
+	H  int    `json:"h"`
+	TW int    `json:"tw"`
+	TH int    `json:"th"`
+}
+
+// imageAttach is the owner's approval: the staged id plus the digests the owner reviewed.
+type imageAttach struct {
+	ID      string
+	Digests []string
+}
+
+func (r ImageRecord) variant(name string) *ImageVariant {
+	for i := range r.Variants {
+		if r.Variants[i].Name == name {
+			return &r.Variants[i]
+		}
+	}
+	return nil
+}
+
+func (r ImageRecord) digests() []string {
+	out := make([]string, len(r.Variants))
+	for i, v := range r.Variants {
+		out[i] = v.SHA256
+	}
+	return out
+}
+
+func (r ImageRecord) ref() *ImageRef {
+	f, t := r.variant("full"), r.variant("thumb")
+	if f == nil || t == nil {
+		return nil
+	}
+	return &ImageRef{ID: r.ID, W: f.W, H: f.H, TW: t.W, TH: t.H}
+}
+
+func (r ImageRecord) stagedExpired(now time.Time) bool {
+	if r.Status != "staged" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, r.ExpiresAt)
+	return err != nil || !now.Before(t)
+}
+
+func validImageID(id string) bool {
+	if len(id) != 24 || !strings.HasPrefix(id, "img_") {
+		return false
+	}
+	_, err := hex.DecodeString(id[4:])
+	return err == nil
+}
+
+func (b *Board) imageFile(id, variant string) string {
+	return filepath.Join(b.localBlobsDir, id+"."+variant+".enc")
+}
+
+func (b *Board) loadImagesUnlocked() ([]ImageRecord, error) {
+	f, err := os.Open(b.imagesPath)
+	if errors.Is(err, os.ErrNotExist) || b.imagesPath == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []ImageRecord
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var rec EncryptedRecord
+		if json.Unmarshal(line, &rec) != nil {
+			continue
+		}
+		var ir ImageRecord
+		if decryptPayloadPQ(b.dk, "image", rec, &ir) == nil {
+			out = append(out, ir)
+		}
+	}
+	return out, sc.Err()
+}
+
+func (b *Board) saveImagesUnlocked(items []ImageRecord) error {
+	var buf bytes.Buffer
+	for _, ir := range items {
+		rec, err := encryptPayloadPQ(b.ek, "image", ir.NumID, ir)
+		if err != nil {
+			return err
+		}
+		line, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+	}
+	tmp := b.imagesPath + ".tmp"
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, b.imagesPath)
+}
+
+func sniffImage(raw []byte) string {
+	switch {
+	case bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")):
+		return "image/png"
+	case len(raw) > 3 && raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF:
+		return "image/jpeg"
+	}
+	return ""
+}
+
+// imageRendition is one encoded output before encryption.
+type imageRendition struct {
+	name, mime string
+	w, h       int
+	data       []byte
+}
+
+// decodeUpload checks bytes, type and dimensions before decoding, then flattens onto opaque
+// white so every rendition is built from pixels only.
+func decodeUpload(raw []byte, declared string) (*image.RGBA, error) {
+	if len(raw) == 0 || len(raw) > imageMaxInput {
+		return nil, fmt.Errorf("image must be between 1 byte and %d MiB", imageMaxInput>>20)
+	}
+	mime := sniffImage(raw)
+	if mime == "" || mime != declared {
+		return nil, errors.New("only PNG or JPEG images whose bytes match the declared type are accepted")
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || "image/"+format != mime {
+		return nil, errors.New("image header could not be read")
+	}
+	if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > imageMaxSide || cfg.Height > imageMaxSide {
+		return nil, fmt.Errorf("image is %dx%d; the limit is %d px per side", cfg.Width, cfg.Height, imageMaxSide)
+	}
+	src, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, errors.New("image data is damaged or incomplete")
+	}
+	rb := src.Bounds()
+	if rb.Dx() != cfg.Width || rb.Dy() != cfg.Height {
+		return nil, errors.New("image dimensions changed during decoding")
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, rb.Dx(), rb.Dy()))
+	draw.Draw(dst, dst.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	draw.Draw(dst, dst.Bounds(), src, rb.Min, draw.Over)
+	return dst, nil
+}
+
+// downscaleRGBA shrinks an opaque image so its long edge is at most side, averaging each
+// source box. It never enlarges.
+func downscaleRGBA(src *image.RGBA, side int) *image.RGBA {
+	w, h := src.Rect.Dx(), src.Rect.Dy()
+	if w <= side && h <= side {
+		return src
+	}
+	nw, nh := side, side
+	if w >= h {
+		nh = max(1, int(math.Round(float64(h)*float64(side)/float64(w))))
+	} else {
+		nw = max(1, int(math.Round(float64(w)*float64(side)/float64(h))))
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
+	for dy := 0; dy < nh; dy++ {
+		y0 := dy * h / nh
+		y1 := max(y0+1, (dy+1)*h/nh)
+		for dx := 0; dx < nw; dx++ {
+			x0 := dx * w / nw
+			x1 := max(x0+1, (dx+1)*w/nw)
+			var r, g, bl, n uint64
+			for y := y0; y < y1; y++ {
+				off := y*src.Stride + x0*4
+				for x := x0; x < x1; x++ {
+					r += uint64(src.Pix[off])
+					g += uint64(src.Pix[off+1])
+					bl += uint64(src.Pix[off+2])
+					off += 4
+					n++
+				}
+			}
+			o := dy*dst.Stride + dx*4
+			dst.Pix[o], dst.Pix[o+1], dst.Pix[o+2], dst.Pix[o+3] = uint8(r/n), uint8(g/n), uint8(bl/n), 255
+		}
+	}
+	return dst
+}
+
+func encodeRendition(img *image.RGBA, asPNG bool, quality int) ([]byte, string, error) {
+	var buf bytes.Buffer
+	if asPNG {
+		if err := (&png.Encoder{CompressionLevel: png.DefaultCompression}).Encode(&buf, img); err != nil {
+			return nil, "", err
+		}
+		return buf.Bytes(), "image/png", nil
+	}
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), "image/jpeg", nil
+}
+
+// fitRendition keeps PNG for PNG input (no second lossy pass) and falls back to JPEG only when
+// PNG would exceed limit. An output that still does not fit is refused, never truncated.
+func fitRendition(img *image.RGBA, name string, preferPNG bool, limit int) (imageRendition, error) {
+	if preferPNG {
+		data, mime, err := encodeRendition(img, true, 0)
+		if err != nil {
+			return imageRendition{}, err
+		}
+		if len(data) <= limit {
+			return imageRendition{name, mime, img.Rect.Dx(), img.Rect.Dy(), data}, nil
+		}
+	}
+	for _, q := range []int{90, 85, 75} {
+		data, mime, err := encodeRendition(img, false, q)
+		if err != nil {
+			return imageRendition{}, err
+		}
+		if len(data) <= limit {
+			return imageRendition{name, mime, img.Rect.Dx(), img.Rect.Dy(), data}, nil
+		}
+	}
+	return imageRendition{}, fmt.Errorf("the %s version of this image is too detailed to store; crop it or reduce its size", name)
+}
+
+// buildRenditions does all pixel work for one upload. Callers hold imageConvertSem.
+func buildRenditions(raw []byte, declared string) ([]imageRendition, error) {
+	full, err := decodeUpload(raw, declared)
+	if err != nil {
+		return nil, err
+	}
+	asPNG := declared == "image/png"
+	f, err := fitRendition(full, "full", asPNG, imageMaxStored)
+	if err != nil {
+		return nil, err
+	}
+	a, err := fitRendition(downscaleRGBA(full, imageAgentSide), "agent", asPNG, imageAgentRawMax)
+	if err != nil {
+		return nil, err
+	}
+	t, err := fitRendition(downscaleRGBA(full, imageThumbSide), "thumb", false, imageMaxStored)
+	if err != nil {
+		return nil, err
+	}
+	return []imageRendition{f, a, t}, nil
+}
+
+func imageGCM(cek []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(cek)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+// StageImage converts and encrypts an owner upload. It is held for the owner's review of the
+// server-made renditions and expires unless posted within imageStageTTL.
+// The body is read only after a converter slot is free, so parallel uploads never hold more than
+// one image's bytes and pixels at a time.
+func (b *Board) StageImage(ctx context.Context, cred *AgentCredential, body io.Reader, declared string) (*ImageRecord, error) {
+	if cred == nil || cred.Role != "admin" {
+		return nil, errors.New("only the board owner can upload images")
+	}
+	if err := b.imageQuotaOK(); err != nil {
+		return nil, err
+	}
+	select {
+	case imageConvertSem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, errors.New("upload cancelled")
+	case <-time.After(15 * time.Second):
+		return nil, errors.New("image converter busy; try again shortly")
+	}
+	rends, err := func() ([]imageRendition, error) {
+		defer func() { <-imageConvertSem }()
+		var buf bytes.Buffer
+		if _, err := buf.ReadFrom(io.LimitReader(body, imageMaxInput+1)); err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				return nil, errImageTooBig
+			}
+			return nil, errors.New("upload was interrupted")
+		}
+		if buf.Len() > imageMaxInput {
+			return nil, errImageTooBig
+		}
+		return buildRenditions(buf.Bytes(), declared)
+	}()
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, errors.New("upload cancelled")
+	}
+	idRand := make([]byte, 10)
+	cek := make([]byte, 32)
+	if _, err := rand.Read(idRand); err != nil {
+		return nil, err
+	}
+	if _, err := rand.Read(cek); err != nil {
+		return nil, err
+	}
+	rec := ImageRecord{ID: "img_" + hex.EncodeToString(idRand), Status: "staged", CEK: base64.StdEncoding.EncodeToString(cek)}
+	gcm, err := imageGCM(cek)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(b.localBlobsDir, 0o700); err != nil {
+		return nil, err
+	}
+	written := []string{}
+	cleanup := func() {
+		for _, p := range written {
+			_ = os.Remove(p)
+		}
+	}
+	for _, r := range rends {
+		nonce := make([]byte, gcm.NonceSize())
+		if _, err := rand.Read(nonce); err != nil {
+			cleanup()
+			return nil, err
+		}
+		ct := gcm.Seal(nil, nonce, r.data, []byte(imageAAD+rec.ID+"|"+r.name))
+		ps, cs := sha256.Sum256(r.data), sha256.Sum256(ct)
+		path := b.imageFile(rec.ID, r.name)
+		if err := os.WriteFile(path+".tmp", ct, 0o600); err != nil {
+			cleanup()
+			return nil, err
+		}
+		if err := os.Rename(path+".tmp", path); err != nil {
+			_ = os.Remove(path + ".tmp")
+			cleanup()
+			return nil, err
+		}
+		written = append(written, path)
+		rec.Variants = append(rec.Variants, ImageVariant{Name: r.name, Mime: r.mime, W: r.w, H: r.h, Size: len(r.data),
+			SHA256: hex.EncodeToString(ps[:]), CipherSHA: hex.EncodeToString(cs[:]), Nonce: base64.StdEncoding.EncodeToString(nonce)})
+	}
+	now := time.Now().UTC()
+	rec.CreatedAt = now.Format(time.RFC3339)
+	rec.ExpiresAt = now.Add(imageStageTTL).Format(time.RFC3339)
+	var stale []ImageRecord
+	err = b.withLock(true, func() error {
+		imgs, err := b.loadImagesUnlocked()
+		if err != nil {
+			return err
+		}
+		imgs, stale = splitExpiredImages(imgs, now)
+		staged := 0
+		for _, x := range imgs {
+			if x.Status == "staged" {
+				staged++
+			}
+		}
+		if staged >= imageStagedMax {
+			return fmt.Errorf("%d images are already waiting for review; send or discard one first", staged)
+		}
+		rec.NumID = 1
+		if len(imgs) > 0 {
+			rec.NumID = imgs[len(imgs)-1].NumID + 1
+		}
+		return b.saveImagesUnlocked(append(imgs, rec))
+	})
+	b.removeImageFiles(stale)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func (b *Board) imageQuotaOK() error {
+	now := time.Now()
+	return b.withLock(false, func() error {
+		imgs, err := b.loadImagesUnlocked()
+		if err != nil {
+			return err
+		}
+		staged := 0
+		for _, x := range imgs {
+			if x.Status == "staged" && !x.stagedExpired(now) {
+				staged++
+			}
+		}
+		if staged >= imageStagedMax {
+			return fmt.Errorf("%d images are already waiting for review; send or discard one first", staged)
+		}
+		return nil
+	})
+}
+
+func splitExpiredImages(imgs []ImageRecord, now time.Time) (keep, stale []ImageRecord) {
+	for _, x := range imgs {
+		if x.stagedExpired(now) {
+			stale = append(stale, x)
+		} else {
+			keep = append(keep, x)
+		}
+	}
+	return keep, stale
+}
+
+func (b *Board) removeImageFiles(recs []ImageRecord) {
+	for _, r := range recs {
+		if !validImageID(r.ID) {
+			continue
+		}
+		for _, name := range []string{"full", "agent", "thumb"} {
+			_ = os.Remove(b.imageFile(r.ID, name))
+		}
+	}
+}
+
+// DiscardImage removes a staged upload the owner decided not to post.
+func (b *Board) DiscardImage(cred *AgentCredential, id string) error {
+	if cred == nil || cred.Role != "admin" {
+		return errors.New("only the board owner can discard images")
+	}
+	var gone []ImageRecord
+	err := b.withLock(true, func() error {
+		imgs, err := b.loadImagesUnlocked()
+		if err != nil {
+			return err
+		}
+		keep := imgs[:0:0]
+		for _, x := range imgs {
+			if x.ID == id && x.Status == "staged" {
+				gone = append(gone, x)
+				continue
+			}
+			keep = append(keep, x)
+		}
+		if len(gone) == 0 {
+			return errImageMissing
+		}
+		return b.saveImagesUnlocked(keep)
+	})
+	b.removeImageFiles(gone)
+	return err
+}
+
+// sweepImages drops approved images whose message is gone and staged uploads that expired.
+// It runs after conversation and room deletion; reads already fail closed without it.
+func (b *Board) sweepImages() {
+	var gone []ImageRecord
+	_ = b.withLock(true, func() error {
+		imgs, err := b.loadImagesUnlocked()
+		if err != nil || len(imgs) == 0 {
+			return err
+		}
+		ix, err := b.indexUnlocked()
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		keep := imgs[:0:0]
+		for _, x := range imgs {
+			if x.stagedExpired(now) || x.Status == "approved" && imageMessageHeader(ix, x) == nil {
+				gone = append(gone, x)
+				continue
+			}
+			keep = append(keep, x)
+		}
+		if len(gone) == 0 {
+			return nil
+		}
+		return b.saveImagesUnlocked(keep)
+	})
+	b.removeImageFiles(gone)
+}
+
+func imageMessageHeader(ix *messageIndex, r ImageRecord) *messageHeader {
+	i := sort.Search(len(ix.meta), func(i int) bool { return ix.meta[i].ID >= r.MessageID })
+	if i >= len(ix.meta) || ix.meta[i].ID != r.MessageID {
+		return nil
+	}
+	h := &ix.meta[i]
+	if h.Status != "released" || h.Room != r.Room || threadOf(h) != r.ThreadID {
+		return nil
+	}
+	return h
+}
+
+func threadOf(h *messageHeader) int {
+	if h.ThreadID > 0 {
+		return h.ThreadID
+	}
+	return h.ID
+}
+
+// attachImageUnlocked approves a staged image for message msgID in room/tid. The caller holds the
+// board lock and saves nothing else for the image. Approval requires the exact digests the owner
+// reviewed; any change voids it.
+func (b *Board) attachImageUnlocked(att *imageAttach, room string, tid, msgID int) (*ImageRef, error) {
+	imgs, err := b.loadImagesUnlocked()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	idx, count := -1, 0
+	for i, x := range imgs {
+		if x.ID == att.ID {
+			idx = i
+		}
+		if x.Status == "approved" && x.Room == room && x.ThreadID == tid {
+			count++
+		}
+	}
+	if idx < 0 || imgs[idx].Status != "staged" || imgs[idx].stagedExpired(now) {
+		return nil, errors.New("this image is no longer waiting to be sent; attach it again")
+	}
+	if !slices.Equal(imgs[idx].digests(), att.Digests) {
+		return nil, errors.New("the image changed after you checked it; check it again before sending")
+	}
+	if count >= imagePerThread {
+		return nil, fmt.Errorf("this conversation already has %d images, the limit", imagePerThread)
+	}
+	ref := imgs[idx].ref()
+	if ref == nil {
+		return nil, errors.New("image record is incomplete")
+	}
+	imgs[idx].Status, imgs[idx].Room, imgs[idx].ThreadID, imgs[idx].MessageID, imgs[idx].ExpiresAt = "approved", room, tid, msgID, ""
+	if err := b.saveImagesUnlocked(imgs); err != nil {
+		return nil, err
+	}
+	return ref, nil
+}
+
+// canReadImage is the one authorization decision for every image byte served: listing,
+// thumbnail, full image and MCP. Staged images are owner-only. An approved image is readable only
+// while its message is released and the caller may read that conversation.
+func (b *Board) canReadImage(cred *AgentCredential, id, variant string) (ImageRecord, ImageVariant, error) {
+	var rec ImageRecord
+	var v ImageVariant
+	if cred == nil || !validImageID(id) {
+		return rec, v, errImageMissing
+	}
+	err := b.withLock(false, func() error {
+		pol := b.loadPolicyUnlocked()
+		if err := checkAgentActive(pol, cred); err != nil {
+			return err
+		}
+		// An owner image is part of the conversation it was posted in, so it follows conversation
+		// read access; this still rejects revoked, paused and expired sessions.
+		if err := b.checkUseUnlocked(cred, "", false, false, false); err != nil {
+			return err
+		}
+		imgs, err := b.loadImagesUnlocked()
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, x := range imgs {
+			if x.ID == id {
+				rec, found = x, true
+				break
+			}
+		}
+		if !found {
+			return errImageMissing
+		}
+		if rec.Status == "staged" {
+			if cred.Role != "admin" || rec.stagedExpired(time.Now()) {
+				return errImageMissing
+			}
+		} else {
+			if rec.Status != "approved" {
+				return errImageMissing
+			}
+			ix, err := b.indexUnlocked()
+			if err != nil {
+				return err
+			}
+			if imageMessageHeader(ix, rec) == nil {
+				return errImageMissing
+			}
+			if cred.Role != "admin" {
+				root, ok := ix.roots[threadKey{rec.Room, rec.ThreadID}]
+				if !ok || !isAgentAllowedInRoom(pol, cred, rec.Room) ||
+					!isAgentAllowedInThread(pol, cred, rec.Room, rec.ThreadID, ix.meta[root].AllowedAgents) ||
+					cred.BoundThread > 0 && cred.BoundThread != rec.ThreadID {
+					return errImageMissing
+				}
+			}
+		}
+		p := rec.variant(variant)
+		if p == nil {
+			return errImageMissing
+		}
+		v = *p
+		return nil
+	})
+	return rec, v, err
+}
+
+// ReadImage authorizes, then decrypts one rendition. The decision is made after waiting for a
+// read slot, so a revocation while queued is honoured.
+func (b *Board) ReadImage(ctx context.Context, cred *AgentCredential, id, variant string) ([]byte, ImageRecord, ImageVariant, error) {
+	select {
+	case imageReadSem <- struct{}{}:
+		defer func() { <-imageReadSem }()
+	case <-ctx.Done():
+		return nil, ImageRecord{}, ImageVariant{}, ctx.Err()
+	}
+	rec, v, err := b.canReadImage(cred, id, variant)
+	if err != nil {
+		return nil, rec, v, err
+	}
+	ct, err := os.ReadFile(b.imageFile(rec.ID, v.Name))
+	if err != nil || len(ct) > imageMaxStored+64 {
+		return nil, rec, v, errImageMissing
+	}
+	if sum := sha256.Sum256(ct); hex.EncodeToString(sum[:]) != v.CipherSHA {
+		return nil, rec, v, errors.New("stored image failed its integrity check")
+	}
+	cek, err1 := base64.StdEncoding.DecodeString(rec.CEK)
+	nonce, err2 := base64.StdEncoding.DecodeString(v.Nonce)
+	if err1 != nil || err2 != nil {
+		return nil, rec, v, errors.New("stored image key is damaged")
+	}
+	gcm, err := imageGCM(cek)
+	if err != nil {
+		return nil, rec, v, err
+	}
+	pt, err := gcm.Open(nil, nonce, ct, []byte(imageAAD+rec.ID+"|"+v.Name))
+	if err != nil {
+		return nil, rec, v, errors.New("stored image failed authentication")
+	}
+	if sum := sha256.Sum256(pt); hex.EncodeToString(sum[:]) != v.SHA256 {
+		return nil, rec, v, errors.New("stored image does not match its approved digest")
+	}
+	return pt, rec, v, nil
+}
+
+// mcpImageResult returns the agent rendition as a native MCP image block plus a one-line caption,
+// or a clean error when the serialized response would exceed imageMaxMCPJSON. Never partial.
+func (b *Board) mcpImageResult(ctx context.Context, idVal any, cred *AgentCredential, id string) map[string]any {
+	pt, rec, v, err := b.ReadImage(ctx, cred, id, "agent")
+	if err != nil {
+		return toolResult(idVal, "Image access denied: "+err.Error(), true)
+	}
+	caption := fmt.Sprintf("Image %s from message #%d in #%s conversation #%d: %dx%d %s, %d bytes.", rec.ID, rec.MessageID, rec.Room, rec.ThreadID, v.W, v.H, v.Mime, v.Size)
+	res := map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{
+		"content": []map[string]any{
+			{"type": "text", "text": caption},
+			{"type": "image", "mimeType": v.Mime, "data": base64.StdEncoding.EncodeToString(pt)},
+		},
+		"isError": false,
+	}}
+	if raw, err := json.Marshal(res); err != nil || len(raw) > imageMaxMCPJSON {
+		return toolResult(idVal, fmt.Sprintf("IMAGE_TOO_LARGE: image %s is %d bytes, which does not fit the %d MiB MCP response limit; nothing was sent.", rec.ID, v.Size, imageMaxMCPJSON>>20), true)
+	}
+	return res
 }
