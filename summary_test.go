@@ -24,9 +24,12 @@ func (f *fixture) requestSummary(t *testing.T, tid int) Message {
 	return res.Message
 }
 
+func compactText(r Message, content string) string {
+	return fmt.Sprintf("TL;DR: %s\nLATEST (#%d): See the last update.", content, r.Summary.ThroughID)
+}
 func (f *fixture) sendSummary(t *testing.T, r Message, content string) (*Message, *QuarantinedPost, error) {
 	t.Helper()
-	return f.b.submitPost(f.agent, "", content, r.Room, "all", "abstract_no_pii", r.ThreadID, "", nil, postOptions{summary: &summaryPost{RequestID: r.ID}})
+	return f.b.submitPost(f.agent, "", compactText(r, content), r.Room, "all", "abstract_no_pii", r.ThreadID, "", nil, postOptions{summary: &summaryPost{RequestID: r.ID}})
 }
 
 func (f *fixture) contextPage(t *testing.T, tid int) (summaryView, []Message) {
@@ -52,10 +55,10 @@ func TestSummaryContext(t *testing.T) {
 	}
 	during := f.post(t, tid)
 	second := f.post(t, tid)
-	body := fmt.Sprintf(`{"thread_id":%d,"summary_request_id":%d,"content":"Decision in #1"}`, tid, r.ID)
+	body := fmt.Sprintf(`{"thread_id":%d,"summary_request_id":%d,"content":%q}`, tid, r.ID, compactText(r, "Decision in #1"))
 	f.request(t, "chatgpt", "POST", "/api/messages", body, 201)
 	pin, msgs := f.contextPage(t, tid)
-	if !pin.Stale || pin.ThroughID != root.ID || pin.Content != "Decision in #1" || pin.Sender != f.agent.Agent || !hasSummaryPageID(msgs, during.ID) {
+	if !pin.Stale || pin.NewCount != 2 || pin.FirstNew != during.ID || pin.ThroughID != root.ID || pin.Content != compactText(r, "Decision in #1") || pin.Sender != f.agent.Agent || !hasSummaryPageID(msgs, during.ID) {
 		t.Fatal("missed concurrent reply")
 	}
 	if _, _, e := f.sendSummary(t, r, "duplicate"); e == nil {
@@ -75,11 +78,11 @@ func TestSummaryContext(t *testing.T) {
 		t.Fatal("skipped update")
 	}
 	req := f.requestSummary(t, tid)
-	result := call("board_post", fmt.Sprintf(`{"thread_id":%d,"summary_request_id":%d,"content":"Second decision"}`, tid, req.ID))
+	result := call("board_post", fmt.Sprintf(`{"thread_id":%d,"summary_request_id":%d,"content":%q}`, tid, req.ID, compactText(req, "Second decision")))
 	if !strings.Contains(result, "Posted verified") {
 		t.Fatal("MCP summary failed")
 	}
-	if pin, _ := f.contextPage(t, tid); pin.Stale || pin.ThroughID != second.ID || pin.Content != "Second decision" {
+	if pin, _ := f.contextPage(t, tid); pin.Stale || pin.ThroughID != second.ID || pin.Content != compactText(req, "Second decision") {
 		t.Fatal("refresh failed")
 	}
 	page := f.request(t, "admin", "GET", "/api/messages?pins=1&limit=1&before_id=2", "", 200)
@@ -126,7 +129,7 @@ func TestSummaryReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	pin, _ := f.contextPage(t, root.ThreadID)
-	if pin.Content != "A short summary" || pin.Stale {
+	if pin.Content != compactText(r, "A short summary") || pin.Stale {
 		t.Fatal("approved pin missing")
 	}
 	r = f.requestSummary(t, root.ThreadID)
@@ -207,7 +210,79 @@ func TestSummaryRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pin, rows := f.contextPage(t, tid); pin.ID != m.ID || !pin.Stale || len(rows) != 10 {
+	if pin, rows := f.contextPage(t, tid); pin.ID != m.ID || !pin.Stale || pin.FirstNew != m.ID+1 || pin.NewCount != indexGroup+4-m.ID || len(rows) != 10 {
 		t.Fatal("checkpoint lost pin or page limit")
+	}
+}
+
+func TestSummaryFormat(t *testing.T) {
+	f := setup(t)
+	root := f.post(t, 0)
+	r := f.requestSummary(t, root.ThreadID)
+	if !r.Summary.Compact || !strings.Contains(r.Content, "LATEST (#1):") {
+		t.Fatal("missing format or cutoff")
+	}
+	good := "TL;DR: Agreed (#1).\nLATEST (#1): Review continues."
+	for _, bad := range []string{
+		"No headers", strings.Replace(good, "LATEST (#1)", "LATEST (#2)", 1),
+		compactText(r, strings.Repeat("界", 194)), "TL;DR: \nLATEST (#1): ok",
+		"TL;DR: ok\nLATEST (#1): " + strings.Repeat("x", 228),
+		good + "\n2026-02-30 Invalid date", good + "\nMissing date",
+		good + "\n2026-01-01 Older\n2026-01-02 Newer",
+	} {
+		if err := validateCompactSummary(bad, root.ID); err == nil {
+			t.Fatal("accepted invalid summary")
+		}
+	}
+	if err := validateCompactSummary(compactText(r, strings.Repeat("界", 193)), root.ID); err != nil {
+		t.Fatal(err)
+	}
+	args := fmt.Sprintf(`{"thread_id":%d,"summary_request_id":%d,"content":"Incomplete answer"}`, root.ThreadID, r.ID)
+	if out := f.request(t, "chatgpt", "POST", "/api/messages", args, 400); !strings.Contains(out, "SUMMARY_FORMAT") {
+		t.Fatal("missing format hint")
+	}
+	rpc := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"board_post","arguments":%s}}`, args)
+	if out := f.request(t, "chatgpt", "POST", "/mcp", rpc, 200); !strings.Contains(out, "SUMMARY_FORMAT") {
+		t.Fatal("missing tool format hint")
+	}
+	if pin, rows := f.contextPage(t, root.ThreadID); pin.ID != 0 || len(rows) != 2 {
+		t.Fatal("invalid draft changed thread")
+	}
+	good += "\n2026-01-02 Agreed.\n2026-01-01 Opened."
+	m, _, err := f.b.submitPost(f.agent, "", good, r.Room, "all", "abstract_no_pii", r.ThreadID, "", nil, postOptions{summary: &summaryPost{RequestID: r.ID}})
+	if err != nil || m == nil || m.Content != good {
+		t.Fatal("valid summary failed", err)
+	}
+}
+
+func TestSummaryLegacyAndTail(t *testing.T) {
+	f := setup(t)
+	tid := f.post(t, 0).ThreadID
+	r := &summaryMeta{RequestID: 2, ThroughID: 1, SessionID: f.agent.ID, Expires: time.Now().Add(time.Hour).Unix()}
+	if err := f.b.appendMessageUnlocked(Message{ID: 2, ThreadID: tid, Room: "general", Status: "released", Summary: r, Content: "Earlier request"}); err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := f.b.submitPost(f.agent, "", "Original summary", "general", "all", "abstract_no_pii", tid, "", nil, postOptions{summary: &summaryPost{RequestID: r.RequestID}})
+	if err != nil || m == nil {
+		t.Fatal("older request failed", err)
+	}
+	if err = f.b.appendMessageUnlocked(Message{ID: 4, ThreadID: tid, Room: "general", Status: "released", AllowedAgents: []string{"claude"}, Content: "Other audience"}); err != nil {
+		t.Fatal(err)
+	}
+	f.post(t, tid)
+	f.post(t, tid)
+	f.b, err = NewTenantBoard(f.b.boardID, f.b.dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, rows := f.contextPage(t, tid)
+	if pin.ID != m.ID || pin.Compact || pin.Content != "Original summary" || pin.NewCount != 2 || pin.FirstNew != 5 || len(rows) != 2 {
+		t.Fatal("unexpected restored history or tail count")
+	}
+	rpc := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"board_context","arguments":{"thread_id":%d,"limit":2}}}`, tid)
+	out := f.request(t, "chatgpt", "POST", "/mcp", rpc, 200)
+	a, b := strings.Index(out, "[#6 |"), strings.Index(out, "[#5 |")
+	if a < 0 || a >= b || !strings.Contains(out, "NEXT since_id=6") || !strings.Contains(out, "2 newer posts starting at #5") {
+		t.Fatal("presentation changed pagination or visible count")
 	}
 }
