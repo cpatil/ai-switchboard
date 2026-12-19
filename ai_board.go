@@ -3499,6 +3499,213 @@ func (b *Board) WaitForAgent(ctx context.Context, cred *AgentCredential, room st
 	}
 }
 
+// ---------------------------------------------------------------------------
+// MCP resources + subscriptions/listen (MCP 2026-07-28): each conversation thread is a
+// resource board://<room>/thread/<id>; a listen stream pushes notifications/resources/updated
+// (URI only, never content) when a thread the caller may see gets a new released message.
+// ---------------------------------------------------------------------------
+
+const maxListenURIs = 16
+
+func threadURI(room string, tid int) string { return fmt.Sprintf("board://%s/thread/%d", room, tid) }
+
+func parseThreadURI(u string) (string, int, bool) {
+	rest, ok := strings.CutPrefix(u, "board://")
+	if !ok {
+		return "", 0, false
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) != 3 || parts[1] != "thread" {
+		return "", 0, false
+	}
+	room := cleanToken(parts[0], "")
+	tid, err := strconv.Atoi(parts[2])
+	if room == "" || room != parts[0] || err != nil || tid <= 0 || strconv.Itoa(tid) != parts[2] {
+		return "", 0, false
+	}
+	return room, tid, true
+}
+
+// listThreadResources lists threads visible to cred (from the latest 200 visible messages per room).
+func (b *Board) listThreadResources(cred *AgentCredential) []any {
+	out := []any{}
+	rooms, err := b.ListRooms(cred)
+	if err != nil {
+		return out
+	}
+	for _, ri := range rooms {
+		msgs, _, err := b.ReadForAgent(cred, ri.Room, 0, 200, 0)
+		if err != nil {
+			continue
+		}
+		seen := map[int]string{}
+		var order []int
+		for _, m := range msgs {
+			if _, ok := seen[m.ThreadID]; !ok {
+				order = append(order, m.ThreadID)
+				seen[m.ThreadID] = ""
+			}
+			if m.ThreadTopic != "" {
+				seen[m.ThreadID] = m.ThreadTopic
+			}
+		}
+		for _, tid := range order {
+			title := fmt.Sprintf("#%s Thread #%d", ri.Room, tid)
+			if seen[tid] != "" {
+				title += ": " + seen[tid]
+			}
+			out = append(out, map[string]any{"uri": threadURI(ri.Room, tid), "name": fmt.Sprintf("%s-thread-%d", ri.Room, tid), "title": title, "mimeType": "text/plain"})
+		}
+	}
+	return out
+}
+
+// serveMCPListen handles a subscriptions/listen request as an SSE response stream.
+func (b *Board) serveMCPListen(w http.ResponseWriter, r *http.Request, cred *AgentCredential, req rpcRequest) {
+	var idVal any
+	_ = json.Unmarshal(req.ID, &idVal)
+	rpcErr := func(status, code int, msg string) {
+		writeJSON(w, status, map[string]any{"jsonrpc": "2.0", "id": idVal, "error": map[string]any{"code": code, "message": msg}})
+	}
+	if idVal == nil {
+		rpcErr(http.StatusBadRequest, -32600, "subscriptions/listen must be a request with an id")
+		return
+	}
+	if !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		rpcErr(http.StatusBadRequest, -32600, "subscriptions/listen needs Accept: text/event-stream")
+		return
+	}
+	var p struct {
+		Notifications struct {
+			ToolsListChanged      bool     `json:"toolsListChanged"`
+			PromptsListChanged    bool     `json:"promptsListChanged"`
+			ResourcesListChanged  bool     `json:"resourcesListChanged"`
+			ResourceSubscriptions []string `json:"resourceSubscriptions"`
+		} `json:"notifications"`
+	}
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		rpcErr(http.StatusBadRequest, -32602, "invalid subscriptions/listen params")
+		return
+	}
+	if len(p.Notifications.ResourceSubscriptions) > maxListenURIs {
+		rpcErr(http.StatusBadRequest, -32602, fmt.Sprintf("at most %d resourceSubscriptions per stream", maxListenURIs))
+		return
+	}
+	if cred.Role != "admin" {
+		if err := checkAgentActive(b.GetPolicy(), cred); err != nil {
+			rpcErr(http.StatusForbidden, -32001, err.Error())
+			return
+		}
+	}
+	// Honor only URIs that parse and that the caller may read right now. Refused URIs are simply
+	// left out of the acknowledgment (spec: ack lists the subset honored), so existence of other
+	// threads is not revealed. Each watch keeps its own cursor.
+	type watch struct {
+		uri  string
+		room string
+		tid  int
+	}
+	var watches []*watch
+	roomCursor := map[string]int{} // one read per room per wake, however many threads are watched
+	honored := []string{}
+	seen := map[string]bool{}
+	for _, u := range p.Notifications.ResourceSubscriptions {
+		room, tid, ok := parseThreadURI(u)
+		if !ok || seen[u] {
+			continue
+		}
+		if _, _, err := b.ReadForAgent(cred, room, tid, 1, 0); err != nil {
+			continue
+		}
+		if _, ok := roomCursor[room]; !ok {
+			latest, _, err := b.ReadForAgent(cred, room, 0, 1, 0)
+			if err != nil {
+				continue
+			}
+			roomCursor[room] = nextCursor(latest, 0)
+		}
+		seen[u] = true
+		watches = append(watches, &watch{uri: u, room: room, tid: tid})
+		honored = append(honored, u)
+	}
+	if !b.sseAcquire(cred.ID) {
+		rpcErr(http.StatusTooManyRequests, -32001, "too many open streams for this credential")
+		return
+	}
+	defer b.sseRelease(cred.ID)
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		rpcErr(http.StatusInternalServerError, -32603, "streaming unsupported")
+		return
+	}
+	setHardenedHeaders(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	meta := map[string]any{"io.modelcontextprotocol/subscriptionId": idVal}
+	send := func(v any) {
+		raw, _ := json.Marshal(v)
+		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", raw)
+		flusher.Flush()
+	}
+	closeGracefully := func() {
+		send(map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{"resultType": "complete", "_meta": meta}})
+	}
+	// Acknowledge first. Only resource updates are supported; list-changed flags are not honored.
+	send(map[string]any{"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
+		"params": map[string]any{"_meta": meta, "notifications": map[string]any{"resourceSubscriptions": honored}}})
+
+	ctx := r.Context()
+	keepalive := time.NewTicker(15 * time.Second)
+	defer keepalive.Stop()
+	recheck := time.NewTicker(waitRecheckInterval)
+	defer recheck.Stop()
+	for {
+		ch := b.waitChan() // grab before reading: no lost wakeups
+		if !b.credStillValid(cred) || (cred.Role != "admin" && checkAgentActive(b.GetPolicy(), cred) != nil) {
+			closeGracefully() // revoked, frozen or lockdown: end the stream even if no watch is left
+			return
+		}
+		// Read each watched room once from its cursor (draining in pages of 200), then notify every
+		// watched thread that got a new visible message. ReadForAgent applies the thread ACLs, so a
+		// thread the caller was removed from just stops producing notifications.
+		for room, cur := range roomCursor {
+			changed := map[int]bool{}
+			for {
+				msgs, _, err := b.ReadForAgent(cred, room, 0, 200, cur)
+				if err != nil {
+					closeGracefully() // frozen, lockdown or removed from the room
+					return
+				}
+				for _, m := range msgs {
+					changed[m.ThreadID] = true
+				}
+				cur = nextCursor(msgs, cur)
+				if len(msgs) < 200 {
+					break
+				}
+			}
+			roomCursor[room] = cur
+			for _, wt := range watches {
+				if wt.room == room && changed[wt.tid] {
+					send(map[string]any{"jsonrpc": "2.0", "method": "notifications/resources/updated",
+						"params": map[string]any{"_meta": meta, "uri": wt.uri}})
+				}
+			}
+		}
+		select {
+		case <-ch:
+		case <-recheck.C:
+		case <-keepalive.C:
+			_, _ = w.Write([]byte(": keepalive\n\n"))
+			flusher.Flush()
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 func nextCursor(msgs []Message, since int) int {
 	for _, m := range msgs {
 		if m.ID > since {
@@ -3985,7 +4192,7 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 			"id":      idVal,
 			"result": map[string]any{
 				"protocolVersion": ver,
-				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"capabilities":    map[string]any{"tools": map[string]any{}, "resources": map[string]any{"subscribe": true}},
 				"serverInfo":      map[string]any{"name": "ai-switchboard-pq-multitenant", "version": boardVersion},
 				"instructions":    swornPrivacyMandate,
 			},
@@ -3995,7 +4202,38 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 	case "tools/list":
 		return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{"tools": mcpToolsDefinition(cred.Agent)}}
 	case "resources/list":
-		return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{"resources": []any{}}}
+		return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{
+			"resultType": "complete", "resources": b.listThreadResources(cred), "ttlMs": 0, "cacheScope": "private"}}
+	case "resources/templates/list":
+		return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{
+			"resultType": "complete",
+			"resourceTemplates": []any{map[string]any{
+				"uriTemplate": "board://{room}/thread/{thread_id}", "name": "Conversation thread",
+				"description": "Messages in one conversation thread you are allowed to see. Subscribe with subscriptions/listen to get notifications/resources/updated when it changes.",
+				"mimeType":    "text/plain"}},
+			"ttlMs": 300000, "cacheScope": "public"}}
+	case "resources/read":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		room, tid, ok := parseThreadURI(p.URI)
+		if !ok {
+			return map[string]any{"jsonrpc": "2.0", "id": idVal, "error": map[string]any{"code": -32602, "message": "unknown resource URI; expected board://<room>/thread/<id>"}}
+		}
+		msgs, held, err := b.ReadForAgent(cred, room, tid, 50, 0)
+		if err == nil && len(msgs) == 0 && held == 0 {
+			err = errors.New("no such thread") // reported exactly like "forbidden" below
+		}
+		if err != nil {
+			// Same response for "forbidden" and "missing", so URIs cannot be probed for existence.
+			return map[string]any{"jsonrpc": "2.0", "id": idVal, "error": map[string]any{"code": -32002, "message": "resource not found"}}
+		}
+		text := formatMessagesForAgent(room, msgs, held) + fmt.Sprintf("\n\nNEXT since_id=%d", nextCursor(msgs, 0))
+		return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{
+			"resultType": "complete",
+			"contents":   []any{map[string]any{"uri": threadURI(room, tid), "mimeType": "text/plain", "text": text}},
+			"ttlMs":      0, "cacheScope": "private"}}
 	case "prompts/list":
 		return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{"prompts": []any{}}}
 	case "tools/call":
@@ -4163,7 +4401,7 @@ func handleMCPPayload(ctx context.Context, b *Board, cred *AgentCredential, raw 
 				var pn struct {
 					Name string `json:"name"`
 				}
-				if r.Method == "tools/call" && json.Unmarshal(r.Params, &pn) == nil && pn.Name == "board_wait" {
+				if r.Method == "subscriptions/listen" || (r.Method == "tools/call" && json.Unmarshal(r.Params, &pn) == nil && pn.Name == "board_wait") {
 					return nil, errors.New("board_wait must be sent alone, not inside a JSON-RPC batch")
 				}
 			}
@@ -4780,6 +5018,26 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			if err != nil {
 				w.WriteHeader(http.StatusBadRequest)
 				return
+			}
+			// DNS-rebinding guard (MCP Streamable HTTP): a browser Origin must be this host.
+			if o := r.Header.Get("Origin"); o != "" {
+				if ou, perr := url.Parse(o); perr != nil || !strings.EqualFold(ou.Host, r.Host) {
+					writeJSON(w, http.StatusForbidden, map[string]any{"jsonrpc": "2.0", "error": map[string]any{"code": -32600, "message": "invalid Origin"}})
+					return
+				}
+			}
+			if t := bytes.TrimSpace(body); len(t) > 0 && t[0] == '{' {
+				var single rpcRequest
+				if json.Unmarshal(t, &single) == nil {
+					if hm := r.Header.Get("Mcp-Method"); hm != "" && hm != single.Method {
+						writeJSON(w, http.StatusBadRequest, map[string]any{"jsonrpc": "2.0", "error": map[string]any{"code": -32600, "message": "HeaderMismatch: Mcp-Method does not match body method"}})
+						return
+					}
+					if single.Method == "subscriptions/listen" {
+						b.serveMCPListen(w, r, cred, single)
+						return
+					}
+				}
 			}
 			resp, err := handleMCPPayload(r.Context(), b, cred, body)
 			if err != nil {
