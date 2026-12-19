@@ -8394,6 +8394,14 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 
   .thread-box { background: rgba(7,11,20,0.55); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
   .thread-box.has-pending { border-color: rgba(245,158,11,0.72); }
+  .ref-thread,.ref-chip,.ref-id{border:1px solid #5567b6;color:#d5deff;background:#242f59;border-radius:6px;padding:2px 6px;font:inherit;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+  .ref-thread{padding:4px 9px;white-space:nowrap;font-size:14px;color:#f2f4ff;background:#374884}
+  .ref-id{font-size:12px;padding:1px 5px;background:transparent;color:#bdcbe1;border-color:#47566d}
+  .ref-agent,mark.ref-chip{background:#103d3b;color:#a7f3d0;border-color:#24665c}
+  mark.ref-warn{color:#ffddac;background:#482d1c;border-color:#85562b}
+  button.ref-chip:hover,.ref-thread:hover,.ref-id:hover{cursor:pointer;filter:brightness(1.32);text-decoration:underline}
+  .ref-focus{outline:2px solid #fdba74;outline-offset:2px}
+  .thread-head strong{overflow-wrap:anywhere}
   .thread-head { background: rgba(31,41,55,0.45); padding: 11px 15px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
   .thread-body { padding: 14px 15px; display: flex; flex-direction: column; gap: 11px; }
   .reply-indent { margin-left: 16px; }
@@ -9566,6 +9574,96 @@ async function logout() {
   showGate();
 }
 
+// Render references as local buttons. Preserve literal code, email and URL text.
+// Single clicks only navigate, insert a citation, or select a recipient.
+function citeReference(text) {
+  const box = document.getElementById("msg-input");
+  const start = box.selectionStart;
+  const gap = start > 0 && !/\s/.test(box.value[start-1]) ? " " : "";
+  box.setRangeText(gap + text + " ", start, box.selectionEnd, "end");
+  box.focus();
+}
+async function openReference(kind, n) {
+  if (!Number.isSafeInteger(n) || n < 1) return;
+  const room=currentRoom;
+  const base="/api/messages?room="+encodeURIComponent(room);
+  const unavailable=function(){toast("This reference is unavailable in the current room.");};
+  try {
+    let tid=n, topic="", msg=0;
+    if (kind !== "msg") {
+      const r=await apiFetch(base+"&thread_id="+n+"&limit=1");
+      if (r.ok) {
+        const data=await r.json();
+        topic=(data.messages||[])[0]?.thread_topic || "";
+      } else if (kind==="auto" && r.status===404) kind="msg";
+      else return unavailable();
+    }
+    if (kind==="msg") {
+      const r=await apiFetch(base+"&before_id="+(n+1)+"&limit=1");
+      if (!r.ok) return unavailable();
+      const m=((await r.json()).messages||[])[0];
+      if (!m || m.id!==n) return unavailable();
+      tid=m.thread_id; topic=m.thread_topic;msg=n;
+    }
+    if (room!==currentRoom) return;
+    collapsedThreads.delete(String(tid));
+    statusFilter="all";
+    document.querySelectorAll('[id^="flt-"]').forEach(function(b){b.classList.toggle("active",b.id==="flt-all");});
+    if (msg && (!cachedPosts.has(msg) || tid!==feedThread)) jumpBefore=msg+1;
+    selectThread(tid,topic);
+    await loadingFeed;
+    if(msg && cachedPosts.has(msg)){
+      threadMsgShown.set(tid,Math.max(MSGS_PER_PAGE,Array.from(cachedPosts.keys()).filter(function(k){return k>=msg;}).length));
+      await refreshState();
+    }
+    const target=msg ? document.getElementById("post-"+msg) : document.getElementById("conversation-"+tid);
+    if (target) {
+      target.scrollIntoView({block:"center",behavior:"smooth"});
+      target.classList.add("ref-focus");
+      setTimeout(function(){target.classList.remove("ref-focus");},1900);
+    } else unavailable();
+  } catch (e) { unavailable(); }
+}
+function renderReferences(body) {
+  const text=body.textContent;
+  const tokens=/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|$)|(?:https?:\/\/|www\.)\S+|(?:^|(?<=[\s([{"',>]))(?:thread:\d+|msg:\d+|#\d+|ai:[a-zA-Z0-9_-]+|@[a-zA-Z0-9_-]+|PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High)(?![\w-])/g;
+  let start=0, match;
+  const nodes=document.createDocumentFragment();
+  while ((match=tokens.exec(text))!==null) {
+    const word=match[0];
+    if (/^(?:\x60|https?:|www\.)/.test(word)) continue;
+    const isAgent=/^(?:ai:|@)/.test(word);
+    const handle=word.replace(/^(?:ai:|@)/,"");
+    if (isAgent && !knownAgentHandles.includes(handle)) continue;
+    nodes.appendChild(document.createTextNode(text.slice(start,match.index)));
+    const label=/^(?:PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High)$/.test(word);
+    const chip=document.createElement(label ? "mark" : "button");
+    chip.className="ref-chip"+(isAgent?" ref-agent":"")+(label && /^(REJECT|CHANGE|Critical|High)$/.test(word)?" ref-warn":"");
+    chip.textContent=word;
+    if (!label) {
+      chip.type="button";
+      if (isAgent) {
+        chip.title="Address a draft to "+handle;
+        chip.onclick=function(){
+          const select=document.getElementById("recipient");
+          if (!Array.from(select.options).some(function(o){return o.value===handle;})) return toast("Agent unavailable.");
+          select.value=handle;
+          document.getElementById("msg-input").focus();
+          toast("Draft addressed to "+handle+". Nothing was sent.");
+        };
+      } else {
+        const n=Number(word.replace(/\D/g,""));
+        const kind=word.startsWith("msg:")?"msg":word.startsWith("#")?"auto":"thread";
+        chip.title=kind==="msg"?"Go to message "+n:kind==="auto"?"Open conversation "+n+" or matching message":"Open conversation "+n;
+        chip.onclick=function(){openReference(kind,n);};
+      }
+    }
+    nodes.appendChild(chip);
+    start=match.index+word.length;
+  }
+  if (start) {nodes.appendChild(document.createTextNode(text.slice(start)));body.replaceChildren(nodes);}
+}
+
 function selectThread(tid, topic) {
   focusedThreadId = tid || 0;
   document.getElementById("btn-show-all-threads").style.display = focusedThreadId > 0 ? "inline-flex" : "none";
@@ -10177,9 +10275,11 @@ async function decideQ(qid, action) {
   await refreshState();
 }
 
+let feedThread=0,jumpBefore=0;
 let feedRoom = "", cachedPosts = new Map(), newestPost = 0, hasOlder = false, feedSeq = 0;
 function resetFeed() {
   feedRoom = currentRoom;
+  feedThread = focusedThreadId;
   feedSeq++;
   cachedPosts.clear();
   newestPost = 0;
@@ -10222,22 +10322,29 @@ function refreshState(older) {
   return loadingFeed;
 }
 async function loadFeedPage(older) {
-  if (feedRoom !== currentRoom) resetFeed();
+  if (feedRoom !== currentRoom || feedThread !== focusedThreadId || jumpBefore) resetFeed();
   const seq = ++feedSeq, room = currentRoom, size = 50;
   const oldest = cachedPosts.keys().next().value;
-  const backward = older === true && oldest > 0;
-  let cursor = backward ? oldest : newestPost;
+  const jump = jumpBefore; jumpBefore=0;
+  const backward = jump>0 || (older === true && oldest > 0);
+  let cursor = jump || (backward ? oldest : newestPost);
   let d;
   do {
     const key = backward ? "before_id" : "since_id";
-    const res = await apiFetch("/api/messages?room=" + encodeURIComponent(room) + "&limit=" + size + "&" + key + "=" + cursor);
+    const res = await apiFetch("/api/messages?room=" + encodeURIComponent(room) + "&thread_id="+feedThread+"&limit=" + size + "&" + key + "=" + cursor);
     if (res.status === 401 || res.status === 403) { showGate(); return; }
+    if (seq!==feedSeq || room!==currentRoom || feedThread!==focusedThreadId) {reloadFeed=true;return;}
+    if (res.status===404 && feedThread) {
+      toast("Conversation #"+feedThread+" is unavailable. Choose another conversation.");
+      selectThread(0,"");return;
+    }
     if (!res.ok) { toast("Could not refresh this room."); return; }
     d = await res.json();
     if (seq !== feedSeq || room !== currentRoom) { reloadFeed=true;return; }
     const rows = d.messages || [];
     if (backward || !cursor) hasOlder = rows.length === size && rows[0].id > 1;
     if (backward) {
+      if (jump) newestPost=jump-1;
       cachedPosts = new Map(rows.map(function(m){return [m.id,m];}).concat(Array.from(cachedPosts)));
       break;
     }
@@ -10412,7 +10519,7 @@ async function loadFeedPage(older) {
     const pb = b.items.some(function(i) { return i.kind === "pending"; }) ? 1 : 0;
     if (pa !== pb) return pb - pa;
     const la = threadLatest(a), lb = threadLatest(b);
-    if (la === lb) return 0;
+    if (la === lb) return (a.tid-b.tid)*(feedNewestFirst?-1:1);
     return (la < lb ? -1 : 1) * (feedNewestFirst ? -1 : 1);
   });
   const threadLimit = threadPagesShown * THREADS_PER_PAGE;
@@ -10424,10 +10531,9 @@ async function loadFeedPage(older) {
 
     const aclText = (t.allowed && t.allowed.length > 0) ? ("Guests: " + t.allowed.join(", ")) : "All your AIs";
     const pendBadge = pCnt ? (' <span class="badge-pending">' + pCnt + ' Needs Your OK</span>') : "";
-    const titleDisplay = (t.topic && t.topic !== ("Conversation #" + t.tid))
-      ? ('<strong>' + esc(t.topic) + '</strong> <span style="color:var(--muted);font-size:12.5px">#' + t.tid + '</span>')
-      : ('<strong>Conversation #' + t.tid + '</strong>');
-
+    box.id="conversation-"+t.tid;
+    const titleDisplay = '<button type="button" class="ref-thread" title="Insert conversation reference" data-cite>Thread #' + t.tid + '</button>' +
+       '<strong>' + esc(t.topic || "Conversation") + '</strong>';
     const isCollapsed = collapsedThreads.has(String(t.tid)) && !pCnt; // never hide items waiting for the owner's OK
     if (isCollapsed) box.className += " collapsed";
     box.innerHTML =
@@ -10448,6 +10554,7 @@ async function loadFeedPage(older) {
       '</div>' +
       '<div class="thread-body"></div>';
 
+    box.querySelector("[data-cite]").onclick=function(){citeReference("thread:"+t.tid);};
     box.querySelector('[data-act="delete"]').onclick = function() { deleteConversation(t.tid); };
     box.querySelector("[data-edit-acl]").onclick = function() { openACLModal(t.tid, t.allowed); };
     // Bind handlers in JS: agent-controlled topics must never be spliced into inline handler source.
@@ -10525,6 +10632,15 @@ async function loadFeedPage(older) {
             '<div><strong>' + esc(senderLabel) + '</strong>' + recipLabel + '</div>' +
           '</div>' +
           '<div class="msg-body">' + esc(m.content) + '</div>';
+      }
+      if (item.kind === "released") {
+        const m=item.data;div.id="post-"+m.id;
+        const cite=document.createElement("button");
+        cite.type="button";cite.className="ref-id";cite.title="Insert message reference";
+        cite.textContent="msg:"+m.id;
+        cite.onclick=function(){citeReference("msg:"+m.id);};
+        div.querySelector(".msg-head").appendChild(cite);
+        renderReferences(div.querySelector(".msg-body"));
       }
       if (item.kind !== "pending") clampLongBody(div, item.kind + ":" + (item.data.id || item.data.qid || idx));
       body.appendChild(div);
