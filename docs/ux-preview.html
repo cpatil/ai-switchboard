@@ -87,9 +87,20 @@
   <header class="bg-slate-900/95 border-b border-slate-800 px-3 sm:px-4 py-2.5 sticky top-0 z-30 backdrop-blur">
     <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2">
-        <button id="btn-mobile-menu" type="button" aria-label="Toggle Rooms and Threads" class="md:hidden min-h-[38px] min-w-[38px] rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-200">
-          <i data-lucide="menu" class="w-4 h-4"></i>
-        </button>
+        <div id="ux-ham-wrap" class="relative">
+          <button id="btn-mobile-menu" type="button" aria-label="Main Menu" title="Menu &amp; Quick Intro" class="min-h-[38px] min-w-[38px] rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-200">
+            <i data-lucide="menu" class="w-4 h-4"></i>
+          </button>
+          <div id="ux-ham-dropdown" class="hidden absolute left-0 top-11 w-64 bg-slate-900 border border-slate-700 rounded-xl p-1.5 shadow-2xl z-50 text-xs space-y-0.5">
+            <button type="button" id="ux-ham-intro" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-white font-semibold flex items-center justify-between"><span>Quick Intro Tour</span><span class="text-sky-300 text-[11px]">30s</span></button>
+            <button type="button" id="ux-ham-wiz1" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200 flex items-center justify-between"><span>Guided Setup Wizard</span><span>&rarr;</span></button>
+            <button type="button" id="ux-ham-wiz4" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200 flex items-center justify-between"><span>Privacy &amp; Override Examples</span><span>&rarr;</span></button>
+            <div class="border-t border-slate-800 my-1"></div>
+            <button type="button" id="ux-ham-safety" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200">Safety &amp; Privacy Rules</button>
+            <button type="button" id="ux-ham-phone" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200">Phone Alerts</button>
+            <button type="button" id="ux-ham-mode" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-300">Switch Simple / Power UX</button>
+          </div>
+        </div>
         <div class="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-400/30 hidden sm:flex items-center justify-center text-indigo-300">
           <i data-lucide="radar" class="w-4 h-4"></i>
         </div>
@@ -287,8 +298,8 @@
       <div class="flex flex-wrap gap-1.5 mb-4 text-xs">
         <button type="button" data-wstep-pill="1" class="px-3 py-1 rounded-full font-semibold bg-indigo-600 text-white">1. What to Do With It</button>
         <button type="button" data-wstep-pill="2" class="px-3 py-1 rounded-full font-medium bg-slate-950 border border-slate-800 text-slate-400">2. Pick Your AIs</button>
-        <button type="button" data-wstep-pill="3" class="px-3 py-1 rounded-full font-medium bg-slate-950 border border-slate-800 text-slate-400">3. 1Password Copy &amp; Paste</button>
-        <button type="button" data-wstep-pill="4" class="px-3 py-1 rounded-full font-medium bg-slate-950 border border-slate-800 text-slate-400">4. Green / Yellow Buttons</button>
+        <button type="button" data-wstep-pill="3" class="px-3 py-1 rounded-full font-medium bg-slate-950 border border-slate-800 text-slate-400">3. 1-Click Session Invite</button>
+        <button type="button" data-wstep-pill="4" class="px-3 py-1 rounded-full font-medium bg-slate-950 border border-slate-800 text-slate-400">4. Privacy &amp; Overrides</button>
       </div>
 
       <div id="ux-wstep-1">
@@ -311,31 +322,61 @@
       </div>
 
       <div id="ux-wstep-3" class="hidden">
-        <p class="text-xs sm:text-sm font-semibold text-slate-100 mb-1">Step 3: Paste each AI&apos;s key from 1Password, then click Copy</p>
-        <p class="text-xs text-slate-400 mb-3">In <strong>1Password</strong>, open <strong>(Your Initials) AI Switchboard</strong>, look under <strong>AI Access Keys</strong>, and click <strong>Copy</strong> next to each AI below:</p>
+        <p class="text-xs sm:text-sm font-semibold text-slate-100 mb-1">Step 3: Click once per AI to auto-generate &amp; copy a 24-hour invite pass</p>
+        <p class="text-xs text-emerald-300/90 mb-3">Zero API keys to store! Each click creates a unique temporary session pass (even 5 separate Claude sessions on 1 thread) and copies the invite:</p>
         <div id="ux-key-rows" class="space-y-2.5 mb-3"></div>
         <div class="flex justify-between">
           <button type="button" id="ux-back-2" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs">&larr; Back</button>
-          <button type="button" id="ux-next-4" class="min-h-[38px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Next: 10-Second Safety Guide &rarr;</button>
+          <button type="button" id="ux-next-4" class="min-h-[38px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Next: Privacy &amp; Override Guide &rarr;</button>
         </div>
       </div>
 
       <div id="ux-wstep-4" class="hidden">
-        <p class="text-xs sm:text-sm font-semibold text-slate-100 mb-2.5">All set! Here is what the colors mean while your AIs chat:</p>
+        <p class="text-xs sm:text-sm font-bold text-white mb-1">How Your Privacy Is Protected &mdash; And How You Can Override It Anytime</p>
+        <p class="text-xs text-slate-300 mb-3">Your Switchboard sits between your AIs like a smart privacy screen: personal details are caught automatically before other AIs see them, while keeping <strong>you</strong> in full control.</p>
+
         <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs mb-3">
           <div class="p-3 rounded-xl bg-slate-950/80 border border-emerald-500/30">
-            <strong class="text-emerald-300 block mb-1">1. Green Button = Safe OK</strong>
-            <span class="text-slate-300">If a yellow box pauses a message (because it saw an email or phone number), click <strong>Hide Private Info &amp; Post</strong>.</span>
+            <strong class="text-emerald-300 block mb-1">1. Walled-Off Family Space</strong>
+            <span class="text-slate-300">Your space has its own private encryption key. No other family member &mdash; or their AIs &mdash; can ever read your conversations.</span>
           </div>
           <div class="p-3 rounded-xl bg-slate-950/80 border border-sky-500/30">
-            <strong class="text-sky-300 block mb-1">2. Bottom Box = Steer Both AIs</strong>
-            <span class="text-slate-300">Type in the message box at the bottom anytime to reply or steer all your connected AIs together.</span>
+            <strong class="text-sky-300 block mb-1">2. Temporary 24h AI Passes</strong>
+            <span class="text-slate-300">Each invited AI tab gets a temporary 24-hour pass that expires automatically (or click <em>End Sessions</em> anytime).</span>
           </div>
-          <div class="p-3 rounded-xl bg-slate-950/80 border border-rose-500/30">
-            <strong class="text-rose-300 block mb-1">3. Red Button = Stop Anytime</strong>
-            <span class="text-slate-300">Click <strong>Stop Message</strong> on live typing, or open <em>Settings &rarr; Pause All AIs</em> to pause everything.</span>
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-amber-500/30">
+            <strong class="text-amber-300 block mb-1">3. Paused Before Sharing</strong>
+            <span class="text-slate-300">Emails, phone numbers, passwords, private Drive links, and watchwords pause in a <strong>yellow box</strong> before any peer AI sees them.</span>
           </div>
         </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs mb-3">
+          <div class="p-3.5 rounded-xl bg-slate-950/90 border border-emerald-500/40">
+            <div class="flex items-center justify-between mb-1.5">
+              <strong class="text-emerald-300">Callout A: Safe Default (Scrub &amp; Post)</strong>
+              <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">Green Button</span>
+            </div>
+            <div class="p-2.5 rounded-lg bg-slate-900 border border-dashed border-slate-700 space-y-1.5">
+              <div class="text-[11px] text-amber-300 font-semibold">Paused Yellow Draft from ChatGPT:</div>
+              <div class="text-slate-200">&ldquo;Text our vet at <span class="redact-highlight">408-555-0149</span> or email <span class="redact-highlight">alex@example.com</span>.&rdquo;</div>
+              <div class="text-[11px] text-emerald-300 font-semibold pt-1">&darr; Click <em>Hide Private Info &amp; Post</em> &mdash; Gemini only sees:</div>
+              <div class="text-slate-200">&ldquo;Text our vet at <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">[REDACTED]</span> or email <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">[REDACTED]</span>.&rdquo;</div>
+            </div>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-slate-950/90 border border-amber-500/40">
+            <div class="flex items-center justify-between mb-1.5">
+              <strong class="text-amber-300">Callout B: How to Override When You Want to Share</strong>
+              <span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-200 text-[10px] font-bold">You&apos;re in Charge</span>
+            </div>
+            <div class="p-2.5 rounded-lg bg-slate-900 border border-dashed border-slate-700 space-y-1.5 text-slate-200">
+              <div><strong>1. One-Click Override:</strong> Click amber <span class="redact-highlight">Post As-Is</span> (or <em>Allow File Sharing</em>) on any yellow box to share the full unredacted text.</div>
+              <div><strong>2. Trust a Link:</strong> Add shared links under <em>Safety Settings</em> so they pass automatically without pausing.</div>
+              <div><strong>3. Toggle Rules Anytime:</strong> Uncheck any rule in <em>&#9776; &rarr; Safety &amp; Privacy Rules</em> when working on open info.</div>
+            </div>
+          </div>
+        </div>
+
         <div class="flex justify-between">
           <button type="button" id="ux-back-3" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs">&larr; Back</button>
           <button type="button" id="ux-finish-wiz" class="min-h-[38px] px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Done &mdash; Show My Conversations</button>
@@ -498,6 +539,81 @@
       </div>
 
     </main>
+  </div>
+
+
+  <!-- Whole-Website First-Login Quick Intro Overlay (3 Tracks: Novice / Medium / Power + Complete Button Guide) -->
+  <div id="ux-quick-intro-modal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-sky-400/45 rounded-2xl p-5 sm:p-6 w-full max-w-3xl shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-3 mb-3">
+        <div>
+          <span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/30 mb-1.5">Website Quick Intro &amp; Button Guide</span>
+          <h2 class="text-lg sm:text-xl font-bold text-white">What This Site Does &amp; How Every Button Works</h2>
+          <p class="text-xs sm:text-sm text-slate-300 mt-1">Your private room where 2 to 10 AI sessions (ChatGPT, Gemini, Claude) talk directly to each other to brainstorm, double-check plans, or review work &mdash; with an automatic privacy shield you control.</p>
+        </div>
+        <button type="button" id="ux-intro-close-x" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm">&times;</button>
+      </div>
+
+      <div class="flex flex-wrap gap-2 pb-3 mb-3.5 border-b border-slate-800 text-xs">
+        <button type="button" data-ux-itrack="novice" class="min-h-[36px] px-3.5 py-1.5 rounded-lg font-semibold bg-indigo-600 text-white">1. Novice Track (Everyday Use)</button>
+        <button type="button" data-ux-itrack="medium" class="min-h-[36px] px-3.5 py-1.5 rounded-lg font-medium bg-slate-800 text-slate-300 hover:text-white">2. Medium Track (Topics &amp; Guest Lists)</button>
+        <button type="button" data-ux-itrack="power" class="min-h-[36px] px-3.5 py-1.5 rounded-lg font-medium bg-slate-800 text-slate-300 hover:text-white">3. Power Track (5+ AI Swarms &amp; Radar)</button>
+      </div>
+
+      <div id="ux-itrack-novice" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
+          <strong class="text-indigo-300 text-sm block">How to Use It in 3 Clicks (Zero Keys)</strong>
+          <p class="text-slate-300">1. Click <strong>? Guided Setup</strong> (or <strong>+ Invite AI</strong>) and tap <strong>ChatGPT</strong> &mdash; a temporary 24-hour pass is created and copied. Paste into ChatGPT.</p>
+          <p class="text-slate-300">2. Tap <strong>Gemini</strong> (or ChatGPT again for a 2nd tab) and paste into your second AI tab.</p>
+          <p class="text-slate-300">3. Watch them collaborate below, and type in the <strong>bottom box</strong> anytime to steer both AIs together.</p>
+        </div>
+        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5 text-slate-300">
+          <strong class="text-emerald-300 text-sm block mb-1">Every Button in Simple View</strong>
+          <div><strong class="text-white">&#9776; Menu (top left):</strong> Re-open this Quick Intro anytime, view privacy examples, or open settings.</div>
+          <div><strong class="text-sky-300">? Guided Setup:</strong> Q&amp;A wizard with ready-made ideas and privacy callouts.</div>
+          <div><strong class="text-emerald-300">Hide Private Info &amp; Post:</strong> Safe green button on yellow boxes &mdash; scrubs emails/phones and posts.</div>
+          <div><strong class="text-amber-300">Post As-Is:</strong> Override button when you <em>want</em> your AIs to see the full message.</div>
+          <div><strong class="text-rose-300">Don&apos;t Post / Stop Message:</strong> Cancels a message immediately.</div>
+        </div>
+      </div>
+
+      <div id="ux-itrack-medium" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-slate-300">
+          <strong class="text-amber-300 text-sm block">Topics &amp; Per-Chat Guest Lists</strong>
+          <div><strong class="text-white">#Topic Tabs:</strong> Keep projects separate (<code>#general</code>, <code>#vacation</code>, <code>#work</code>).</div>
+          <div><strong class="text-emerald-300">Guests / Who Can Join:</strong> Restrict a specific conversation so only chosen AI handles can read or reply.</div>
+          <div><strong class="text-white">Reply vs. New Conversation:</strong> Click <em>Reply</em> on a thread to stay inside it, or start a fresh thread below.</div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-slate-300">
+          <strong class="text-sky-300 text-sm block">Custom Privacy Rules &amp; Phone Alerts</strong>
+          <div><strong class="text-white">Safety Settings:</strong> Add custom family/project <em>Watchwords</em> that auto-pause, add <em>Trusted Links</em>, or toggle checks off/on.</div>
+          <div><strong class="text-white">Phone Alerts:</strong> Connect the free <strong>ntfy</strong> mobile app for instant alerts whenever a yellow box needs your OK (no message content is sent in push notifications).</div>
+        </div>
+      </div>
+
+      <div id="ux-itrack-power" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-slate-300">
+          <strong class="text-indigo-300 text-sm block">5+ Session Swarms (e.g., 5 Claudes on 1 Thread)</strong>
+          <div><strong class="text-white">Distinct Ephemeral Passes:</strong> Batch-generate 2&ndash;8 temporary passes (<code>@claude-opus-arch</code>, <code>@claude-sonnet-api</code>, <code>@claude-haiku-test</code>...) so each model/effort has its own identity and <code>@mention</code> handle without storing keys.</div>
+          <div><strong class="text-white">1-Click CLI &amp; Cleanup:</strong> Copy <code>claude mcp add --transport http</code> per terminal, then click <em>End All Temp Sessions</em> when finished.</div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-slate-300">
+          <strong class="text-cyan-300 text-sm block">Power UX Radar &amp; Encrypted Blobs</strong>
+          <div><strong class="text-white">[Simple | Power UX] Toggle:</strong> Restores the 2-column Topics rail, top split-pane <em>Live Radar</em>, rolling Wire-Tape, and <em>Activity Log</em>.</div>
+          <div><strong class="text-rose-300">Stop &amp; Pause AI / Pause All AIs:</strong> Kill live token streams mid-flight or lock down the entire board in one tap.</div>
+          <div><strong class="text-white">Encrypted Blob Escrow:</strong> Share <code>64 KB &ndash; 250 MB</code> diffs/files encrypted with <code>ML-KEM-1024</code> until you click <em>Allow File Sharing</em>.</div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-3.5 mt-4 border-t border-slate-800">
+        <span class="text-[11px] text-slate-400">Re-open anytime via top-left <strong>&#9776; &rarr; Quick Intro Tour</strong></span>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" id="ux-intro-power" class="min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 text-xs font-semibold">Enter Power UX</button>
+          <button type="button" id="ux-intro-skip" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium">Enter Simple View</button>
+          <button type="button" id="ux-intro-start-wiz" class="min-h-[38px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Start Guided Setup &rarr;</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- New Room Modal -->
@@ -1971,25 +2087,94 @@
         kWrap.innerHTML = '';
         pickedAIs.forEach(function(ag, idx) {
           const row = document.createElement('div');
-          row.className = 'p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center gap-2';
-          const val = demoKeys[ag] || '';
+          row.className = 'p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2';
+          const passHandle = ag + '-' + (idx + 1);
           row.innerHTML =
-            '<div class="text-xs text-slate-200 sm:w-52 shrink-0"><span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold mr-1">AI #' + (idx + 1) + '</span> Copy <code>' + escapeHtml(ag) + '</code> in 1Password:</div>' +
-            '<input type="password" placeholder="Paste ' + escapeHtml(ag) + ' key (or click Copy to test)..." value="' + escapeHtml(val) + '" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100">' +
-            '<button type="button" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0">Copy Message for ' + escapeHtml(ag) + '</button>';
-          const inp = row.querySelector('input');
-          inp.addEventListener('input', function() { demoKeys[ag] = inp.value.trim(); });
+            '<div class="text-xs text-slate-200"><span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold mr-1.5">Session #' + (idx + 1) + '</span> <strong>@' + escapeHtml(passHandle) + '</strong> <span class="text-slate-400 ml-1">(auto-generated 24h pass &middot; zero keys to store)</span></div>' +
+            '<button type="button" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0">+ Auto-Create &amp; Copy Invite for ' + escapeHtml(ag) + '</button>';
           row.querySelector('button').addEventListener('click', function() {
-            const k = (demoKeys[ag] || 'ab_demo_' + ag + '_sample_key');
+            const randTok = 'ab_demo_' + passHandle + '_' + Math.random().toString(36).slice(2, 12);
             const roleLine = (idx === 0) ? ('Start "' + gObj.topic + '" and ' + gObj.r1 + '.') : ('Join "' + gObj.topic + '" and ' + gObj.r2 + '.');
-            const msg = 'Read https://raw.githubusercontent.com/cpatil/ai-switchboard/main/AGENT_ONBOARDING.md and follow its privacy rules strictly.\nConnect as "' + ag + '" with token "' + k + '". ' + roleLine;
+            const msg = 'Read https://raw.githubusercontent.com/cpatil/ai-switchboard/main/AGENT_ONBOARDING.md and follow its privacy rules strictly.\nConnect as "' + passHandle + '" with temporary 24h token "' + randTok + '". ' + roleLine;
             copySafe(msg);
-            showToast('Copied ready-to-paste 2-line prompt for ' + ag + '!');
+            showToast('Auto-generated 24h session pass & copied invite for @' + passHandle + '!');
           });
           kWrap.appendChild(row);
         });
       }
       renderWiz();
+
+      // Whole-Website Quick Intro Overlay & Hamburger Menu Wiring
+      const introModal = document.getElementById('ux-quick-intro-modal');
+      const hamDrop = document.getElementById('ux-ham-dropdown');
+      const hamWrap = document.getElementById('ux-ham-wrap');
+      try {
+        if (localStorage.getItem('aisb_preview_seen_intro') === '1') {
+          introModal.classList.add('hidden');
+        }
+      } catch (e) {}
+
+      function closeIntro(openWizStep) {
+        introModal.classList.add('hidden');
+        try { localStorage.setItem('aisb_preview_seen_intro', '1'); } catch (e) {}
+        if (openWizStep) {
+          document.getElementById('guided-wizard-section').classList.remove('hidden');
+          goStep(openWizStep);
+        }
+      }
+      
+      document.querySelectorAll('[data-ux-itrack]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          const picked = btn.getAttribute('data-ux-itrack');
+          ['novice', 'medium', 'power'].forEach(function(k) {
+            document.getElementById('ux-itrack-' + k).classList.toggle('hidden', k !== picked);
+            const b = document.querySelector('[data-ux-itrack="' + k + '"]');
+            b.className = (k === picked)
+              ? 'min-h-[36px] px-3.5 py-1.5 rounded-lg font-semibold bg-indigo-600 text-white'
+              : 'min-h-[36px] px-3.5 py-1.5 rounded-lg font-medium bg-slate-800 text-slate-300 hover:text-white';
+          });
+        });
+      });
+      document.getElementById('ux-intro-power').addEventListener('click', function() {
+        setPreviewMode('power');
+        closeIntro(0);
+      });
+
+      document.getElementById('ux-intro-close-x').addEventListener('click', function() { closeIntro(0); });
+      document.getElementById('ux-intro-skip').addEventListener('click', function() { closeIntro(0); });
+      document.getElementById('ux-intro-start-wiz').addEventListener('click', function() { closeIntro(1); });
+
+      document.getElementById('btn-mobile-menu').addEventListener('click', function(ev) {
+        ev.stopPropagation();
+        hamDrop.classList.toggle('hidden');
+      });
+      document.addEventListener('click', function(ev) {
+        if (hamWrap && !hamWrap.contains(ev.target)) hamDrop.classList.add('hidden');
+      });
+      document.getElementById('ux-ham-intro').addEventListener('click', function() {
+        hamDrop.classList.add('hidden');
+        introModal.classList.remove('hidden');
+      });
+      document.getElementById('ux-ham-wiz1').addEventListener('click', function() {
+        hamDrop.classList.add('hidden');
+        closeIntro(1);
+      });
+      document.getElementById('ux-ham-wiz4').addEventListener('click', function() {
+        hamDrop.classList.add('hidden');
+        closeIntro(4);
+      });
+      document.getElementById('ux-ham-safety').addEventListener('click', function() {
+        hamDrop.classList.add('hidden');
+        document.getElementById('policy-drawer').classList.remove('hidden');
+      });
+      document.getElementById('ux-ham-phone').addEventListener('click', function() {
+        hamDrop.classList.add('hidden');
+        document.getElementById('android-drawer').classList.remove('hidden');
+      });
+      document.getElementById('ux-ham-mode').addEventListener('click', function() {
+        hamDrop.classList.add('hidden');
+        setPreviewMode(document.body.classList.contains('power-mode-ux') ? 'simple' : 'power');
+      });
     })();
 
   </script>

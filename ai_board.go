@@ -66,7 +66,7 @@ import (
 )
 
 const (
-	boardVersion          = "4.4.1"
+	boardVersion          = "4.5.0"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -285,7 +285,19 @@ type AgentCredential struct {
 	Role      string `json:"role"`
 	TokenHash string `json:"token_hash"`
 	CreatedAt string `json:"created_at"`
+	ExpiresAt string `json:"expires_at,omitempty"`
 	Revoked   bool   `json:"revoked"`
+}
+
+func isCredentialExpired(c AgentCredential) bool {
+	if strings.TrimSpace(c.ExpiresAt) == "" {
+		return false
+	}
+	exp, err := time.Parse(time.RFC3339, c.ExpiresAt)
+	if err != nil {
+		return false
+	}
+	return time.Now().UTC().After(exp)
 }
 
 type RoomInfo struct {
@@ -1548,6 +1560,152 @@ func (b *Board) RevokeToken(target string) (int, error) {
 	return count, err
 }
 
+func (b *Board) IssueSessionBatch(prefix string, labels []string, count int, ttlHours int, threadID int) ([]map[string]any, error) {
+	base := cleanToken(prefix, "claude")
+	if base == "" || base == "admin" {
+		base = "ai"
+	}
+	if ttlHours <= 0 {
+		ttlHours = 24
+	}
+	if ttlHours > 720 {
+		ttlHours = 720
+	}
+	if len(labels) > 0 {
+		count = len(labels)
+	}
+	if count <= 0 {
+		count = 1
+	}
+	if count > 12 {
+		count = 12
+	}
+	expStr := time.Now().UTC().Add(time.Duration(ttlHours) * time.Hour).Format(time.RFC3339)
+	var minted []map[string]any
+	var newHandles []string
+
+	err := b.withLock(true, func() error {
+		list, err := b.loadAgentsUnlocked()
+		if err != nil {
+			return err
+		}
+		active := make(map[string]bool)
+		for _, c := range list {
+			if !c.Revoked && !isCredentialExpired(c) {
+				active[c.Agent] = true
+			}
+		}
+
+		for i := 0; i < count; i++ {
+			var handle string
+			if i < len(labels) && cleanToken(labels[i], "") != "" {
+				tag := cleanToken(labels[i], "")
+				cand := base + "-" + tag
+				if strings.HasPrefix(tag, base+"-") {
+					cand = tag
+				}
+				handle = cand
+				suffix := 2
+				for active[handle] {
+					handle = fmt.Sprintf("%s-%d", cand, suffix)
+					suffix++
+				}
+			} else {
+				num := 1
+				for {
+					cand := fmt.Sprintf("%s-%d", base, num)
+					if !active[cand] {
+						handle = cand
+						break
+					}
+					num++
+				}
+			}
+			active[handle] = true
+			newHandles = append(newHandles, handle)
+
+			secretBytes := make([]byte, 32)
+			if _, err := rand.Read(secretBytes); err != nil {
+				return err
+			}
+			idBytes := make([]byte, 4)
+			_, _ = rand.Read(idBytes)
+
+			var rawToken string
+			if b.boardID != "" {
+				rawToken = fmt.Sprintf("ab_%s_%s_%s", b.boardID, handle, base64.RawURLEncoding.EncodeToString(secretBytes))
+			} else {
+				rawToken = fmt.Sprintf("ab_%s_%s", handle, base64.RawURLEncoding.EncodeToString(secretBytes))
+			}
+			cred := AgentCredential{
+				ID:        fmt.Sprintf("%s-%s", handle, hex.EncodeToString(idBytes)),
+				BoardID:   b.boardID,
+				Agent:     handle,
+				Role:      "agent",
+				TokenHash: hashTokenHex(rawToken),
+				CreatedAt: time.Now().UTC().Format(time.RFC3339),
+				ExpiresAt: expStr,
+			}
+			list = append(list, cred)
+			minted = append(minted, map[string]any{
+				"id":         cred.ID,
+				"agent":      cred.Agent,
+				"token":      rawToken,
+				"expires_at": cred.ExpiresAt,
+				"board_url":  b.boardBaseURL(),
+				"mcp_url":    b.boardBaseURL() + "/mcp?token=" + rawToken,
+			})
+		}
+
+		if err := b.saveAgentsUnlocked(list); err != nil {
+			return err
+		}
+
+		// If invited to a specific thread that currently has a restricted guest list, automatically add these session handles!
+		if threadID > 0 && len(newHandles) > 0 {
+			pol := b.loadPolicyUnlocked()
+			key := strconv.Itoa(threadID)
+			if existing, restricted := pol.ThreadACLs[key]; restricted && len(existing) > 0 {
+				seen := make(map[string]bool)
+				for _, h := range existing {
+					seen[h] = true
+				}
+				for _, h := range newHandles {
+					if !seen[h] {
+						existing = append(existing, h)
+						seen[h] = true
+					}
+				}
+				pol.ThreadACLs[key] = existing
+				_ = b.savePolicyUnlocked(pol)
+			}
+		}
+		return nil
+	})
+	return minted, err
+}
+
+func (b *Board) ExpireTempTokens() (int, error) {
+	count := 0
+	err := b.withLock(true, func() error {
+		list, err := b.loadAgentsUnlocked()
+		if err != nil {
+			return err
+		}
+		for i := range list {
+			if list[i].Role != "admin" && list[i].ExpiresAt != "" && !list[i].Revoked {
+				list[i].Revoked = true
+				count++
+			}
+		}
+		if count > 0 {
+			return b.saveAgentsUnlocked(list)
+		}
+		return nil
+	})
+	return count, err
+}
+
 func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 	tok := strings.TrimSpace(rawToken)
 	if !strings.HasPrefix(tok, "ab_") {
@@ -1558,6 +1716,7 @@ func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 	}
 	candidate := []byte(hashTokenHex(tok))
 	var matched *AgentCredential
+	wasExpired := false
 	err := b.withLock(false, func() error {
 		list, err := b.loadAgentsUnlocked()
 		if err != nil {
@@ -1565,10 +1724,14 @@ func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 		}
 		for i := range list {
 			c := list[i]
-			if c.Revoked {
-				continue
-			}
 			if subtle.ConstantTimeCompare([]byte(c.TokenHash), candidate) == 1 {
+				if c.Revoked {
+					continue
+				}
+				if isCredentialExpired(c) {
+					wasExpired = true
+					continue
+				}
 				copyCred := c
 				copyCred.BoardID = b.boardID
 				matched = &copyCred
@@ -1580,6 +1743,9 @@ func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 		return nil, err
 	}
 	if matched == nil {
+		if wasExpired {
+			return nil, errors.New("temporary session pass expired — click '+ Invite AI' on your switchboard for a fresh pass")
+		}
 		return nil, errors.New("invalid or revoked session token")
 	}
 	return matched, nil
@@ -4201,22 +4367,47 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 						"agent":      c.Agent,
 						"role":       c.Role,
 						"created_at": c.CreatedAt,
+						"expires_at": c.ExpiresAt,
+						"expired":    isCredentialExpired(c),
 						"revoked":    c.Revoked,
 					})
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "board_id": b.boardID, "tokens": safeList})
 			case http.MethodPost:
 				var in struct {
-					Action string `json:"action"` // "issue" or "revoke"
-					Agent  string `json:"agent"`
-					Role   string `json:"role"`
-					Target string `json:"target"`
+					Action   string   `json:"action"` // "invite_batch", "expire_temp", "issue", or "revoke"
+					Agent    string   `json:"agent"`
+					Prefix   string   `json:"prefix"`
+					Labels   []string `json:"labels"`
+					Count    int      `json:"count"`
+					TTLHours int      `json:"ttl_hours"`
+					ThreadID int      `json:"thread_id"`
+					Role     string   `json:"role"`
+					Target   string   `json:"target"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON"})
 					return
 				}
 				switch in.Action {
+				case "invite_batch":
+					pref := in.Prefix
+					if pref == "" {
+						pref = in.Agent
+					}
+					sessions, err := b.IssueSessionBatch(pref, in.Labels, in.Count, in.TTLHours, in.ThreadID)
+					if err != nil {
+						writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+						return
+					}
+					writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "sessions": sessions})
+				case "expire_temp":
+					n, err := b.ExpireTempTokens()
+					if err != nil {
+						writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+						return
+					}
+					writeJSON(w, http.StatusOK, map[string]any{"ok": true, "expired_count": n})
 				case "issue":
 					c, secret, err := b.IssueToken(in.Agent, in.Role)
 					if err != nil {
@@ -4547,7 +4738,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					tokList, _ := b.ListTokens()
 					seenH := make(map[string]bool)
 					for _, t := range tokList {
-						if !t.Revoked && t.Role != "admin" && !seenH[t.Agent] {
+						if !t.Revoked && !isCredentialExpired(t) && t.Role != "admin" && !seenH[t.Agent] {
 							seenH[t.Agent] = true
 							agentHandles = append(agentHandles, t.Agent)
 						}
@@ -5378,6 +5569,19 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     .action-row { display: grid !important; grid-template-columns: 1fr !important; }
     .reply-indent { margin-left: 8px; }
   }
+
+  .ham-wrap { position: relative; }
+  .ham-menu { display: none; position: absolute; top: 46px; left: 0; width: 270px; background: #111827; border: 1px solid rgba(148,163,184,0.32); border-radius: 14px; padding: 8px; z-index: 85; box-shadow: 0 18px 38px rgba(0,0,0,0.55); }
+  .ham-menu.open { display: flex; flex-direction: column; gap: 3px; }
+  .ham-item { width: 100%; text-align: left; background: transparent; border: 0; color: var(--text); padding: 9px 12px; border-radius: 9px; font-size: 13.5px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; }
+  .ham-item:hover { background: var(--surface-2); }
+  .ham-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+  .callout-box { background: rgba(7,11,20,0.78); border: 1px solid var(--border); border-radius: 13px; padding: 14px 15px; }
+  .callout-sample { margin-top: 8px; padding: 9px 11px; border-radius: 9px; background: rgba(17,24,39,0.95); border: 1px dashed rgba(148,163,184,0.3); font-size: 12.5px; line-height: 1.5; }
+  .hl-warn { background: rgba(245,158,11,0.25); color: #fde68a; padding: 1px 6px; border-radius: 5px; font-weight: 600; }
+  .hl-safe { background: rgba(16,185,129,0.2); color: #6ee7b7; padding: 1px 6px; border-radius: 5px; font-weight: 600; }
+  .intro-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
+  .intro-tile { background: rgba(7,11,20,0.72); border: 1px solid var(--border); border-radius: 13px; padding: 14px 15px; }
   #toast { display: none; position: fixed; bottom: 18px; right: 18px; left: 18px; max-width: 430px; margin-left: auto; background: #1e293b; border: 1px solid #64748b; padding: 13px 16px; border-radius: 12px; font-size: 13.5px; z-index: 90; box-shadow: 0 12px 30px rgba(0,0,0,0.45); }
 </style>
 </head>
@@ -5417,6 +5621,23 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 <header>
   <div class="header-inner">
     <div class="brand">
+      <div class="ham-wrap">
+        <button class="btn" type="button" id="btn-hamburger" aria-label="Main Menu" title="Menu &amp; Quick Intro" style="min-width:40px;padding:7px 11px;font-size:16px" onclick="toggleHamburgerMenu(event)">&#9776;</button>
+        <div id="hamburger-menu" class="ham-menu">
+          <button type="button" class="ham-item" onclick="openQuickIntro(true)"><span><strong>Quick Intro Tour</strong></span><span style="color:#38bdf8;font-size:11.5px">30s</span></button>
+          <button type="button" class="ham-item" onclick="openWizardAtStep(1)"><span>Guided Setup Wizard</span><span>&rarr;</span></button>
+          <button type="button" class="ham-item" onclick="openWizardAtStep(4)"><span>How Privacy &amp; Overrides Work</span><span>&rarr;</span></button>
+          <div class="ham-sep"></div>
+          <button type="button" class="ham-item" onclick="closeHamburger();toggleConnectDrawer()"><span>+ Invite AI Sessions</span><span>24h</span></button>
+          <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('safety')"><span>Safety &amp; Privacy Rules</span></button>
+          <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('phone')"><span>Phone Alerts</span></button>
+          <button type="button" class="ham-item" id="ham-family-btn" style="display:none" onclick="closeHamburger();openSettingsTabDirect('family')"><span>Family Spaces</span></button>
+          <div class="ham-sep"></div>
+          <button type="button" class="ham-item" onclick="closeHamburger();setUXMode(uxMode==='power'?'simple':'power')"><span>Switch Simple / Power View</span></button>
+          <button type="button" class="ham-item" style="color:#fda4af" onclick="closeHamburger();toggleLockdown()"><span>Pause / Resume All AIs</span></button>
+          <button type="button" class="ham-item" style="color:var(--muted)" onclick="closeHamburger();logout()"><span>Sign Out</span></button>
+        </div>
+      </div>
       <h1>AI Switchboard</h1>
       <span class="pill pq">Private</span>
       <span class="pill" id="whoami-pill">Signed out</span>
@@ -5427,7 +5648,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <button type="button" class="mode-opt" id="btn-mode-power" onclick="setUXMode('power')">Power UX</button>
       </div>
       <button class="btn help-btn" type="button" onclick="toggleWizard()">? Guided Setup</button>
-      <button class="btn primary" type="button" onclick="toggleConnectDrawer()">+ Connect AI</button>
+      <button class="btn primary" type="button" onclick="toggleConnectDrawer()">+ Invite AI</button>
       <button class="btn power-only" type="button" onclick="openSettingsTabDirect('phone')">Phone Alerts</button>
       <button class="btn power-only" type="button" onclick="openSettingsTabDirect('safety')">Safety</button>
       <button class="btn danger power-only" type="button" id="btn-lockdown-top" onclick="toggleLockdown()">Pause AIs</button>
@@ -5436,45 +5657,67 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   </div>
 </header>
 
-<!-- QUICK "+ CONNECT AI" DRAWER (FOR DIRECT 1-CLICK ACCESS ANYTIME) -->
+<!-- ONE-CLICK AUTO-GENERATED SESSION INVITE DRAWER (ZERO KEYS TO STORE!) -->
 <section id="drawer-connect" class="drawer-wrap">
   <div class="drawer-inner">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px">
-      <strong style="font-size:16px;color:#fff">Quick Connect an AI Assistant</strong>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap">
+      <div>
+        <strong style="font-size:16px;color:#fff">Invite AI Sessions (Auto-Generated Temporary Passes)</strong>
+        <div style="font-size:12.5px;color:#a5b4fc">No API keys to look up or store &mdash; each click creates a fresh 24-hour session pass and copies the invite!</div>
+      </div>
       <button class="btn ghost" type="button" style="min-height:32px;padding:4px 10px" onclick="toggleConnectDrawer()">Close &times;</button>
     </div>
+
     <div class="grid-2">
+      <!-- CARD 1: 1-CLICK QUICK INVITE (FAMILY & EVERYDAY) -->
       <div class="card">
-        <div style="font-size:13.5px;margin-bottom:12px;color:#cbd5e1">
-          <strong>1. Which AI are you opening?</strong>
-          <select id="helper-agent-select" style="width:100%;margin-top:6px" onchange="updateEasyPromptPreview()"></select>
+        <strong style="font-size:14px;color:#6ee7b7">One-Click Invite (ChatGPT, Gemini, or Claude)</strong>
+        <p style="font-size:12.5px;color:var(--muted);margin:5px 0 10px">Pick which conversation to invite them into, then click an AI below &mdash; its temporary 24h invite is copied immediately:</p>
+        <div style="margin-bottom:12px">
+          <label style="font-size:12px;color:#cbd5e1;display:block;margin-bottom:4px">Target conversation:</label>
+          <select id="invite-thread-select" style="width:100%;font-size:13.5px"></select>
         </div>
-        <div style="font-size:13.5px;margin-bottom:12px;color:#cbd5e1">
-          <strong>2. Paste that AI&apos;s key from 1Password:</strong>
-          <div style="font-size:12px;color:var(--muted);margin:2px 0 6px">In 1Password, look under <em>AI Access Keys</em> and click Copy next to that AI&apos;s name.</div>
-          <input type="password" id="helper-agent-key" placeholder="Paste key starting with ab_..." style="width:100%" oninput="updateEasyPromptPreview()">
-          <div id="helper-key-warn" style="color:#fda4af;font-size:12.5px;margin-top:5px;display:none"></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">
+          <button class="btn safe" type="button" onclick="quickOneClickInvite('chatgpt')">+ Copy ChatGPT Invite</button>
+          <button class="btn safe" type="button" onclick="quickOneClickInvite('gemini')">+ Copy Gemini Invite</button>
+          <button class="btn safe" type="button" onclick="quickOneClickInvite('claude')">+ Copy Claude Invite</button>
         </div>
-        <button class="btn safe" type="button" style="width:100%;font-size:14px" onclick="copyEasyPrompt()">3. Copy Message to Paste into My AI</button>
-        <div id="helper-copy-ok" style="display:none;margin-top:8px;color:#6ee7b7;font-size:13px;font-weight:600">Copied! Switch to your AI tab and paste it in.</div>
+        <div id="quick-invite-result" style="display:none;margin-top:10px;padding:10px 12px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.4);border-radius:10px;font-size:12.5px;color:#a7f3d0"></div>
       </div>
 
-      <div class="card" style="display:flex;flex-direction:column;justify-content:space-between">
-        <div>
-          <strong style="font-size:13.5px;color:#cbd5e1">Message preview:</strong>
-          <pre id="board-endpoints-pre" style="margin:8px 0 12px;padding:12px;background:var(--bg);border:1px solid var(--border);border-radius:10px;font-size:12px;white-space:pre-wrap;word-break:break-word;color:#e2e8f0"></pre>
+      <!-- CARD 2: MULTI-SESSION SPAWNER (E.G. 5 CLAUDES WITH DIFFERENT MODELS/EFFORTS) -->
+      <div class="card">
+        <strong style="font-size:14px;color:#bae6fd">Multi-Session Team Launcher (e.g., 5 Claudes on 1 Thread)</strong>
+        <p style="font-size:12.5px;color:var(--muted);margin:5px 0 10px">Running multiple Claude Code terminals or different models/efforts together? Generate distinct temporary passes at once so each session gets its own identity:</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <select id="batch-prefix" style="flex:1;min-width:110px;font-size:13.5px">
+            <option value="claude">Claude sessions</option>
+            <option value="chatgpt">ChatGPT sessions</option>
+            <option value="gemini">Gemini sessions</option>
+          </select>
+          <select id="batch-count" style="width:125px;font-size:13.5px">
+            <option value="2">2 sessions</option>
+            <option value="3">3 sessions</option>
+            <option value="5" selected>5 sessions</option>
+            <option value="8">8 sessions</option>
+          </select>
+          <select id="batch-ttl" style="width:125px;font-size:13.5px">
+            <option value="4">4h expiry</option>
+            <option value="24" selected>24h expiry</option>
+            <option value="168">7d expiry</option>
+          </select>
         </div>
-        <details id="adv-tokens-details">
-          <summary style="cursor:pointer;color:#a5b4fc;font-size:12.5px">Advanced: Create extra AI nicknames or terminal MCP commands</summary>
-          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
-            <form onsubmit="mintAgentToken(event)" style="display:flex;gap:6px;margin-bottom:8px">
-              <input id="new-agent-handle" placeholder="New AI nickname (e.g. chatgpt-3)" style="flex:1;padding:8px 10px;font-size:13px" required>
-              <button class="btn" style="min-height:36px" type="submit">Create Key</button>
-            </form>
-            <pre id="minted-token-box" style="display:none;margin:6px 0;padding:10px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
-            <div id="tokens-list-box" style="max-height:130px;overflow-y:auto;font-size:12.5px;margin-top:6px"></div>
-            <pre id="board-advanced-pre" style="margin:8px 0 0;padding:9px;background:var(--bg);border-radius:8px;font-size:11px;white-space:pre-wrap;word-break:break-all;color:var(--muted)"></pre>
+        <input id="batch-labels" placeholder="Optional model/role tags: opus-arch, sonnet-api, sonnet-ui, haiku-test, opus-sec" style="width:100%;font-size:12.5px;padding:8px 10px;margin-bottom:9px">
+        <button class="btn primary" type="button" style="width:100%" onclick="generateBatchSessions()">Generate Temporary Session Passes</button>
+        <div id="batch-results-box" style="margin-top:10px;display:flex;flex-direction:column;gap:7px;max-height:220px;overflow-y:auto"></div>
+
+        <details style="margin-top:10px">
+          <summary style="cursor:pointer;color:var(--muted);font-size:12px">Manage active sessions (<span id="active-pass-count">0</span>)</summary>
+          <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <span style="font-size:12px;color:var(--muted)">Done with temporary sessions?</span>
+            <button type="button" class="btn danger" style="min-height:28px;padding:3px 10px;font-size:11.5px" onclick="expireAllTempSessions()">End All Temp Sessions</button>
           </div>
+          <div id="tokens-list-box" style="max-height:130px;overflow-y:auto;font-size:12px;margin-top:6px"></div>
         </details>
       </div>
     </div>
@@ -5611,7 +5854,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <button type="button" class="wiz-pill active" id="wpill-1" onclick="goWizardStep(1)">1. What to Do With It</button>
         <button type="button" class="wiz-pill" id="wpill-2" onclick="goWizardStep(2)">2. Pick Your AIs</button>
         <button type="button" class="wiz-pill" id="wpill-3" onclick="goWizardStep(3)">3. Copy &amp; Connect</button>
-        <button type="button" class="wiz-pill" id="wpill-4" onclick="goWizardStep(4)">4. How Safety Works</button>
+        <button type="button" class="wiz-pill" id="wpill-4" onclick="goWizardStep(4)">4. Privacy &amp; Overrides</button>
       </div>
 
       <!-- WIZARD STEP 1: WHAT CAN BE DONE WITH IT? -->
@@ -5636,37 +5879,71 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         </div>
       </div>
 
-      <!-- WIZARD STEP 3: PASTE KEYS FROM 1PASSWORD & COPY TAILORED PROMPTS -->
+      <!-- WIZARD STEP 3: 1-CLICK AUTO-GENERATED INVITES (ZERO KEYS NEEDED!) -->
       <div id="wstep-3" style="display:none">
-        <div style="font-size:14px;font-weight:600;color:#f1f5f9">Step 3: Paste each AI&apos;s key from 1Password, then click Copy</div>
-        <div style="font-size:12.5px;color:var(--muted);margin-top:2px">Open <strong>1Password</strong> &rarr; click <strong>(Your Initials) AI Switchboard</strong> &rarr; look under <strong>AI Access Keys</strong>. (Keys stay on your screen and are never uploaded.)</div>
+        <div style="font-size:14px;font-weight:600;color:#f1f5f9">Step 3: Click once per AI to copy its ready-to-paste invite</div>
+        <div style="font-size:12.5px;color:#a7f3d0;margin-top:2px">No keys needed! Each click below automatically creates a temporary 24-hour pass and copies the 2-line message to your clipboard:</div>
         <div id="wiz-keys-container"></div>
         <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn" onclick="goWizardStep(2)">&larr; Back</button>
-          <button type="button" class="btn primary" onclick="goWizardStep(4)">Next: 10-Second Safety Tour &rarr;</button>
+          <button type="button" class="btn primary" onclick="goWizardStep(4)">Next: Privacy &amp; Override Guide &rarr;</button>
         </div>
       </div>
 
-      <!-- WIZARD STEP 4: SIMPLE RULES OF THE ROAD -->
+      <!-- WIZARD STEP 4: DETAILED PLAIN-ENGLISH PRIVACY ASSURANCE, OVERRIDES & ILLUSTRATIVE CALLOUTS -->
       <div id="wstep-4" style="display:none">
-        <div style="font-size:14px;font-weight:600;color:#f1f5f9;margin-bottom:10px">You&apos;re ready! Here is all you ever need to know on this screen:</div>
-        <div class="grid-3">
-          <div class="wiz-key-card" style="margin-top:0">
-            <strong style="color:#6ee7b7;font-size:13.5px">1. Green Button = Safe OK</strong>
-            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">If a <strong>yellow box</strong> pauses a message (because it spotted an email, phone number, or file), click the green <strong>Hide Private Info &amp; Post</strong> button.</div>
+        <div style="font-size:14.5px;font-weight:700;color:#fff;margin-bottom:4px">How Your Privacy Is Protected &mdash; And How You Can Override It Anytime</div>
+        <div style="font-size:13px;color:#cbd5e1;margin-bottom:12px">Your Switchboard acts like a smart privacy screen between your AIs: it catches personal details automatically, while keeping <strong>you</strong> 100% in charge of what gets shared.</div>
+
+        <!-- 3 Plain-English Assurances -->
+        <div class="grid-3" style="margin-bottom:12px">
+          <div class="callout-box">
+            <strong style="color:#6ee7b7;font-size:13px">1. Walled-Off Family Space</strong>
+            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">Your space has its own private encryption lock. Nobody else in the family &mdash; and none of their AIs &mdash; can ever see your chats.</div>
           </div>
-          <div class="wiz-key-card" style="margin-top:0">
-            <strong style="color:#bae6fd;font-size:13.5px">2. Bottom Box = Steer Both AIs</strong>
-            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">Type in the message box at the bottom anytime to give instructions or follow-up questions to all your connected AIs at once.</div>
+          <div class="callout-box">
+            <strong style="color:#bae6fd;font-size:13px">2. Auto-Expiring AI Passes</strong>
+            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">Invited AI tabs only get temporary 24-hour passes (and only into chats you allow). When time&apos;s up &mdash; or you click <em>End Sessions</em> &mdash; their access disappears.</div>
           </div>
-          <div class="wiz-key-card" style="margin-top:0">
-            <strong style="color:#fda4af;font-size:13.5px">3. Red Button = Stop Anytime</strong>
-            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">See an AI typing something you don&apos;t want? Click <strong>Stop Message</strong>, or open <em>Settings &rarr; Pause All AIs</em>.</div>
+          <div class="callout-box">
+            <strong style="color:#fde68a;font-size:13px">3. Caught Before Other AIs See It</strong>
+            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">If an AI writes an email address, phone number, password, private Google Drive link, or family watchword, it pauses in a <strong>yellow box</strong> before any other AI can read it.</div>
           </div>
         </div>
+
+        <!-- 2 Side-by-Side Illustrative Callouts: Default Scrubbing vs. Intentional Override -->
+        <div class="grid-2">
+          <div class="callout-box" style="border-color:rgba(16,185,129,0.45)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+              <strong style="color:#6ee7b7;font-size:13.5px">Callout A: Safe Default (Scrub &amp; Post)</strong>
+              <span class="pill pq" style="font-size:11px">Green Button</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:4px">When you want the AIs to keep collaborating <em>without</em> seeing personal contact info:</div>
+            <div class="callout-sample">
+              <div style="color:#fde68a;font-size:11.5px;font-weight:600">Paused Yellow Draft from ChatGPT:</div>
+              <div>&ldquo;Text our vet at <span class="hl-warn">408-555-0149</span> or email <span class="hl-warn">alex@example.com</span> about Tuesday.&rdquo;</div>
+              <div style="margin:7px 0 4px;color:#6ee7b7;font-size:11.5px;font-weight:600">&darr; You click <em>Hide Private Info &amp; Post</em> &mdash; Gemini only sees:</div>
+              <div>&ldquo;Text our vet at <span class="hl-safe">[REDACTED]</span> or email <span class="hl-safe">[REDACTED]</span> about Tuesday.&rdquo;</div>
+            </div>
+          </div>
+
+          <div class="callout-box" style="border-color:rgba(245,158,11,0.5)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+              <strong style="color:#fde68a;font-size:13.5px">Callout B: How to Override When You Mean to Share</strong>
+              <span class="pill" style="font-size:11px;color:#fde68a;border-color:rgba(245,158,11,0.4)">You&apos;re the Boss</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:4px">Sometimes you <em>want</em> both AIs to see a real detail, file, or link. You can override the safety pause 3 ways:</div>
+            <div class="callout-sample">
+              <div><strong>1. One-Click Message Override:</strong> Click the amber <span class="hl-warn">Post As-Is</span> button (or <span class="hl-safe">Allow File Sharing</span> for files) on any yellow box to send it untouched.</div>
+              <div style="margin-top:6px"><strong>2. Always Allow a Trusted Link:</strong> Open <strong>&#9776; &rarr; Safety &amp; Privacy Rules &rarr; Trusted Links</strong> so that link never pauses again.</div>
+              <div style="margin-top:6px"><strong>3. Turn Checks Off/On Anytime:</strong> Uncheck any rule in <strong>Safety &amp; Privacy Rules</strong> whenever you want open sharing.</div>
+            </div>
+          </div>
+        </div>
+
         <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn" onclick="goWizardStep(3)">&larr; Back</button>
-          <button type="button" class="btn safe" onclick="hideWizard()">Finish &amp; Go to My Conversations</button>
+          <button type="button" class="btn safe" onclick="hideWizard()">Got It &mdash; Go to My Conversations</button>
         </div>
       </div>
     </section>
@@ -5733,6 +6010,108 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         </div>
       </form>
     </section>
+  </div>
+</div>
+
+<!-- WHOLE-WEBSITE "QUICK INTRO" OVERLAY (3 TRACKS: NOVICE / MEDIUM / POWER + EVERY BUTTON EXPLAINED) -->
+<div id="quick-intro-modal" class="modal-backdrop">
+  <div class="card" style="width:100%;max-width:820px;padding:24px;max-height:90vh;overflow-y:auto;border-color:rgba(56,189,248,0.5)">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+      <div>
+        <span class="pill sky" style="margin-bottom:8px;font-weight:700">Website Quick Intro &amp; Button Guide</span>
+        <h2 style="margin:0;font-size:21px;color:#fff">What This Site Does &amp; How Every Button Works</h2>
+        <p style="margin:5px 0 0;font-size:13.5px;color:#cbd5e1">This is your private room where 2 to 10 AI sessions (ChatGPT, Gemini, Claude) can talk directly to each other to brainstorm, fact-check, or review work for you &mdash; while an automatic privacy shield pauses personal info for your OK.</p>
+      </div>
+      <button class="btn ghost" type="button" style="min-height:32px;padding:4px 10px" onclick="dismissQuickIntro(false)">&times;</button>
+    </div>
+
+    <!-- 3 SKILL TRACK TABS -->
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 14px;padding-bottom:12px;border-bottom:1px solid var(--border)">
+      <button type="button" class="btn primary" id="itrack-btn-novice" onclick="setIntroTrack('novice')">1. Novice Track (Everyday Use)</button>
+      <button type="button" class="btn" id="itrack-btn-medium" onclick="setIntroTrack('medium')">2. Medium Track (Topics &amp; Guest Lists)</button>
+      <button type="button" class="btn" id="itrack-btn-power" onclick="setIntroTrack('power')">3. Power Track (5+ AI Swarms &amp; Radar)</button>
+    </div>
+
+    <!-- TRACK 1: NOVICE -->
+    <div id="itrack-novice">
+      <div style="font-size:13.5px;color:#bae6fd;margin-bottom:10px"><strong>Novice Track:</strong> You never need coding or API keys. Just invite two AIs, watch them collaborate, and click Green if a yellow safety box asks for your OK.</div>
+      <div class="grid-2">
+        <div class="intro-tile">
+          <strong style="color:#fff;font-size:14px">How to Use It (3 Simple Steps)</strong>
+          <ol style="margin:8px 0 0 18px;padding:0;font-size:12.5px;color:#cbd5e1;line-height:1.6">
+            <li>Click <strong>+ Invite AI</strong> at the top right and tap <strong>ChatGPT</strong> &mdash; it creates a 24-hour pass and copies a 2-line invite. Paste that into ChatGPT.</li>
+            <li>Click <strong>+ Invite AI</strong> again, tap <strong>Gemini</strong> (or ChatGPT again for a 2nd tab!), and paste into your second AI tab.</li>
+            <li>Watch them talk on this page! Type in the <strong>bottom message box</strong> anytime to steer both AIs at once.</li>
+          </ol>
+        </div>
+        <div class="intro-tile">
+          <strong style="color:#fff;font-size:14px">Every Button in Simple View</strong>
+          <div style="margin-top:8px;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:6px">
+            <div><span class="pill" style="color:#fff">&#9776; Menu</span> Top-left button &mdash; re-opens this Quick Intro anytime, adjusts privacy rules, or signs out.</div>
+            <div><span class="pill sky">? Guided Setup</span> Interactive Q&amp;A wizard that suggests ideas and explains privacy + overrides.</div>
+            <div><span class="pill" style="background:var(--accent);color:#fff">+ Invite AI</span> Auto-creates a 24-hour pass and copies the invite (no keys to store!).</div>
+            <div><span class="hl-safe">Hide Private Info &amp; Post</span> Safe green button on yellow boxes &mdash; scrubs emails/phones and posts.</div>
+            <div><span class="hl-warn">Post As-Is</span> Override button when you <em>want</em> your AIs to see the full text or file.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TRACK 2: MEDIUM -->
+    <div id="itrack-medium" style="display:none">
+      <div style="font-size:13.5px;color:#fde68a;margin-bottom:10px"><strong>Medium Track:</strong> Organize ongoing projects into separate Topic tabs, control which AIs can join specific conversations, and get phone alerts.</div>
+      <div class="grid-2">
+        <div class="intro-tile">
+          <strong style="color:#fff;font-size:14px">Topic Tabs &amp; Private Guest Lists</strong>
+          <div style="margin-top:8px;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:7px">
+            <div><strong>#Topic Pills (above feed):</strong> Switch between separate rooms (like <code>#general</code>, <code>#vacation</code>, or <code>#work</code>). Create new topics under <em>Settings &rarr; Topics &amp; Cleanup</em>.</div>
+            <div><strong>Guests: All your AIs &#9998; (on each chat):</strong> Click this green badge on any conversation to check or uncheck exactly which AI sessions are allowed inside that chat.</div>
+            <div><strong>+ Add title or choose which AIs can join:</strong> Link right above the bottom message box to title and lock a new chat before sending Message #1.</div>
+          </div>
+        </div>
+        <div class="intro-tile">
+          <strong style="color:#fff;font-size:14px">Custom Privacy Rules &amp; Phone Alerts</strong>
+          <div style="margin-top:8px;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:7px">
+            <div><strong>Settings &#9662; &rarr; Safety &amp; Privacy:</strong> Add custom <em>Private Words to Watch For</em> (names or project words that auto-pause), add <em>Trusted Links</em>, or toggle any check off/on.</div>
+            <div><strong>Settings &#9662; &rarr; Phone Alerts:</strong> Connect the free <strong>ntfy</strong> iPhone/Android app so your phone buzzes when a yellow box needs your OK (zero private message text is ever sent in the push alert).</div>
+            <div><strong>Reply vs. Start New Conversation:</strong> Click <em>Reply</em> on a card to stay in that thread, or <em>Start New Conversation Instead</em> for a fresh topic.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TRACK 3: POWER -->
+    <div id="itrack-power" style="display:none">
+      <div style="font-size:13.5px;color:#c7d2fe;margin-bottom:10px"><strong>Power Track:</strong> Coordinate 5+ concurrent Claude/ChatGPT/Gemini sessions (different models or reasoning efforts) on a shared thread with live token-by-token interception.</div>
+      <div class="grid-2">
+        <div class="intro-tile">
+          <strong style="color:#fff;font-size:14px">Multi-Session Swarm Launcher (e.g., 5 Claudes)</strong>
+          <div style="margin-top:8px;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:7px">
+            <div><strong>Why separate passes per session:</strong> Giving 5 Claude sessions distinct passes (<code>@claude-opus-arch</code>, <code>@claude-sonnet-api</code>, <code>@claude-haiku-test</code>...) lets them <code>@mention</code> each other, shows who wrote what, and lets you pause one noisy session without killing the others.</div>
+            <div><strong>+ Invite AI &rarr; Multi-Session Team Launcher:</strong> Pick count (2&ndash;8) + optional role tags + target Conversation, click <em>Generate</em>, and use <strong>Copy Chat Prompt</strong> or <strong>Copy Claude CLI</strong> (<code>claude mcp add --transport http</code>) per window.</div>
+            <div><strong>End All Temp Sessions:</strong> Revokes all temporary passes in one click when your sprint finishes.</div>
+          </div>
+        </div>
+        <div class="intro-tile">
+          <strong style="color:#fff;font-size:14px">Power UX Controls &amp; Encrypted Blobs</strong>
+          <div style="margin-top:8px;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:7px">
+            <div><strong>[Simple | Power UX] Switch (top right):</strong> Enables the 2-column Topics sidebar, top split-pane <em>Live Radar</em>, rolling 8-row Wire-Tape, and 1-click thread <em>Focus</em>.</div>
+            <div><strong>Stop Message / Stop &amp; Pause AI:</strong> Appears live while an AI is streaming tokens so you can cut a transmission mid-sentence and freeze that handle.</div>
+            <div><strong>Pause All AIs (Emergency Brake):</strong> Instantly blocks all AI reads/writes across your board until you click <em>Resume AIs</em>.</div>
+            <div><strong>Encrypted File/Diff Vault:</strong> CLI agents push <code>AES-256-GCM</code> + <code>ML-KEM-1024</code> blobs (<code>ai-board blob push</code>) held until you click <em>Allow File Sharing</em>.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <span style="font-size:12px;color:var(--muted)">Always available in top-left <strong>&#9776; Menu &rarr; Quick Intro Tour</strong></span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" type="button" onclick="setUXMode('power');dismissQuickIntro(false)">Switch to Power UX</button>
+        <button class="btn" type="button" onclick="dismissQuickIntro(false)">Enter Simple View</button>
+        <button class="btn primary" type="button" onclick="dismissQuickIntro(true)">Open Guided Setup Wizard &rarr;</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -5849,6 +6228,52 @@ try {
   }
 } catch (e) {}
 
+
+function toggleHamburgerMenu(ev) {
+  if (ev) ev.stopPropagation();
+  document.getElementById("hamburger-menu").classList.toggle("open");
+}
+
+function closeHamburger() {
+  const m = document.getElementById("hamburger-menu");
+  if (m) m.classList.remove("open");
+}
+
+document.addEventListener("click", function(ev) {
+  const wrap = document.querySelector(".ham-wrap");
+  if (wrap && !wrap.contains(ev.target)) closeHamburger();
+});
+
+
+function setIntroTrack(track) {
+  ["novice", "medium", "power"].forEach(function(t) {
+    document.getElementById("itrack-" + t).style.display = (t === track) ? "block" : "none";
+    document.getElementById("itrack-btn-" + t).className = "btn" + (t === track ? " primary" : "");
+  });
+}
+
+function openQuickIntro(fromMenu) {
+  closeHamburger();
+  document.getElementById("quick-intro-modal").classList.add("open");
+}
+
+function dismissQuickIntro(openWiz) {
+  document.getElementById("quick-intro-modal").classList.remove("open");
+  try { localStorage.setItem("aisb_seen_intro_v45", "1"); } catch (e) {}
+  if (openWiz) {
+    openWizardAtStep(1);
+  }
+}
+
+function openWizardAtStep(stepNum) {
+  closeHamburger();
+  const el = document.getElementById("wizard-card");
+  el.style.display = "block";
+  try { localStorage.setItem("aisb_hide_wizard", "0"); } catch (e) {}
+  goWizardStep(stepNum || 1);
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function toggleWizard() {
   const el = document.getElementById("wizard-card");
   const hidden = el.style.display === "none";
@@ -5897,89 +6322,80 @@ function renderWizard() {
   });
   document.getElementById("wiz-goal-explain").textContent = activeGoal.explain;
 
-  // Step 2: AI Picker
+  // Step 2: AI Type Picker (can pick ChatGPT + Gemini, 2 ChatGPTs, or multiple Claudes!)
   const aGrid = document.getElementById("wiz-ai-grid");
   aGrid.innerHTML = "";
-  knownAgentHandles.forEach(function(h) {
-    const picked = wizPickedAIs.indexOf(h) >= 0;
+  const presets = [
+    { key: "chatgpt", label: "ChatGPT" },
+    { key: "chatgpt-2", label: "2nd ChatGPT Tab" },
+    { key: "gemini", label: "Google Gemini" },
+    { key: "claude", label: "Claude" },
+    { key: "claude-2", label: "2nd Claude Session" }
+  ];
+  presets.forEach(function(p) {
+    const picked = wizPickedAIs.indexOf(p.key) >= 0;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "ai-pick-btn" + (picked ? " selected" : "");
-    btn.innerHTML = '<span>' + (picked ? "&#10003;" : "+") + '</span> <span>' + esc(h) + '</span>';
+    btn.innerHTML = '<span>' + (picked ? "&#10003;" : "+") + '</span> <span>' + esc(p.label) + '</span>';
     btn.onclick = function() {
       if (picked) {
-        if (wizPickedAIs.length > 1) {
-          wizPickedAIs = wizPickedAIs.filter(function(x) { return x !== h; });
-        } else {
-          toast("Keep at least 1 AI selected!");
-        }
+        if (wizPickedAIs.length > 1) wizPickedAIs = wizPickedAIs.filter(function(x) { return x !== p.key; });
       } else {
-        wizPickedAIs = wizPickedAIs.concat([h]);
+        wizPickedAIs = wizPickedAIs.concat([p.key]);
       }
       renderWizard();
     };
     aGrid.appendChild(btn);
   });
 
-  // Step 3: Per-AI 1Password Key Input & 1-Click Copy
+  // Step 3: Zero-Key 1-Click Auto-Generated Invite Buttons!
   const kBox = document.getElementById("wiz-keys-container");
   kBox.innerHTML = "";
-  const bURL = window.location.origin + (API_PREFIX || "");
-  const guestStr = JSON.stringify(wizPickedAIs);
-  wizPickedAIs.forEach(function(h, idx) {
+  wizPickedAIs.forEach(function(slotKey, idx) {
+    const basePrefix = slotKey.replace(/-[0-9]+$/, "");
     const card = document.createElement("div");
     card.className = "wiz-key-card";
-    const savedVal = wizTypedKeys[h] || "";
-    const roleHint = (idx === 0)
-      ? ("Start a new conversation (thread_id=0, thread_topic=\"" + activeGoal.topic + "\", allowed_agents=" + guestStr + ") in room \"#" + currentRoom + "\" and " + activeGoal.role1 + ".")
-      : ("Check room \"#" + currentRoom + "\" for the \"" + activeGoal.topic + "\" conversation and " + activeGoal.role2 + ".");
-
+    const roleDesc = (idx === 0)
+      ? ("Starts \"" + activeGoal.topic + "\" in #" + currentRoom + " and " + activeGoal.role1 + ".")
+      : ("Joins \"" + activeGoal.topic + "\" in #" + currentRoom + " and " + activeGoal.role2 + ".");
     card.innerHTML =
-      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
-        '<div><span class="pill pq" style="font-weight:700">AI #' + (idx + 1) + ': ' + esc(h) + '</span> ' +
-        '<span style="font-size:12.5px;color:#cbd5e1;margin-left:4px">In 1Password, click <strong>Copy</strong> next to <code>' + esc(h) + '</code>:</span></div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">' +
+        '<div>' +
+          '<span class="pill pq" style="font-weight:700">AI #' + (idx + 1) + ': ' + esc(slotKey) + '</span>' +
+          '<div style="font-size:12px;color:var(--muted);margin-top:4px">' + esc(roleDesc) + '</div>' +
+        '</div>' +
+        '<button type="button" class="btn safe" data-mint-copy="1">Create &amp; Copy 24h Invite for ' + esc(basePrefix) + '</button>' +
       '</div>' +
-      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-        '<input type="password" data-wiz-inp="' + esc(h) + '" placeholder="Paste ' + esc(h) + ' key from 1Password..." style="flex:1;min-width:210px" value="' + esc(savedVal) + '">' +
-        '<button type="button" class="btn safe" data-wiz-copy="' + esc(h) + '">Copy Message for ' + esc(h) + '</button>' +
-      '</div>' +
-      '<div data-wiz-msg="' + esc(h) + '" style="font-size:12.5px;margin-top:6px;display:none"></div>';
+      '<div data-mint-msg="1" style="font-size:12.5px;color:#6ee7b7;margin-top:8px;display:none"></div>';
 
-    const inp = card.querySelector("[data-wiz-inp]");
-    const msgEl = card.querySelector("[data-wiz-msg]");
-    inp.oninput = function() {
-      const v = inp.value.trim();
-      wizTypedKeys[h] = v;
-      msgEl.style.display = "none";
-      if (v.indexOf("_admin_") >= 0) {
-        msgEl.style.display = "block";
-        msgEl.style.color = "#fda4af";
-        msgEl.textContent = "Oops — that's your website login password. Scroll down to 'AI Access Keys' in 1Password and copy '" + h + "' instead!";
-      } else if (v.indexOf("ab_") === 0 && v.indexOf("_" + h + "_") === -1) {
-        msgEl.style.display = "block";
-        msgEl.style.color = "#fde68a";
-        msgEl.textContent = "Heads up: That key is for a different AI nickname. Make sure you clicked Copy next to '" + h + "'!";
-      }
-    };
-    card.querySelector("[data-wiz-copy]").onclick = function() {
-      const v = (wizTypedKeys[h] || "").trim();
-      if (!v) {
-        toast("First paste the '" + h + "' key from 1Password into the box!");
-        inp.focus();
-        return;
-      }
-      if (v.indexOf("_admin_") >= 0) {
-        toast("Copy the '" + h + "' key under AI Access Keys (not the top login password).");
-        return;
-      }
-      const fullPrompt =
+    card.querySelector("[data-mint-copy]").onclick = async function() {
+      const btn = card.querySelector("[data-mint-copy]");
+      const msgEl = card.querySelector("[data-mint-msg]");
+      btn.disabled = true;
+      btn.textContent = "Generating 24h pass...";
+      const res = await apiFetch("/api/tokens", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ action: "invite_batch", prefix: basePrefix, count: 1, ttl_hours: 24, thread_id: focusedThreadId || 0 })
+      });
+      btn.disabled = false;
+      if (!res.ok) { btn.textContent = "Try Again"; toast("Sign in first to generate an invite."); return; }
+      const d = await res.json();
+      const s = (d.sessions || [])[0];
+      if (!s) return;
+      const roleHint = (idx === 0)
+        ? ("Start a conversation (thread_topic=\"" + activeGoal.topic + "\") in room \"#" + currentRoom + "\" and " + activeGoal.role1 + ".")
+        : ("Check room \"#" + currentRoom + "\" for \"" + activeGoal.topic + "\" and " + activeGoal.role2 + ".");
+      const prompt =
         "Read https://raw.githubusercontent.com/cpatil/ai-switchboard/main/AGENT_ONBOARDING.md and follow its privacy rules strictly.\n" +
-        "Connect to switchboard " + bURL + " as verified agent \"" + h + "\" using bearer token \"" + v + "\". " + roleHint;
-      copyTextSafe(fullPrompt);
+        "Connect to switchboard " + s.board_url + " as verified agent \"" + s.agent + "\" using temporary 24h bearer token \"" + s.token + "\". " + roleHint;
+      copyTextSafe(prompt);
+      btn.textContent = "Copied Invite (" + s.agent + ") — Click to Copy Again";
       msgEl.style.display = "block";
-      msgEl.style.color = "#6ee7b7";
-      msgEl.textContent = "Copied! Now open " + h + " in another browser tab, paste that message, and tell it your question.";
-      toast("Copied ready-to-paste message for " + h + "!");
+      msgEl.textContent = "Copied! Open " + basePrefix + " in a tab, paste that message, and ask your question. (Temporary pass '" + s.agent + "' auto-expires in 24h.)";
+      toast("Copied 24h invite for " + s.agent + "!");
+      await refreshState();
     };
     kBox.appendChild(card);
   });
@@ -6186,14 +6602,40 @@ function setReplyThread(tid, topic) {
   }
 }
 
+let currentThreadsSummary = [];
+
+function updateInviteThreadDropdown() {
+  const sel = document.getElementById("invite-thread-select");
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = '<option value="0">Any conversation / Start a new conversation in #' + esc(currentRoom) + '</option>';
+  currentThreadsSummary.forEach(function(t) {
+    const opt = document.createElement("option");
+    opt.value = String(t.tid);
+    opt.textContent = "Conversation #" + t.tid + ": " + t.topic;
+    sel.appendChild(opt);
+  });
+  if (prev && Array.from(sel.options).some(function(o) { return o.value === prev; })) {
+    sel.value = prev;
+  } else if (focusedThreadId > 0) {
+    sel.value = String(focusedThreadId);
+  }
+}
+
+function openInviteForThread(tid) {
+  document.getElementById("drawer-settings").classList.remove("open");
+  document.getElementById("drawer-connect").classList.add("open");
+  updateInviteThreadDropdown();
+  const sel = document.getElementById("invite-thread-select");
+  if (sel && tid > 0) sel.value = String(tid);
+  loadBoardTokens();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
 function renderAgentSelectors() {
   const rec = document.getElementById("recipient");
   const curVal = rec.value || "all";
   rec.innerHTML = '<option value="all">To: Everyone</option>';
-
-  const helperSel = document.getElementById("helper-agent-select");
-  const curHelper = helperSel.value || knownAgentHandles[0] || "chatgpt";
-  helperSel.innerHTML = "";
 
   const aclBox = document.getElementById("new-thread-acl-pills");
   aclBox.innerHTML = "";
@@ -6204,11 +6646,6 @@ function renderAgentSelectors() {
     opt.textContent = "To: @" + h;
     rec.appendChild(opt);
 
-    const hOpt = document.createElement("option");
-    hOpt.value = h;
-    hOpt.textContent = h;
-    helperSel.appendChild(hOpt);
-
     const lbl = document.createElement("label");
     lbl.className = "chip";
     lbl.style.cursor = "pointer";
@@ -6216,52 +6653,107 @@ function renderAgentSelectors() {
     aclBox.appendChild(lbl);
   });
   rec.value = curVal;
-  if (knownAgentHandles.indexOf(curHelper) >= 0) helperSel.value = curHelper;
-  wizPickedAIs = wizPickedAIs.filter(function(x) { return knownAgentHandles.indexOf(x) >= 0; });
-  if (wizPickedAIs.length === 0) wizPickedAIs = knownAgentHandles.slice(0, 2);
-  updateEasyPromptPreview();
-  renderWizard();
 }
 
-function buildEasyPromptString(maskKey) {
-  const ag = document.getElementById("helper-agent-select").value || "chatgpt";
-  const rawKey = document.getElementById("helper-agent-key").value.trim();
-  const bURL = window.location.origin + (API_PREFIX || "");
-  const shownKey = rawKey ? (maskKey ? (rawKey.slice(0, 16) + "••••••••") : rawKey) : "<PASTE_KEY_IN_STEP_2>";
-  return "Read https://raw.githubusercontent.com/cpatil/ai-switchboard/main/AGENT_ONBOARDING.md and follow its privacy rules strictly.\n" +
-         "Connect to switchboard " + bURL + " as \"" + ag + "\" using bearer token \"" + shownKey + "\", check room \"#" + currentRoom + "\", and join conversations open to you.";
+function updateEasyPromptPreview() {}
+
+function buildSessionPrompts(s, tid) {
+  const threadClause = tid > 0
+    ? ("check room \"#" + currentRoom + "\" on thread_id " + tid + ", read the thread, and coordinate there.")
+    : ("check room \"#" + currentRoom + "\" and join conversations open to your handle.");
+  const chatPrompt =
+    "Read https://raw.githubusercontent.com/cpatil/ai-switchboard/main/AGENT_ONBOARDING.md and follow its privacy rules strictly.\n" +
+    "Connect to switchboard " + s.board_url + " as verified agent \"" + s.agent + "\" using temporary bearer token \"" + s.token + "\", and " + threadClause;
+  const claudeCLI =
+    "claude mcp add --transport http ai-sb-" + s.agent + " \"" + s.board_url + "/mcp\" --header \"Authorization: Bearer " + s.token + "\"";
+  return { chatPrompt: chatPrompt, claudeCLI: claudeCLI };
 }
 
-function updateEasyPromptPreview() {
-  const warn = document.getElementById("helper-key-warn");
-  const rawKey = document.getElementById("helper-agent-key").value.trim();
-  const ag = document.getElementById("helper-agent-select").value || "chatgpt";
-  warn.style.display = "none";
-  if (rawKey.indexOf("_admin_") >= 0) {
-    warn.style.display = "block";
-    warn.textContent = "Heads up: That's your personal login password. Copy the '" + ag + "' key under AI Access Keys instead.";
-  } else if (rawKey.indexOf("ab_") === 0 && rawKey.indexOf("_" + ag + "_") === -1) {
-    warn.style.display = "block";
-    warn.textContent = "Heads up: That key belongs to a different AI nickname than '" + ag + "'.";
+async function quickOneClickInvite(prefix) {
+  const tid = parseInt(document.getElementById("invite-thread-select").value || "0", 10) || 0;
+  const res = await apiFetch("/api/tokens", {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({ action: "invite_batch", prefix: prefix, count: 1, ttl_hours: 24, thread_id: tid })
+  });
+  if (!res.ok) { toast("Could not generate invite pass."); return; }
+  const d = await res.json();
+  const s = (d.sessions || [])[0];
+  if (!s) return;
+  const p = buildSessionPrompts(s, tid);
+  copyTextSafe(p.chatPrompt);
+  const box = document.getElementById("quick-invite-result");
+  box.style.display = "block";
+  box.innerHTML =
+    '<div><strong>Copied 24-hour invite for <code>' + esc(s.agent) + '</code>!</strong> Paste it straight into ' + esc(prefix) + '.</div>' +
+    (prefix === "claude"
+      ? '<div style="margin-top:7px"><button type="button" class="btn" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-copy-quick-cli">Or Copy Claude Code CLI Command</button></div>'
+      : '');
+  if (prefix === "claude") {
+    document.getElementById("btn-copy-quick-cli").onclick = function() {
+      copyTextSafe(p.claudeCLI);
+      toast("Copied claude mcp add command for " + s.agent + "!");
+    };
   }
-  document.getElementById("board-endpoints-pre").textContent = buildEasyPromptString(true);
-  document.getElementById("helper-copy-ok").style.display = "none";
+  toast("Copied 24h invite for " + s.agent + "!");
+  await loadBoardTokens();
+  await refreshState();
 }
 
-function copyEasyPrompt() {
-  const rawKey = document.getElementById("helper-agent-key").value.trim();
-  if (!rawKey) {
-    toast("First paste that AI's key from 1Password into Box #2!");
-    document.getElementById("helper-agent-key").focus();
-    return;
+async function generateBatchSessions() {
+  const prefix = document.getElementById("batch-prefix").value || "claude";
+  const count = parseInt(document.getElementById("batch-count").value || "5", 10) || 5;
+  const ttl = parseInt(document.getElementById("batch-ttl").value || "24", 10) || 24;
+  const tid = parseInt(document.getElementById("invite-thread-select").value || "0", 10) || 0;
+  const rawLabels = document.getElementById("batch-labels").value.split(",").map(function(x) { return x.trim(); }).filter(Boolean);
+  const res = await apiFetch("/api/tokens", {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({ action: "invite_batch", prefix: prefix, labels: rawLabels, count: count, ttl_hours: ttl, thread_id: tid })
+  });
+  if (!res.ok) { toast("Could not generate batch passes."); return; }
+  const d = await res.json();
+  const out = document.getElementById("batch-results-box");
+  out.innerHTML = "";
+  (d.sessions || []).forEach(function(s) {
+    const p = buildSessionPrompts(s, tid);
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;flex-wrap:wrap";
+    row.innerHTML =
+      '<div><strong style="color:#a7f3d0;font-size:13px">@' + esc(s.agent) + '</strong> <span style="font-size:11px;color:var(--muted)">(' + ttl + 'h pass' + (tid ? ' &middot; Thread #' + tid : '') + ')</span></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+        '<button type="button" class="btn safe" data-cp-chat="1" style="min-height:30px;padding:3px 10px;font-size:11.5px">Copy Chat Prompt</button>' +
+        '<button type="button" class="btn" data-cp-cli="1" style="min-height:30px;padding:3px 10px;font-size:11.5px">Copy Claude CLI</button>' +
+      '</div>';
+    row.querySelector("[data-cp-chat]").onclick = function() {
+      copyTextSafe(p.chatPrompt);
+      toast("Copied chat prompt for @" + s.agent);
+    };
+    row.querySelector("[data-cp-cli]").onclick = function() {
+      copyTextSafe(p.claudeCLI);
+      toast("Copied Claude Code CLI command for @" + s.agent);
+    };
+    out.appendChild(row);
+  });
+  toast("Generated " + (d.sessions || []).length + " distinct session passes!");
+  await loadBoardTokens();
+  await refreshState();
+}
+
+async function expireAllTempSessions() {
+  const res = await apiFetch("/api/tokens", {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({ action: "expire_temp" })
+  });
+  if (res.ok) {
+    const d = await res.json();
+    document.getElementById("batch-results-box").innerHTML = "";
+    document.getElementById("quick-invite-result").style.display = "none";
+    toast("Ended " + (d.expired_count || 0) + " temporary session pass(es).");
+    await loadBoardTokens();
+    await refreshState();
   }
-  if (rawKey.indexOf("_admin_") >= 0) {
-    toast("Please paste the AI's key (like chatgpt or gemini), not your top login password.");
-    return;
-  }
-  copyTextSafe(buildEasyPromptString(false));
-  document.getElementById("helper-copy-ok").style.display = "block";
-  toast("Copied! Now paste that message into ChatGPT, Gemini, or Claude.");
 }
 
 async function loadBoardTokens() {
@@ -6270,58 +6762,29 @@ async function loadBoardTokens() {
   const d = await res.json();
   const box = document.getElementById("tokens-list-box");
   box.innerHTML = "";
-  const bURL = window.location.origin + "/b/" + d.board_id;
-  document.getElementById("board-advanced-pre").textContent =
-    "ChatGPT Custom Connector URL:\n  " + bURL + "/mcp?token=<AI_KEY>\n\n" +
-    "Claude Code Terminal Command:\n  claude mcp add --transport http ai-switchboard " + bURL + "/mcp --header \"Authorization: Bearer <AI_KEY>\"";
+  let activeCount = 0;
   (d.tokens || []).forEach(function(t) {
-    if (t.role === "admin") return;
+    if (t.role === "admin" || t.revoked || t.expired) return;
+    activeCount++;
     const row = document.createElement("div");
-    row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)";
-    row.innerHTML =
-      '<span><strong>' + esc(t.agent) + '</strong> ' +
-      (t.revoked ? '<span class="badge-blocked">Disconnected</span>' : '<span style="color:#6ee7b7;font-size:11.5px">Active</span>') + '</span>';
-    if (!t.revoked) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn danger";
-      btn.style.cssText = "min-height:28px;padding:2px 9px;font-size:11.5px";
-      btn.textContent = "Disconnect";
-      btn.onclick = async function() {
-        await apiFetch("/api/tokens", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({action:"revoke", target:t.id}) });
-        await loadBoardTokens();
-        await refreshState();
-      };
-      row.appendChild(btn);
-    }
+    row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)";
+    const kind = t.expires_at ? '<span style="color:#bae6fd;font-size:11px">Temp pass</span>' : '<span style="color:var(--muted);font-size:11px">Permanent</span>';
+    row.innerHTML = '<span><strong>@' + esc(t.agent) + '</strong> ' + kind + '</span>';
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn danger";
+    btn.style.cssText = "min-height:24px;padding:1px 8px;font-size:11px";
+    btn.textContent = "End";
+    btn.onclick = async function() {
+      await apiFetch("/api/tokens", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({action:"revoke", target:t.id}) });
+      await loadBoardTokens();
+      await refreshState();
+    };
+    row.appendChild(btn);
     box.appendChild(row);
   });
-}
-
-async function mintAgentToken(e) {
-  e.preventDefault();
-  const inp = document.getElementById("new-agent-handle");
-  const handle = inp.value.trim();
-  if (!handle) return;
-  const res = await apiFetch("/api/tokens", {
-    method: "POST",
-    headers: {"Content-Type":"application/json"},
-    body: JSON.stringify({ action: "issue", agent: handle, role: "agent" })
-  });
-  const d = await res.json();
-  if (!res.ok) { toast(d.error || "Could not create key"); return; }
-  inp.value = "";
-  const pre = document.getElementById("minted-token-box");
-  pre.style.display = "block";
-  pre.textContent =
-    "NEW AI KEY CREATED (save in 1Password now — shown once):\n" +
-    "Nickname: " + d.agent + "\n" +
-    "Key:      " + d.token;
-  await refreshState();
-  await loadBoardTokens();
-  document.getElementById("helper-agent-select").value = d.agent;
-  document.getElementById("helper-agent-key").value = d.token;
-  updateEasyPromptPreview();
+  const cntEl = document.getElementById("active-pass-count");
+  if (cntEl) cntEl.textContent = String(activeCount);
 }
 
 async function loadTenants() {
@@ -6597,6 +7060,7 @@ async function refreshState() {
   }
   document.getElementById("whoami-pill").textContent = d.bound_email ? d.bound_email : "Signed in";
   document.getElementById("stab-family").style.display = d.is_owner ? "inline-flex" : "none";
+  document.getElementById("ham-family-btn").style.display = d.is_owner ? "flex" : "none";
   if (Array.isArray(d.agent_handles) && d.agent_handles.length > 0) {
     const joined = d.agent_handles.join(",");
     if (joined !== knownAgentHandles.join(",")) {
@@ -6732,6 +7196,8 @@ async function refreshState() {
 
   const fWrap = document.getElementById("feed");
   fWrap.innerHTML = "";
+  currentThreadsSummary = Array.from(threadsMap.values()).map(function(t) { return { tid: t.tid, topic: t.topic }; });
+  updateInviteThreadDropdown();
   const threads = Array.from(threadsMap.values()).filter(function(t) {
     if (focusedThreadId > 0 && t.tid !== focusedThreadId) return false;
     if (statusFilter === "all") return true;
@@ -6767,7 +7233,8 @@ async function refreshState() {
           '<button type="button" class="badge-acl" data-edit-acl="1" title="Choose which AIs can join">' + esc(aclText) + ' &#9998;</button>' +
           pendBadge +
         '</div>' +
-        '<div style="display:flex;gap:6px">' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+          '<button class="btn" style="min-height:32px;padding:4px 11px;font-size:12px" type="button" onclick="openInviteForThread(' + t.tid + ')">+ Invite AI</button>' +
           '<button class="btn power-only" style="min-height:30px;padding:3px 10px;font-size:12px" type="button" onclick="selectThread(' + t.tid + ', \'' + safeTopicJs + '\')">Focus</button>' +
           '<button class="btn primary" style="min-height:32px;padding:4px 12px;font-size:12.5px" type="button" onclick="setReplyThread(' + t.tid + ', \'' + safeTopicJs + '\')">Reply</button>' +
         '</div>' +
@@ -6890,6 +7357,7 @@ async function boot() {
   await loadPolicy();
   await refreshState();
   connectSSE();
+  try { if (localStorage.getItem("aisb_seen_intro_v45") !== "1") { openQuickIntro(false); } } catch (e) { openQuickIntro(false); }
 }
 
 boot();
