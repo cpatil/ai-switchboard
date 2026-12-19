@@ -29,6 +29,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
@@ -66,7 +67,7 @@ import (
 )
 
 const (
-	boardVersion          = "4.5.0"
+	boardVersion          = "4.6.0"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -1093,6 +1094,7 @@ type Board struct {
 	messagesPath   string
 	quarantinePath string
 	blobsPath      string
+	sealedPath     string
 	localBlobsDir  string
 	policyPath     string
 	agentsPath     string
@@ -1146,6 +1148,7 @@ func NewTenantBoard(boardID, dir string, createKeys bool) (*Board, error) {
 		messagesPath:   filepath.Join(dir, "messages.pq.jsonl"),
 		quarantinePath: filepath.Join(dir, "quarantine.pq.jsonl"),
 		blobsPath:      filepath.Join(dir, "blobs.pq.jsonl"),
+		sealedPath:     filepath.Join(dir, "sealed.pq.jsonl"),
 		localBlobsDir:  localBlobs,
 		policyPath:     filepath.Join(dir, "policy.pq.json"),
 		agentsPath:     filepath.Join(dir, "agents.json"),
@@ -1704,6 +1707,541 @@ func (b *Board) ExpireTempTokens() (int, error) {
 		return nil
 	})
 	return count, err
+}
+
+
+// ---------------------------------------------------------------------------
+// v4.6 Mode A: Sealed Ephemeral Data Broker (Opaque Capability Handles)
+// ---------------------------------------------------------------------------
+
+type SealedUseEvent struct {
+	Timestamp  string `json:"ts"`
+	Agent      string `json:"agent"`
+	Method     string `json:"method"`
+	TargetURL  string `json:"target_url"`
+	HTTPStatus int    `json:"http_status"`
+}
+
+type SealedSecret struct {
+	NumericID        int              `json:"numeric_id"`
+	Handle           string           `json:"handle"`
+	Name             string           `json:"name"`
+	DescriptionSafe  string           `json:"description_safe"`
+	Kind             string           `json:"kind"` // "bearer_header", "custom_header", "body_template"
+	HeaderName       string           `json:"header_name,omitempty"`
+	SecretValue      string           `json:"secret_value,omitempty"` // zeroed on disk once MaxUses reached or burned!
+	AllowedURLPrefix string           `json:"allowed_url_prefix"`
+	AllowedAgents    []string         `json:"allowed_agents,omitempty"`
+	ThreadID         int              `json:"thread_id,omitempty"`
+	MaxUses          int              `json:"max_uses"`
+	UsedCount        int              `json:"used_count"`
+	CreatedAt        string           `json:"created_at"`
+	ExpiresAt        string           `json:"expires_at"`
+	Revoked          bool             `json:"revoked"`
+	Burned           bool             `json:"burned"`
+	UsageLog         []SealedUseEvent `json:"usage_log,omitempty"`
+}
+
+func isSealedExpired(s SealedSecret) bool {
+	if strings.TrimSpace(s.ExpiresAt) == "" {
+		return false
+	}
+	exp, err := time.Parse(time.RFC3339, s.ExpiresAt)
+	if err != nil {
+		return false
+	}
+	return time.Now().UTC().After(exp)
+}
+
+func validateAllowedHTTPSURL(rawPrefix, rawTarget string) (*url.URL, error) {
+	pURL, err := url.Parse(strings.TrimSpace(rawPrefix))
+	if err != nil || !strings.EqualFold(pURL.Scheme, "https") || pURL.Host == "" {
+		return nil, errors.New("allowed_url_prefix must be a valid https:// URL with an explicit host")
+	}
+	if rawTarget == "" {
+		return pURL, nil
+	}
+	tURL, err := url.Parse(strings.TrimSpace(rawTarget))
+	if err != nil || !strings.EqualFold(tURL.Scheme, "https") || tURL.Host == "" {
+		return nil, errors.New("target url must use https://")
+	}
+	if !strings.EqualFold(tURL.Host, pURL.Host) {
+		return nil, fmt.Errorf("target host %q does not match handle's allowed host %q", tURL.Host, pURL.Host)
+	}
+	pPath := pURL.Path
+	if pPath == "" {
+		pPath = "/"
+	}
+	tPath := tURL.Path
+	if tPath == "" {
+		tPath = "/"
+	}
+	if !strings.HasPrefix(tPath, pPath) {
+		return nil, fmt.Errorf("target path %q is outside handle's allowed prefix %q", tPath, pPath)
+	}
+	return tURL, nil
+}
+
+func isBlockedOutboundIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+}
+
+func newSafeBrokerHTTPClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 8 * time.Second}
+	tr := &http.Transport{
+		TLSClientConfig: newPQTLSConfig(false),
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil || len(ips) == 0 {
+				return nil, fmt.Errorf("DNS lookup failed for %s", host)
+			}
+			var safeIP string
+			for _, ipAddr := range ips {
+				if isBlockedOutboundIP(ipAddr.IP) {
+					return nil, fmt.Errorf("outbound broker blocked private/loopback/metadata IP for %s", host)
+				}
+				if safeIP == "" {
+					safeIP = ipAddr.IP.String()
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(safeIP, port))
+		},
+	}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse // Never forward injected credentials across HTTP redirects!
+		},
+	}
+}
+
+func scrubSecretVariants(output, secret string) string {
+	if len(secret) < 4 || output == "" {
+		return output
+	}
+	variants := []string{
+		secret,
+		base64.StdEncoding.EncodeToString([]byte(secret)),
+		base64.RawStdEncoding.EncodeToString([]byte(secret)),
+		base64.URLEncoding.EncodeToString([]byte(secret)),
+		base64.RawURLEncoding.EncodeToString([]byte(secret)),
+		url.QueryEscape(secret),
+		hex.EncodeToString([]byte(secret)),
+	}
+	res := output
+	for _, v := range variants {
+		if len(v) >= 4 && strings.Contains(res, v) {
+			res = strings.ReplaceAll(res, v, "[SEALED_SECRET_SCRUBBED]")
+		}
+	}
+	return res
+}
+
+func (b *Board) loadSealedUnlocked() ([]SealedSecret, error) {
+	f, err := os.Open(b.sealedPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	domain := "sealed-" + b.boardID
+	var out []SealedSecret
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var rec EncryptedRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			continue
+		}
+		var item SealedSecret
+		if err := decryptPayloadPQ(b.dk, domain, rec, &item); err == nil {
+			out = append(out, item)
+		}
+	}
+	return out, sc.Err()
+}
+
+func (b *Board) saveSealedUnlocked(items []SealedSecret) error {
+	tmp := b.sealedPath + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	domain := "sealed-" + b.boardID
+	for _, it := range items {
+		rec, err := encryptPayloadPQ(b.ek, domain, it.NumericID, it)
+		if err != nil {
+			f.Close()
+			return err
+		}
+		raw, _ := json.Marshal(rec)
+		if _, err := f.Write(append(raw, '\n')); err != nil {
+			f.Close()
+			return err
+		}
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, b.sealedPath)
+}
+
+func (b *Board) CreateSealedSecret(name, descSafe, kind, headerName, secretVal, urlPrefix string, allowedAgents []string, threadID, maxUses, ttlHours int) (SealedSecret, error) {
+	name = strings.TrimSpace(name)
+	secretVal = strings.TrimSpace(secretVal)
+	if name == "" || secretVal == "" {
+		return SealedSecret{}, errors.New("name and secret_value are required")
+	}
+	if _, err := validateAllowedHTTPSURL(urlPrefix, ""); err != nil {
+		return SealedSecret{}, err
+	}
+	switch kind {
+	case "bearer_header", "custom_header", "body_template":
+	default:
+		kind = "bearer_header"
+	}
+	if kind == "custom_header" && strings.TrimSpace(headerName) == "" {
+		headerName = "X-API-Key"
+	}
+	if maxUses <= 0 {
+		maxUses = 1
+	}
+	if maxUses > 1000 {
+		maxUses = 1000
+	}
+	if ttlHours <= 0 {
+		ttlHours = 24
+	}
+	if ttlHours > 720 {
+		ttlHours = 720
+	}
+	var cleanAllowed []string
+	for _, a := range allowedAgents {
+		if c := cleanToken(a, ""); c != "" && c != "admin" {
+			cleanAllowed = append(cleanAllowed, c)
+		}
+	}
+	randBytes := make([]byte, 12)
+	_, _ = rand.Read(randBytes)
+	now := time.Now().UTC()
+
+	var created SealedSecret
+	err := b.withLock(true, func() error {
+		items, err := b.loadSealedUnlocked()
+		if err != nil {
+			return err
+		}
+		nextID := 1
+		for _, it := range items {
+			if it.NumericID >= nextID {
+				nextID = it.NumericID + 1
+			}
+		}
+		created = SealedSecret{
+			NumericID:        nextID,
+			Handle:           "sb_sealed_" + hex.EncodeToString(randBytes),
+			Name:             name,
+			DescriptionSafe:  strings.TrimSpace(descSafe),
+			Kind:             kind,
+			HeaderName:       strings.TrimSpace(headerName),
+			SecretValue:      secretVal,
+			AllowedURLPrefix: strings.TrimSpace(urlPrefix),
+			AllowedAgents:    cleanAllowed,
+			ThreadID:         threadID,
+			MaxUses:          maxUses,
+			UsedCount:        0,
+			CreatedAt:        now.Format(time.RFC3339),
+			ExpiresAt:        now.Add(time.Duration(ttlHours) * time.Hour).Format(time.RFC3339),
+		}
+		items = append(items, created)
+		return b.saveSealedUnlocked(items)
+	})
+	created.SecretValue = "" // Never return secret value in API response
+	return created, err
+}
+
+func (b *Board) BurnSealedSecret(handleOrID string) error {
+	target := strings.TrimSpace(handleOrID)
+	err := b.withLock(true, func() error {
+		items, err := b.loadSealedUnlocked()
+		if err != nil {
+			return err
+		}
+		found := false
+		for i := range items {
+			if items[i].Handle == target {
+				items[i].Revoked = true
+				items[i].Burned = true
+				items[i].SecretValue = "" // Cryptographically zeroed on re-seal
+				found = true
+			}
+		}
+		if !found {
+			return errors.New("sealed handle not found")
+		}
+		return b.saveSealedUnlocked(items)
+	})
+	if err == nil {
+		b.broadcast(SSEEvent{Type: "policy"})
+	}
+	return err
+}
+
+func isAgentPermittedForSealed(cred *AgentCredential, s SealedSecret) bool {
+	if cred == nil {
+		return false
+	}
+	if cred.Role == "admin" {
+		return true
+	}
+	if len(s.AllowedAgents) == 0 {
+		return true
+	}
+	for _, a := range s.AllowedAgents {
+		if a == cred.Agent {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Board) ListSealedForCaller(cred *AgentCredential) ([]map[string]any, error) {
+	var res []map[string]any
+	err := b.withLock(false, func() error {
+		pol := b.loadPolicyUnlocked()
+		if err := checkAgentActive(pol, cred); err != nil {
+			return err
+		}
+		items, err := b.loadSealedUnlocked()
+		if err != nil {
+			return err
+		}
+		for _, s := range items {
+			if !isAgentPermittedForSealed(cred, s) {
+				continue
+			}
+			expired := isSealedExpired(s)
+			rem := s.MaxUses - s.UsedCount
+			if rem < 0 {
+				rem = 0
+			}
+			status := "active"
+			if s.Revoked {
+				status = "revoked"
+			} else if s.Burned || rem == 0 {
+				status = "burned"
+			} else if expired {
+				status = "expired"
+			}
+			if cred.Role != "admin" && status != "active" {
+				continue
+			}
+			entry := map[string]any{
+				"handle":             s.Handle,
+				"name":               s.Name,
+				"description_safe":   s.DescriptionSafe,
+				"kind":               s.Kind,
+				"header_name":        s.HeaderName,
+				"allowed_url_prefix": s.AllowedURLPrefix,
+				"allowed_agents":     s.AllowedAgents,
+				"thread_id":          s.ThreadID,
+				"max_uses":           s.MaxUses,
+				"used_count":         s.UsedCount,
+				"remaining_uses":     rem,
+				"created_at":         s.CreatedAt,
+				"expires_at":         s.ExpiresAt,
+				"status":             status,
+			}
+			if cred.Role == "admin" {
+				entry["usage_log"] = s.UsageLog
+			}
+			res = append(res, entry)
+		}
+		return nil
+	})
+	return res, err
+}
+
+func (b *Board) RedeemSealedProxy(cred *AgentCredential, handle, method, targetURL, reqBody, contentType string) (map[string]any, error) {
+	handle = strings.TrimSpace(handle)
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if method == "" {
+		method = http.MethodGet
+	}
+	switch method {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		return nil, errors.New("unsupported HTTP method")
+	}
+
+	var transientSecret string
+	var snap SealedSecret
+	var remainingAfter int
+
+	// Step 1: Atomic validation + lease decrement under exclusive flock BEFORE network call!
+	err := b.withLock(true, func() error {
+		pol := b.loadPolicyUnlocked()
+		if err := checkAgentActive(pol, cred); err != nil {
+			return err
+		}
+		items, err := b.loadSealedUnlocked()
+		if err != nil {
+			return err
+		}
+		idx := -1
+		for i := range items {
+			if items[i].Handle == handle {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return errors.New("unknown sealed handle")
+		}
+		s := &items[idx]
+		if !isAgentPermittedForSealed(cred, *s) {
+			return errors.New("your agent handle is not authorized for this sealed handle")
+		}
+		if s.ThreadID > 0 && !isAgentAllowedInThread(pol, cred, "general", s.ThreadID, nil) {
+			return errors.New("your agent handle is not permitted in this sealed handle's bound thread")
+		}
+		if s.Revoked {
+			return errors.New("sealed handle was revoked by owner")
+		}
+		if isSealedExpired(*s) {
+			if s.SecretValue != "" {
+				s.SecretValue = ""
+				s.Burned = true
+				_ = b.saveSealedUnlocked(items)
+			}
+			return errors.New("sealed handle has expired (TTL reached)")
+		}
+		if s.Burned || s.UsedCount >= s.MaxUses || s.SecretValue == "" {
+			return errors.New("sealed handle has 0 uses remaining (burned)")
+		}
+		if _, err := validateAllowedHTTPSURL(s.AllowedURLPrefix, targetURL); err != nil {
+			return err
+		}
+
+		// Consume 1 use atomically right now; zero on disk if last use!
+		transientSecret = s.SecretValue
+		s.UsedCount++
+		remainingAfter = s.MaxUses - s.UsedCount
+		if remainingAfter <= 0 {
+			remainingAfter = 0
+			s.Burned = true
+			s.SecretValue = "" // Destroy plaintext before re-encrypting to disk!
+		}
+		snap = *s
+		snap.SecretValue = ""
+		return b.saveSealedUnlocked(items)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Step 2: Execute SSRF-guarded, no-redirect outbound HTTPS request with transient RAM secret injection
+	finalURL := strings.TrimSpace(targetURL)
+	finalBody := reqBody
+	if snap.Kind == "body_template" {
+		finalURL = strings.ReplaceAll(finalURL, "{{SEALED_VALUE}}", url.QueryEscape(transientSecret))
+		finalBody = strings.ReplaceAll(finalBody, "{{SEALED_VALUE}}", transientSecret)
+	}
+
+	var bodyReader io.Reader
+	if finalBody != "" {
+		bodyReader = strings.NewReader(finalBody)
+	}
+	outReq, err := http.NewRequest(method, finalURL, bodyReader)
+	if err != nil {
+		transientSecret = ""
+		return nil, err
+	}
+	outReq.Header.Set("User-Agent", "AI-Switchboard-Sealed-Broker/4.6")
+	if contentType != "" {
+		outReq.Header.Set("Content-Type", contentType)
+	}
+	switch snap.Kind {
+	case "bearer_header":
+		outReq.Header.Set("Authorization", "Bearer "+transientSecret)
+	case "custom_header":
+		hName := snap.HeaderName
+		if hName == "" {
+			hName = "X-API-Key"
+		}
+		outReq.Header.Set(hName, transientSecret)
+	}
+
+	client := newSafeBrokerHTTPClient()
+	resp, doErr := client.Do(outReq)
+	statusCode := 0
+	respText := ""
+	if doErr != nil {
+		respText = "Outbound request error: " + scrubSecretVariants(doErr.Error(), transientSecret)
+	} else {
+		defer resp.Body.Close()
+		statusCode = resp.StatusCode
+		rawBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+		respText = scrubSecretVariants(string(rawBytes), transientSecret)
+	}
+	transientSecret = "" // Drop secret reference
+
+	// Step 3: Append non-sensitive audit log entry
+	_ = b.withLock(true, func() error {
+		items, err := b.loadSealedUnlocked()
+		if err != nil {
+			return err
+		}
+		for i := range items {
+			if items[i].Handle == handle {
+				ev := SealedUseEvent{
+					Timestamp:  time.Now().UTC().Format(time.RFC3339),
+					Agent:      cred.Agent,
+					Method:     method,
+					TargetURL:  strings.TrimSpace(targetURL),
+					HTTPStatus: statusCode,
+				}
+				items[i].UsageLog = append(items[i].UsageLog, ev)
+				if len(items[i].UsageLog) > 25 {
+					items[i].UsageLog = items[i].UsageLog[len(items[i].UsageLog)-25:]
+				}
+				break
+			}
+		}
+		return b.saveSealedUnlocked(items)
+	})
+	b.broadcast(SSEEvent{Type: "policy"})
+
+	if doErr != nil {
+		return nil, errors.New(respText)
+	}
+	return map[string]any{
+		"ok":             true,
+		"handle":         handle,
+		"http_status":    statusCode,
+		"remaining_uses": remainingAfter,
+		"burned":         remainingAfter == 0,
+		"response_body":  respText,
+	}, nil
 }
 
 func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
@@ -3597,6 +4135,26 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 				"required": []string{"blob_id"},
 			},
 		},
+		{
+			"name":        "board_sealed_list",
+			"description": "List opaque sealed data/credential handles (`sb_sealed_...`) authorized for your agent handle, including allowed HTTPS prefix, remaining uses, and expiry time (raw secrets are never exposed).",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			"name":        "board_sealed_proxy",
+			"description": "Invoke an outbound HTTPS API request using an opaque sealed handle (`sb_sealed_...`). The Switchboard injects the decrypted secret in transient server RAM (as Bearer header, custom header, or `{{SEALED_VALUE}}` template), decrements `remaining_uses` atomically, blocks redirects/SSRF, and scrubs any echoed secret from the response.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"handle":       map[string]any{"type": "string", "description": "Opaque sealed handle (e.g. 'sb_sealed_...')."},
+					"method":       map[string]any{"type": "string", "description": "HTTP method (GET, POST, PUT, PATCH, DELETE).", "default": "GET"},
+					"url":          map[string]any{"type": "string", "description": "Target HTTPS URL matching the handle's allowed_url_prefix."},
+					"body":         map[string]any{"type": "string", "description": "Optional request body (supports {{SEALED_VALUE}} placeholder when kind='body_template')."},
+					"content_type": map[string]any{"type": "string", "description": "Optional Content-Type header.", "default": "application/json"},
+				},
+				"required": []string{"handle", "url"},
+			},
+		},
 	}
 }
 
@@ -3740,6 +4298,29 @@ func handleSingleRPC(b *Board, cred *AgentCredential, req rpcRequest) map[string
 				return toolResult(idVal, "Blob access denied: "+err.Error(), true)
 			}
 			return toolResult(idVal, text, false)
+
+		case "board_sealed_list":
+			list, err := b.ListSealedForCaller(cred)
+			if err != nil {
+				return toolResult(idVal, "Sealed list denied: "+err.Error(), true)
+			}
+			raw, _ := json.MarshalIndent(list, "", "  ")
+			return toolResult(idVal, string(raw), false)
+
+		case "board_sealed_proxy":
+			res, err := b.RedeemSealedProxy(
+				cred,
+				strArg("handle", ""),
+				strArg("method", "GET"),
+				strArg("url", ""),
+				strArg("body", ""),
+				strArg("content_type", "application/json"),
+			)
+			if err != nil {
+				return toolResult(idVal, "Sealed broker denied: "+err.Error(), true)
+			}
+			raw, _ := json.MarshalIndent(res, "", "  ")
+			return toolResult(idVal, string(raw), false)
 
 		default:
 			return map[string]any{"jsonrpc": "2.0", "id": idVal, "error": map[string]any{"code": -32602, "message": "Unknown tool: " + p.Name}}
@@ -4343,6 +4924,95 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				return
 			}
 			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+
+		// v4.6 Sealed Ephemeral Data Broker (`GET/POST .../api/sealed` & `POST .../api/sealed/proxy`)
+		if subPath == "/api/sealed" {
+			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyCap)
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", r.Method != http.MethodGet)
+			if !ok {
+				return
+			}
+			switch r.Method {
+			case http.MethodGet:
+				list, err := b.ListSealedForCaller(cred)
+				if err != nil {
+					writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": err.Error()})
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sealed": list})
+			case http.MethodPost:
+				if cred.Role != "admin" {
+					writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "board admin required to seal or burn handles"})
+					return
+				}
+				var in struct {
+					Action           string   `json:"action"` // "create" or "burn"
+					Handle           string   `json:"handle"`
+					Name             string   `json:"name"`
+					DescriptionSafe  string   `json:"description_safe"`
+					Kind             string   `json:"kind"`
+					HeaderName       string   `json:"header_name"`
+					SecretValue      string   `json:"secret_value"`
+					AllowedURLPrefix string   `json:"allowed_url_prefix"`
+					AllowedAgents    []string `json:"allowed_agents"`
+					ThreadID         int      `json:"thread_id"`
+					MaxUses          int      `json:"max_uses"`
+					TTLHours         int      `json:"ttl_hours"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON"})
+					return
+				}
+				switch in.Action {
+				case "burn", "revoke":
+					if err := b.BurnSealedSecret(in.Handle); err != nil {
+						writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+						return
+					}
+					writeJSON(w, http.StatusOK, map[string]any{"ok": true, "burned": in.Handle})
+				default:
+					created, err := b.CreateSealedSecret(in.Name, in.DescriptionSafe, in.Kind, in.HeaderName, in.SecretValue, in.AllowedURLPrefix, in.AllowedAgents, in.ThreadID, in.MaxUses, in.TTLHours)
+					if err != nil {
+						writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+						return
+					}
+					writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "item": created})
+				}
+			default:
+				w.WriteHeader(http.StatusMethodNotAllowed)
+			}
+			return
+		}
+
+		if subPath == "/api/sealed/proxy" {
+			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyCap)
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", true)
+			if !ok {
+				return
+			}
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			var in struct {
+				Handle      string `json:"handle"`
+				Method      string `json:"method"`
+				URL         string `json:"url"`
+				Body        string `json:"body"`
+				ContentType string `json:"content_type"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON"})
+				return
+			}
+			res, err := b.RedeemSealedProxy(cred, in.Handle, in.Method, in.URL, in.Body, in.ContentType)
+			if err != nil {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, res)
 			return
 		}
 
@@ -5629,6 +6299,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <button type="button" class="ham-item" onclick="openWizardAtStep(4)"><span>How Privacy &amp; Overrides Work</span><span>&rarr;</span></button>
           <div class="ham-sep"></div>
           <button type="button" class="ham-item" onclick="closeHamburger();toggleConnectDrawer()"><span>+ Invite AI Sessions</span><span>24h</span></button>
+          <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('sealed')"><span>Sealed Data Vault (Blind Handles)</span><span style="color:#a7f3d0;font-size:11px">v4.6</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('safety')"><span>Safety &amp; Privacy Rules</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('phone')"><span>Phone Alerts</span></button>
           <button type="button" class="ham-item" id="ham-family-btn" style="display:none" onclick="closeHamburger();openSettingsTabDirect('family')"><span>Family Spaces</span></button>
@@ -5729,6 +6400,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   <div class="drawer-inner">
     <div class="settings-tabs">
       <button class="btn primary" type="button" id="stab-safety" onclick="showSettingsTab('safety')">Safety &amp; Privacy</button>
+      <button class="btn" type="button" id="stab-sealed" onclick="showSettingsTab('sealed')">Sealed Data Vault</button>
       <button class="btn" type="button" id="stab-phone" onclick="showSettingsTab('phone')">Phone Alerts</button>
       <button class="btn" type="button" id="stab-family" style="display:none" onclick="showSettingsTab('family')">Family Spaces</button>
       <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
@@ -5776,6 +6448,53 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
           <button class="btn danger" type="button" style="width:100%;min-height:36px;font-size:12.5px" onclick="confirmClearRoom()">Clear Current Topic Messages</button>
         </div>
+      </div>
+    </div>
+
+    <div id="spane-sealed" class="grid-2" style="display:none">
+      <div class="card">
+        <strong style="font-size:14.5px;color:#a7f3d0">Seal Secret or Data Handle (Agents Never See Plaintext)</strong>
+        <p style="font-size:12.5px;color:var(--muted);margin:5px 0 10px">Encrypts with <code>ML-KEM-1024</code> and gives your AIs an opaque <code>sb_sealed_...</code> handle. The Switchboard injects it out-of-band and permanently destroys the secret once Max Uses or Expiry hits:</p>
+        <form onsubmit="createSealedHandle(event)" style="display:flex;flex-direction:column;gap:8px">
+          <input id="seal-name" placeholder="Label (e.g. GitHub Repo Read Token)" style="font-size:13px;padding:8px 10px" required>
+          <input id="seal-secret" type="password" placeholder="Secret key or sensitive value (encrypted, never shown again)..." style="font-size:13px;padding:8px 10px" required>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <select id="seal-kind" style="flex:1;font-size:13px;padding:8px 10px" onchange="document.getElementById('seal-hdr-wrap').style.display=(this.value==='custom_header'?'block':'none')">
+              <option value="bearer_header">Inject as Authorization: Bearer</option>
+              <option value="custom_header">Inject as Custom HTTP Header</option>
+              <option value="body_template">Replace {{SEALED_VALUE}} in Body / Query</option>
+            </select>
+            <select id="seal-uses" style="width:125px;font-size:13px;padding:8px 10px">
+              <option value="1">1 use (burn)</option>
+              <option value="3" selected>3 uses max</option>
+              <option value="5">5 uses max</option>
+              <option value="10">10 uses max</option>
+              <option value="25">25 uses max</option>
+            </select>
+            <select id="seal-ttl" style="width:115px;font-size:13px;padding:8px 10px">
+              <option value="1">1h expiry</option>
+              <option value="4">4h expiry</option>
+              <option value="24" selected>24h expiry</option>
+              <option value="168">7d expiry</option>
+            </select>
+          </div>
+          <div id="seal-hdr-wrap" style="display:none">
+            <input id="seal-header-name" placeholder="Header name (e.g. X-API-Key)" style="width:100%;font-size:13px;padding:8px 10px">
+          </div>
+          <input id="seal-url-prefix" placeholder="Allowed HTTPS URL prefix (e.g. https://api.github.com/repos/)" style="font-size:13px;padding:8px 10px" required>
+          <input id="seal-agents" placeholder="Optional: limit to AI handles (e.g. claude-1, chatgpt-1)" style="font-size:12.5px;padding:8px 10px">
+          <input id="seal-desc" placeholder="Safe instruction for AIs (e.g. Use GET on repo contents endpoint)" style="font-size:12.5px;padding:8px 10px">
+          <button class="btn safe" type="submit">Seal &amp; Create Opaque Handle</button>
+        </form>
+        <div id="seal-created-box" style="display:none;margin-top:10px;padding:10px 12px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.4);border-radius:10px;font-size:12.5px;color:#a7f3d0"></div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <strong style="font-size:14.5px">Active &amp; Burned Capability Handles</strong>
+          <button class="btn" type="button" style="min-height:28px;padding:2px 10px;font-size:11.5px" onclick="loadSealedHandles()">Refresh</button>
+        </div>
+        <div id="sealed-list-box" style="display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;font-size:12.5px"></div>
       </div>
     </div>
 
@@ -6430,11 +7149,88 @@ function openSettingsTabDirect(tab) {
 }
 
 function showSettingsTab(tab) {
-  ["safety", "phone", "family"].forEach(function(k) {
+  ["safety", "sealed", "phone", "family"].forEach(function(k) {
     document.getElementById("spane-" + k).style.display = (k === tab) ? "grid" : "none";
     document.getElementById("stab-" + k).className = "btn" + (k === tab ? " primary" : "");
   });
   if (tab === "family") loadTenants();
+  if (tab === "sealed") loadSealedHandles();
+}
+
+async function loadSealedHandles() {
+  const res = await apiFetch("/api/sealed");
+  if (!res.ok) return;
+  const d = await res.json();
+  const box = document.getElementById("sealed-list-box");
+  box.innerHTML = "";
+  const arr = d.sealed || [];
+  if (arr.length === 0) {
+    box.innerHTML = '<div style="color:var(--muted);padding:16px 4px">No sealed handles yet. Seal an API token or secret on the left so your AIs can call an HTTPS endpoint without ever seeing the raw secret.</div>';
+    return;
+  }
+  arr.slice().reverse().forEach(function(s) {
+    const row = document.createElement("div");
+    row.style.cssText = "padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:10px";
+    let stBadge = '<span class="badge-released">Active &middot; ' + s.remaining_uses + '/' + s.max_uses + ' left</span>';
+    if (s.status !== "active") {
+      stBadge = '<span class="badge-blocked">' + esc(s.status.toUpperCase()) + ' (0 left &middot; wiped)</span>';
+    }
+    const agScope = (s.allowed_agents && s.allowed_agents.length) ? s.allowed_agents.join(", ") : "all board AIs";
+    const logs = s.usage_log || [];
+    const lastLog = logs.length ? ('<div style="font-size:11px;color:#bae6fd;margin-top:5px">Last used by @' + esc(logs[logs.length-1].agent) + ' &rarr; HTTP ' + logs[logs.length-1].http_status + '</div>') : '';
+    row.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">' +
+        '<strong>' + esc(s.name) + '</strong> ' + stBadge +
+      '</div>' +
+      '<div class="mono" style="font-size:11.5px;color:#a5b4fc;margin-top:3px">' + esc(s.handle) + '</div>' +
+      '<div style="font-size:11.5px;color:var(--muted);margin-top:3px">Allowed: ' + esc(s.allowed_url_prefix) + ' &middot; Agents: ' + esc(agScope) + '</div>' +
+      lastLog +
+      (s.status === "active"
+        ? '<div style="display:flex;gap:6px;margin-top:8px">' +
+            '<button type="button" class="btn" data-cp-seal="1" style="min-height:28px;padding:2px 9px;font-size:11.5px">Copy AI Instruction</button>' +
+            '<button type="button" class="btn danger" data-burn-seal="1" style="min-height:28px;padding:2px 9px;font-size:11.5px">Burn Now</button>' +
+          '</div>'
+        : '');
+    if (s.status === "active") {
+      row.querySelector("[data-cp-seal]").onclick = function() {
+        const msg = "Use the Switchboard MCP tool board_sealed_proxy with opaque handle \"" + s.handle + "\" against allowed prefix \"" + s.allowed_url_prefix + "\"" + (s.description_safe ? (" (" + s.description_safe + ")") : "") + ". You have " + s.remaining_uses + " use(s) before auto-burn.";
+        copyTextSafe(msg);
+        toast("Copied blind-handle instruction for " + s.handle);
+      };
+      row.querySelector("[data-burn-seal]").onclick = async function() {
+        await apiFetch("/api/sealed", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({action:"burn", handle:s.handle}) });
+        toast("Burned & wiped " + s.handle);
+        loadSealedHandles();
+      };
+    }
+    box.appendChild(row);
+  });
+}
+
+async function createSealedHandle(e) {
+  e.preventDefault();
+  const payload = {
+    action: "create",
+    name: document.getElementById("seal-name").value.trim(),
+    secret_value: document.getElementById("seal-secret").value.trim(),
+    kind: document.getElementById("seal-kind").value,
+    header_name: document.getElementById("seal-header-name").value.trim(),
+    allowed_url_prefix: document.getElementById("seal-url-prefix").value.trim(),
+    allowed_agents: document.getElementById("seal-agents").value.split(",").map(function(x){return x.trim();}).filter(Boolean),
+    description_safe: document.getElementById("seal-desc").value.trim(),
+    max_uses: parseInt(document.getElementById("seal-uses").value || "3", 10),
+    ttl_hours: parseInt(document.getElementById("seal-ttl").value || "24", 10)
+  };
+  const res = await apiFetch("/api/sealed", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload) });
+  const d = await res.json();
+  if (!res.ok) { toast(d.error || "Could not seal handle"); return; }
+  document.getElementById("seal-secret").value = "";
+  const it = d.item;
+  const out = document.getElementById("seal-created-box");
+  out.style.display = "block";
+  out.innerHTML = 'Sealed! Opaque handle: <code style="color:#fff">' + esc(it.handle) + '</code> (' + it.max_uses + ' max uses, auto-burns at 0).';
+  toast("Created opaque handle " + it.handle);
+  loadSealedHandles();
 }
 
 function toast(msg) {

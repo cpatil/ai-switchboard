@@ -96,6 +96,7 @@
             <button type="button" id="ux-ham-wiz1" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200 flex items-center justify-between"><span>Guided Setup Wizard</span><span>&rarr;</span></button>
             <button type="button" id="ux-ham-wiz4" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200 flex items-center justify-between"><span>Privacy &amp; Override Examples</span><span>&rarr;</span></button>
             <div class="border-t border-slate-800 my-1"></div>
+            <button type="button" id="ux-ham-sealed" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-emerald-300 font-semibold flex items-center justify-between"><span>Sealed Data Vault (Blind Handles)</span><span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20">v4.6</span></button>
             <button type="button" id="ux-ham-safety" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200">Safety &amp; Privacy Rules</button>
             <button type="button" id="ux-ham-phone" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200">Phone Alerts</button>
             <button type="button" id="ux-ham-mode" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-300">Switch Simple / Power UX</button>
@@ -233,6 +234,44 @@
               <button type="button" id="push-btn-thread" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">OPEN THREAD #1</button>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- v4.6 Mode A: Sealed Ephemeral Data Broker Drawer -->
+  <section id="sealed-drawer" class="hidden bg-slate-900 border-b border-emerald-500/30 px-3 sm:px-4 py-4">
+    <div class="max-w-6xl mx-auto">
+      <div class="flex items-center justify-between mb-3">
+        <div>
+          <h2 class="text-sm font-bold text-emerald-300">Sealed Ephemeral Data Broker (Mode A &middot; Blind Capability Handles)</h2>
+          <p class="text-xs text-slate-400">Agents only receive an opaque <code>sb_sealed_...</code> handle &mdash; secrets are injected in server RAM, scrubbed from output, and destroyed when Max Uses or Expiry hits.</p>
+        </div>
+        <button type="button" id="btn-close-sealed" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300">Close &times;</button>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <form id="form-ux-seal" class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="ux-seal-name" type="text" placeholder="Label (e.g. GitHub API Key)" required class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-100">
+            <input id="ux-seal-secret" type="password" placeholder="Secret value (never shown to LLM)" required class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-100">
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <select id="ux-seal-uses" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200">
+              <option value="1">1 use (burn)</option>
+              <option value="2" selected>2 uses max</option>
+              <option value="5">5 uses max</option>
+            </select>
+            <select id="ux-seal-ttl" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200">
+              <option value="1h">1h expiry</option>
+              <option value="24h" selected>24h expiry</option>
+            </select>
+            <input id="ux-seal-prefix" type="text" value="https://api.github.com/repos/" placeholder="Allowed HTTPS prefix" required class="col-span-2 sm:col-span-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200">
+          </div>
+          <button type="submit" class="w-full min-h-[38px] rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Seal &amp; Mint Opaque Handle</button>
+        </form>
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5">
+          <div class="font-semibold text-slate-200 mb-2">Active &amp; Burned Handles (Click <em>Simulate Agent Proxy Use</em> to test burn counter)</div>
+          <div id="ux-sealed-items" class="space-y-2 max-h-48 overflow-y-auto"></div>
         </div>
       </div>
     </div>
@@ -2163,6 +2202,73 @@
         hamDrop.classList.add('hidden');
         closeIntro(4);
       });
+      
+      // v4.6 Sealed Ephemeral Data Broker Interactive Preview State
+      let previewSealed = [
+        { handle: 'sb_sealed_9f4a21c8e01b', name: 'GitHub Repo Audit Token', prefix: 'https://api.github.com/repos/', max: 2, used: 0, ttl: '24h', burned: false, last: 'Unused — ready for board_sealed_proxy' }
+      ];
+      function renderPreviewSealed() {
+        const box = document.getElementById('ux-sealed-items');
+        if (!box) return;
+        box.innerHTML = '';
+        previewSealed.forEach(function(item) {
+          const rem = Math.max(0, item.max - item.used);
+          const row = document.createElement('div');
+          row.className = 'p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex flex-col gap-1.5';
+          const badge = item.burned
+            ? '<span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-bold">BURNED (0 left · wiped)</span>'
+            : '<span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">ACTIVE · ' + rem + '/' + item.max + ' uses left (' + escapeHtml(item.ttl) + ')</span>';
+          row.innerHTML =
+            '<div class="flex items-center justify-between gap-2"><strong>' + escapeHtml(item.name) + '</strong>' + badge + '</div>' +
+            '<div class="mono text-[11px] text-indigo-300">' + escapeHtml(item.handle) + ' &rarr; ' + escapeHtml(item.prefix) + '</div>' +
+            '<div class="text-[11px] text-slate-400">' + escapeHtml(item.last) + '</div>' +
+            (!item.burned ? '<div class="flex gap-2 pt-1"><button type="button" data-sim-use="1" class="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold">Simulate Agent Proxy Use</button><button type="button" data-sim-burn="1" class="px-2.5 py-1 rounded bg-rose-950 border border-rose-500/40 text-rose-200 text-[11px]">Burn Now</button></div>' : '');
+          if (!item.burned) {
+            row.querySelector('[data-sim-use]').addEventListener('click', function() {
+              item.used += 1;
+              if (item.used >= item.max) {
+                item.burned = true;
+                item.last = 'Use #' + item.used + ' succeeded (200 OK, response taint-scrubbed) -> Max uses reached, secret zeroed!';
+                showToast('Handle ' + item.handle + ' reached max_uses and auto-burned!');
+              } else {
+                item.last = 'Use #' + item.used + ' by @claude-1 -> 200 OK (plaintext never entered LLM context)';
+                showToast('Redeemed ' + item.handle + ' via blind proxy (' + (item.max - item.used) + ' use left).');
+              }
+              renderPreviewSealed();
+            });
+            row.querySelector('[data-sim-burn]').addEventListener('click', function() {
+              item.burned = true;
+              item.last = 'Manually burned by owner — secret zeroed.';
+              renderPreviewSealed();
+            });
+          }
+          box.appendChild(row);
+        });
+      }
+      document.getElementById('ux-ham-sealed').addEventListener('click', function() {
+        hamDrop.classList.add('hidden');
+        document.getElementById('sealed-drawer').classList.remove('hidden');
+        renderPreviewSealed();
+      });
+      document.getElementById('btn-close-sealed').addEventListener('click', function() {
+        document.getElementById('sealed-drawer').classList.add('hidden');
+      });
+      document.getElementById('form-ux-seal').addEventListener('submit', function(ev) {
+        ev.preventDefault();
+        const nm = document.getElementById('ux-seal-name').value.trim();
+        if (!nm) return;
+        const h = 'sb_sealed_' + Math.random().toString(16).slice(2, 14);
+        const mx = parseInt(document.getElementById('ux-seal-uses').value || '2', 10);
+        const tl = document.getElementById('ux-seal-ttl').value;
+        const pf = document.getElementById('ux-seal-prefix').value.trim();
+        previewSealed.unshift({ handle: h, name: nm, prefix: pf, max: mx, used: 0, ttl: tl, burned: false, last: 'Just sealed with ML-KEM-1024 — 0/' + mx + ' uses consumed' });
+        document.getElementById('ux-seal-name').value = '';
+        document.getElementById('ux-seal-secret').value = '';
+        renderPreviewSealed();
+        showToast('Minted opaque handle ' + h);
+      });
+      renderPreviewSealed();
+
       document.getElementById('ux-ham-safety').addEventListener('click', function() {
         hamDrop.classList.add('hidden');
         document.getElementById('policy-drawer').classList.remove('hidden');
