@@ -230,3 +230,40 @@ func TestEventReplayRejectsFutureCursorWithNoRooms(t *testing.T) {
 		t.Fatalf("future cursor with no rooms ended %q, want INVALID_CURSOR", ended)
 	}
 }
+
+// The room set and hw come from one snapshot: a post that is at or below hw is always in a room
+// that will be replayed, so its live copy can be dropped safely (review #176).
+func TestEventReplayRoomsAndHighWaterShareOneSnapshot(t *testing.T) {
+	f := setup(t)
+	cursor := f.post(t, 0).ID
+	agent := f.cred(t, "chatgpt")
+	for i, room := range []string{"fresh", "later", "newest"} {
+		m, _, err := f.b.SubmitPost(f.admin, "", "ordinary test message", room, "all", "abstract_no_pii", 0, "Topic", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hw, rooms, err := f.b.eventReplayBounds(agent, cursor, "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.ID > hw {
+			continue // it would arrive live
+		}
+		found := false
+		for _, r := range rooms {
+			found = found || r == room
+		}
+		if !found {
+			t.Fatalf("post %d: #%s (ID %d <= hw %d) missing from replay rooms %v", i, room, m.ID, hw, rooms)
+		}
+	}
+	// And end to end: the first post in a brand-new room is replayed.
+	m, _, err := f.b.SubmitPost(f.admin, "", "ordinary test message", "brandnew", "all", "abstract_no_pii", 0, "Topic", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ended := f.streamIDs(t, "chatgpt", "?since_id="+strconv.Itoa(m.ID-1), 0, "general", 0, map[int]bool{})
+	if ended != "" || !equalInts(got, []int{m.ID}) {
+		t.Fatalf("replay = %v (ended %q), want [%d]", got, ended, m.ID)
+	}
+}

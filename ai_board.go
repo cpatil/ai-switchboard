@@ -7270,12 +7270,14 @@ const (
 )
 
 // eventReplayBounds checks a replay cursor like a read does and returns hw, the highest assigned
-// message ID, with the rooms to replay. An explicit room is returned as is: its reads check
-// access. Otherwise only rooms the caller may enter are returned: the listed ones with no thread
-// filter (ListRooms also names #general when the caller may not enter it), else the rooms that
-// hold the thread. A thread in no such room fails the same way whether it exists or not, so the
-// error does not reveal threads in rooms the caller cannot enter.
-func (b *Board) eventReplayBounds(cred *AgentCredential, resume int, room string, tid int, listed []string) (hw int, rooms []string, err error) {
+// message ID, with the rooms to replay, both from one locked snapshot of the index, so every room
+// holding a post at or below hw is in the set (review #176). An explicit room is returned as is:
+// its reads check access. Otherwise only rooms the caller may enter are returned: with no thread
+// filter, every such room on the board or in the room ACLs (#general included), and the per-room
+// reads apply thread visibility; with a thread filter, the rooms holding the thread. A thread in no
+// such room fails the same way whether it exists or not, so the error does not reveal threads in
+// rooms the caller cannot enter.
+func (b *Board) eventReplayBounds(cred *AgentCredential, resume int, room string, tid int) (hw int, rooms []string, err error) {
 	err = b.withLock(false, func() error {
 		pol := b.loadPolicyUnlocked()
 		if err := checkAgentActive(pol, cred); err != nil {
@@ -7306,7 +7308,14 @@ func (b *Board) eventReplayBounds(cred *AgentCredential, resume int, room string
 				return fmt.Errorf("Thread #%d does not exist or was deleted in any room you can read. Refresh the conversation list and select an existing thread.", tid)
 			}
 		default:
-			for _, r := range listed {
+			seen := map[string]bool{"general": true}
+			for r := range ix.rooms {
+				seen[r] = true
+			}
+			for r := range pol.RoomACLs {
+				seen[r] = true
+			}
+			for r := range seen {
 				if isAgentAllowedInRoom(pol, cred, r) {
 					rooms = append(rooms, r)
 				}
@@ -9974,18 +9983,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", eraw)
 					flusher.Flush()
 				}
-				var listed []string
-				if fRoom == "" && fThread == 0 {
-					infos, lErr := b.ListRooms(cred)
-					if lErr != nil {
-						fail(lErr)
-						return
-					}
-					for _, ri := range infos {
-						listed = append(listed, ri.Room)
-					}
-				}
-				hw, rooms, bErr := b.eventReplayBounds(cred, resume, fRoom, fThread, listed)
+				hw, rooms, bErr := b.eventReplayBounds(cred, resume, fRoom, fThread)
 				if bErr != nil {
 					fail(bErr)
 					return
