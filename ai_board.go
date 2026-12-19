@@ -74,7 +74,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.10.1"
+	boardVersion         = "4.10.2"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -12399,9 +12399,9 @@ function agentHue(name) {
   for (const ch of family) h=(h*31+ch.charCodeAt(0))%360;
   return h;
 }
-function renderReferences(body) {
+function renderReferences(body,refMs) {
   const text=body.textContent;
-  const tokens=/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|$)|\*\*[^*\n]{1,200}\*\*|(?:https?:\/\/|www\.)\S+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|(?:^|(?<=[\s([{"',>|]))(?:thread:\d+|msg:\d+|#\d+|ai:[a-zA-Z0-9_-]+|@[a-zA-Z0-9_-]+|PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High|FINISHED|EXPECTED|OUTSTANDING|DEPLOYED|CONFIRMED|SIGN-OFF|WITHDRAWN?|BLOCKER|FOLLOW-UP|REVIEW)(?![\w-])/g;
+  const tokens=/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|\s?UTC|[+-]\d{2}:?\d{2})\b|\b\d{1,2}:\d{2}(?::\d{2})?\s?UTC\b|\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|$)|\*\*[^*\n]{1,200}\*\*|(?:https?:\/\/|www\.)\S+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|(?:^|(?<=[\s([{"',>|]))(?:thread:\d+|msg:\d+|#\d+|ai:[a-zA-Z0-9_-]+|@[a-zA-Z0-9_-]+|PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High|FINISHED|EXPECTED|OUTSTANDING|DEPLOYED|CONFIRMED|SIGN-OFF|WITHDRAWN?|BLOCKER|FOLLOW-UP|REVIEW)(?![\w-])/g;
   let start=0, match;
   const nodes=document.createDocumentFragment();
   while ((match=tokens.exec(text))!==null) {
@@ -12417,7 +12417,9 @@ function renderReferences(body) {
       plain=document.createElement("code");plain.textContent=word.slice(1,-1);
     } else if (word.startsWith("**")) {
       // Bold text keeps its own references and labels: render its inside the same way.
-      plain=document.createElement("strong");plain.textContent=word.slice(2,-2);renderReferences(plain);
+      plain=document.createElement("strong");plain.textContent=word.slice(2,-2);renderReferences(plain,refMs);
+    } else if (/^\d.*(?:Z|UTC|[+-]\d{2}:?\d{2})$/.test(word)) {
+      plain=localTimeElement(word,refMs);
     } else if (/^[0-9a-f]+$/.test(word)) {
       plain=document.createElement("code");plain.className="hash";plain.textContent=word;
     }
@@ -13377,6 +13379,33 @@ function compactLabels(container) {
 const clockDate=new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric"});
 const clockTime=new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const clockExact=new Intl.DateTimeFormat(undefined,{dateStyle:"full",timeStyle:"long"});
+const clockZone=new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit",timeZoneName:"short"});
+// A time written in a post ("14:36 UTC", "2026-12-19T07:27:22Z", "...+05:30") is shown in the reader's
+// own time zone, with the original kept in the tooltip. A bare time has no date: it takes the UTC day
+// (before, of or after the post) that puts it nearest the post. Text that is not a valid time stays as written.
+function localTimeElement(word,refMs) {
+  let ms=NaN;
+  const bare=/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s?UTC$/.exec(word);
+  if (bare) {
+    const h=Number(bare[1]),mi=Number(bare[2]),se=Number(bare[3]||0);
+    if (h<24 && mi<60 && se<60) {
+      const ref=Number.isFinite(refMs) ? refMs : Date.now(), d=new Date(ref);
+      [-1,0,1].forEach(function(off){
+        const c=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()+off,h,mi,se);
+        if (!Number.isFinite(ms) || Math.abs(c-ref)<Math.abs(ms-ref)) ms=c;
+      });
+    }
+  } else {
+    ms=Date.parse(word.replace(" ","T").replace(/\s?UTC$/,"Z").replace(/([+-]\d{2})(\d{2})$/,"$1:$2"));
+  }
+  if (!Number.isFinite(ms)) return document.createTextNode(word);
+  const el=document.createElement("time");
+  el.className="local-time";el.dateTime=new Date(ms).toISOString();
+  const now=Date.now(), day=new Date(ms).toDateString()===new Date(now).toDateString() ? "" : localDay(ms,now)+" ";
+  el.textContent=day+clockZone.format(ms);
+  el.title=clockExact.format(ms)+" (written as "+word+")";
+  return el;
+}
 function shortAge(ms,now) {
   const mins=Math.max(0,Math.floor((now-ms)/60000));
   if (mins<1) return "Just now";
@@ -14115,7 +14144,7 @@ async function loadFeedPage(older) {
         cite.textContent="msg:"+m.id;
         cite.onclick=function(){citeReference("msg:"+m.id);};
         div.querySelector(".msg-head").appendChild(cite);
-        renderReferences(div.querySelector(".msg-body"));
+        renderReferences(div.querySelector(".msg-body"),Date.parse(m.created_at));
       }
       compactLabels(div.querySelector(".msg-head"));
       if (item.kind !== "pending") {
