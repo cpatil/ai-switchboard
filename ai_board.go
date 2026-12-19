@@ -11692,6 +11692,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   /* Quiet message number */
   .msg-head .ref-id.quiet {border-color:transparent;background:transparent;color:var(--ux-muted);font-weight:500;padding:1px 3px;}
   .msg-head .ref-id.quiet:hover,.msg-head .ref-id.quiet:focus-visible {border-color:var(--ux-line);color:var(--ux-text);}
+  /* #N sits right after the time; anything after it (badges, actions) goes to the far side. */
+  .msg-head {justify-content:flex-start;}
+  .thread-box .msg-head .ref-id.quiet,.msg-head .ref-id.quiet {margin-left:0;margin-right:auto;text-decoration:none;color:var(--ux-muted);}
+  .thread-box .msg-head .ref-id.quiet:hover,.thread-box .msg-head .ref-id.quiet:focus-visible {text-decoration:underline;color:var(--ux-text);}
   /* Older messages fold to one line: sender, time, first line, request badge. */
   .fold-preview {display:none;}
   .msg.message-folded {padding-top:6px;padding-bottom:6px;cursor:pointer;}
@@ -12378,7 +12382,8 @@ let knownAgentHandles = ["chatgpt", "chatgpt-2", "claude", "gemini"];
 const UX412=(function(){
   const VERDICT=/\b(?:AGREE|AGREED|SIGN-?OFF|CHANGE|CONFIRMED|DONE|DECLINE|DECLINED)\b/i;
   const ASK_LINE=/^\s*(?:[-*•]\s*)?(?:pending|waiting on|action needed)\b/i;
-  const SECTION=/^\s*(FINISHED|EXPECTED|OUTSTANDING)\b:?\s*(.*)$/;
+  // A heading is the word alone (optionally "Name:"), or "NAME:" followed by its first item.
+  const SECTION=/^\s*(?:#+\s*)?(FINISHED|EXPECTED|OUTSTANDING)(?:\s*:?\s*$|\s*:\s*(.+)$)/;
   const FENCE=new RegExp("\x60\x60\x60[\\s\\S]*?\x60\x60\x60","g"), SPAN=new RegExp("\x60[^\x60\\n]*\x60","g");
   const MIN=60000;
   function who(sender){return sender==="admin" ? "owner" : String(sender||"");}
@@ -12396,16 +12401,25 @@ const UX412=(function(){
       const h=m[1]==="admin"||m[1]==="owner" ? "owner" : m[1];
       if (h==="owner" || !known || known.indexOf(h)>=0) out.push(h);
     }
-    if (/^\s*(?:[-*•]\s*)?(?:owner|you)\b/i.test(line)) out.push("owner");
+    // "owner" or "you" at the start of an item, also after an ask prefix ("Waiting on you").
+    const rest=line.replace(/^\s*(?:[-*•]\s*)?(?:(?:pending|waiting on|action needed)\b\s*:?\s*)?/i,"");
+    if (/^(?:[-*•]\s*)?(?:owner|you)\b/i.test(rest)) out.push("owner");
     return out.filter(function(h,i,a){return h!==author && a.indexOf(h)===i;});
   }
   function cites(text,id){return new RegExp("(?:^|[^\\w#:])(?:#|msg:)"+id+"(?!\\d)").test(String(text||""));}
-  // A verdict counts only in a sentence that is not a question.
-  function verdict(text){
-    return String(text||"").split(/\n|(?<=[.!])\s+/).some(function(s){
-      return VERDICT.test(s) && !/\?\s*$/.test(s.trim());
+  // Statements of plain text (quotes and code removed), split at line ends and sentence ends.
+  function statements(text){
+    const out=[];
+    plainLines(text).forEach(function(l){
+      l.split(/(?<=[.!?])\s+/).forEach(function(x){if (x.trim()) out.push(x.trim());});
     });
+    return out;
   }
+  function isVerdict(s){return VERDICT.test(s) && !/\?$/.test(s);}
+  // Any statement with a verdict that is not a question.
+  function verdict(text){return statements(text).some(isVerdict);}
+  // A verdict answers request #id only when both sit in the same non-question statement.
+  function answers(text,id){return statements(text).some(function(s){return isVerdict(s) && cites(s,id);});}
   function expectedLines(lines){
     let inside=false,found=false;
     const out=[];
@@ -12415,6 +12429,14 @@ const UX412=(function(){
       if (inside) out.push(l);
     });
     return found ? out : null;
+  }
+  // Why a request is red: its deadline passed ("due") or it is over an hour old ("age").
+  function reason(r,now){return r.dueMs && now>=r.dueMs ? "due" : now-r.created>=60*MIN ? "age" : "";}
+  // The next moment any open request changes colour, so the page can redraw exactly then.
+  function nextChange(list,now){
+    let next=Infinity;
+    list.forEach(function(r){[r.created+15*MIN,r.created+60*MIN,r.dueMs||Infinity].forEach(function(t){if (t>now && t<next) next=t;});});
+    return next;
   }
   function level(r,now){
     if (r.dueMs) return now>=r.dueMs ? "red" : now-r.created>=15*MIN ? "amber" : "neutral";
@@ -12440,12 +12462,17 @@ const UX412=(function(){
         if (r.closed || r.tid!==m.tid || r.src>=m.id) return;
         if (m.resolves && m.resolves===r.src) {r.closed="resolved";r.closedBy=m.id;return;}
         if (r.assignee!==author) return;
-        const c=cites(text,r.src),v=verdict(text);
-        if (c && v) {r.closed="answered";r.closedBy=m.id;}
-        else if (c || v) r.hints.push(m.id);
+        if (answers(text,r.src)) {r.closed="answered";r.closedBy=m.id;}
+        else if (cites(text,r.src) || verdict(text)) r.hints.push(m.id);
       });
-      // 2. What this message asks.
+      // 2. What this message asks. Labels first: an explicit Action needed or Time sensitive
+      // request is never part of a list, so a later list cannot supersede it.
       const lines=plainLines(text),list=expectedLines(lines),carry={};
+      if ((m.flags||[]).some(function(f){return f==="action_needed" || f==="time_sensitive";})) {
+        const to=m.recipient && m.recipient!=="all" ? [m.recipient==="admin" ? "owner" : m.recipient] : [];
+        lines.forEach(function(l){names(l,author,known).forEach(function(h){if (to.indexOf(h)<0) to.push(h);});});
+        to.filter(function(h){return h!==author;}).forEach(function(h){add(m,h,author,false);});
+      }
       if (list) {
         const named=[];
         list.forEach(function(l){names(l,author,known).forEach(function(h){if (named.indexOf(h)<0) named.push(h);});});
@@ -12458,16 +12485,11 @@ const UX412=(function(){
         named.forEach(function(h){add(m,h,author,true,carry[h]);});
       }
       lines.forEach(function(l){if (ASK_LINE.test(l)) names(l,author,known).forEach(function(h){add(m,h,author,false);});});
-      if ((m.flags||[]).indexOf("action_needed")>=0) {
-        const to=m.recipient && m.recipient!=="all" ? [m.recipient] : [];
-        lines.forEach(function(l){names(l,author,known).forEach(function(h){if (to.indexOf(h)<0) to.push(h);});});
-        to.filter(function(h){return h!==author;}).forEach(function(h){add(m,h,author,false);});
-      }
     });
     const open=[],marked=[];
     all.forEach(function(r){
       if (r.closed) return;
-      r.level=level(r,now);
+      r.level=level(r,now);r.reason=reason(r,now);
       (done.has(r.key) ? marked : open).push(r);
     });
     const order=function(a,b){return a.created-b.created || a.src-b.src;};
@@ -12480,7 +12502,12 @@ const UX412=(function(){
     const at=this.layers.findIndex(function(l){return l.ref===ref;});
     if (at>=0) return {index:at,closed:this.layers.splice(at+1),reused:true};
     let closed=this.layers.splice(from+1);
-    if (this.layers.length>=this.cap) closed=this.layers.splice(this.cap-1).concat(closed);
+    if (this.layers.length>=this.cap) {
+      const evicted=this.layers.splice(this.cap-1);
+      // The trigger lived in an evicted layer: focus returns to the surviving parent's trigger.
+      if (from>=this.cap-1) trigger=evicted[0].trigger;
+      closed=evicted.concat(closed);
+    }
     this.layers.push({ref:ref,trigger:trigger});
     return {index:this.layers.length-1,closed:closed,reused:false};
   };
@@ -12506,81 +12533,152 @@ const UX412=(function(){
     const n=Number(String(word).replace(/\D/g,""));
     return /^(?:Conversation #|thread:)/.test(word) ? {kind:"conv",n:n,key:"conv:"+n} : {kind:"msg",n:n,key:"msg:"+n};
   }
-  function draftKey(d){return d ? d.room+"|"+d.tid : "";}
+  function draftKey(d){return d ? d.room+"|"+d.tid+"|"+(d.recipient||"all") : "";}
   function isTypingTarget(el){
     return !!el && (el.isContentEditable===true || /^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName||""));
   }
-  return {requests:requests,level:level,verdict:verdict,cites:cites,names:names,PeekStack:PeekStack,
+  return {requests:requests,level:level,reason:reason,nextChange:nextChange,verdict:verdict,answers:answers,cites:cites,names:names,PeekStack:PeekStack,
     pickAnchor:pickAnchor,mostlyVisible:mostlyVisible,refKind:refKind,draftKey:draftKey,isTypingTarget:isTypingTarget};
 })();
 /*UX412-END*/
 // ---- 4.12.0 dashboard behaviour (composer, references, reading place, requests) ----
 function readingTop() {return document.querySelector("header").getBoundingClientRect().bottom;}
 
-// Composer: each draft is bound to {room, conversation}. Only the owner's own actions change it.
-let composeDest=null, lastConv=null, goneKey="", destSeq=0;
+// Composer: each draft belongs to one destination {space, room, conversation, recipient}.
+// Its text, title, guests, label, due time and resolution target travel with it, and only the
+// owner's own actions change it: live events, previews and room switches never redirect it.
+let composeDest=null, lastConv=null, goneKey="", destSeq=0, recipientGone=false;
 const drafts=new Map();
 try { JSON.parse(sessionStorage.getItem("ab_drafts_412")||"[]").forEach(function(r){
   if (Array.isArray(r) && typeof r[0]==="string" && r[1] && typeof r[1].text==="string") drafts.set(r[0],r[1]);
 }); } catch (e) {}
 function saveDrafts() {try { sessionStorage.setItem("ab_drafts_412",JSON.stringify(Array.from(drafts))); } catch (e) {}}
 const composePanel=document.getElementById("compose-panel"), composeFab=document.getElementById("compose-fab");
+const cpMsg=document.getElementById("msg-input"), cpTopic=document.getElementById("topic-input");
+const cpFlag=document.getElementById("post-flag"), cpDeadline=document.getElementById("post-deadline");
+const cpRecipient=document.getElementById("recipient");
+function destKey(d) {return d ? API_PREFIX+"|"+UX412.draftKey(d) : "";}
+function checkedGuests() {
+  return Array.from(document.querySelectorAll(".new-acl-chk:checked")).map(function(c){return c.value;}).sort();
+}
+function readFields() {
+  const ref=document.getElementById("resolution-ref");
+  return {text:cpMsg.value,topic:cpTopic.value,flag:cpFlag.value,due:cpDeadline.value,
+    res:ref.hidden ? "" : (ref.dataset.id||""),guests:checkedGuests(),at:Date.now()};
+}
+function hasContent(f) {return !!f && !!(f.text.trim() || (f.topic||"").trim() || f.flag || f.res || (f.guests||[]).length);}
+function writeFields(f) {
+  cpMsg.value=f ? f.text : "";
+  cpTopic.value=f ? f.topic||"" : "";
+  cpFlag.value=f && Array.from(cpFlag.options).some(function(o){return o.value===f.flag;}) ? f.flag : "";
+  cpDeadline.value=f ? f.due||"" : "";
+  document.getElementById("post-due").hidden=cpFlag.value!=="time_sensitive";
+  resetResolution();
+  if (f && f.res && cpFlag.value==="resolved") {
+    const ref=document.getElementById("resolution-ref");
+    ref.hidden=false;ref.dataset.id=f.res;ref.textContent="Resolves #"+f.res;
+  }
+  const guests=new Set(f ? f.guests||[] : []);
+  document.querySelectorAll(".new-acl-chk").forEach(function(c){c.checked=guests.has(c.value);});
+}
 function stashDraft() {
   if (!composeDest) return;
-  const text=document.getElementById("msg-input").value, key=UX412.draftKey(composeDest);
-  if (text.trim()) drafts.set(key,{text:text,recipient:document.getElementById("recipient").value});
-  else drafts.delete(key);
+  const f=readFields(), key=destKey(composeDest);
+  if (hasContent(f)) drafts.set(key,f); else drafts.delete(key);
   saveDrafts();
+}
+// The select always shows the draft's own recipient; one that is no longer offered blocks Send.
+function syncRecipient() {
+  const want=composeDest ? composeDest.recipient : "all";
+  recipientGone=!Array.from(cpRecipient.options).some(function(o){return o.value===want;});
+  cpRecipient.value=recipientGone ? "" : want;
 }
 function setDestination(d) {
   stashDraft();
+  if (d && !d.recipient) {
+    // Opening a conversation resumes its most recent draft, whoever it was addressed to.
+    const pre=API_PREFIX+"|"+d.room+"|"+d.tid+"|";
+    let best=null;
+    drafts.forEach(function(f,k){if (k.startsWith(pre) && (!best || f.at>best.at)) best={at:f.at,to:k.slice(pre.length)};});
+    d=Object.assign({},d,{recipient:best ? best.to : "all"});
+  }
   composeDest=d;replyThreadId=d ? d.tid : 0;goneKey="";
-  const saved=d && drafts.get(UX412.draftKey(d)), sel=document.getElementById("recipient");
-  document.getElementById("msg-input").value=saved ? saved.text : "";
-  sel.value=saved && Array.from(sel.options).some(function(o){return o.value===saved.recipient;}) ? saved.recipient : "all";
-  resetResolution();
+  writeFields(d ? drafts.get(destKey(d)) : null);
+  syncRecipient();
   renderDestination();
   if (d) checkDestination();
 }
+// Choosing another recipient: the text goes with the new choice, unless that recipient already has
+// its own draft here, which then opens while this one is kept under its old recipient.
+cpRecipient.addEventListener("change",function(){
+  if (!composeDest || !cpRecipient.value) return;
+  const target=Object.assign({},composeDest,{recipient:cpRecipient.value}), existing=drafts.get(destKey(target));
+  if (hasContent(existing)) {
+    stashDraft();
+    composeDest=target;writeFields(existing);
+    toast("Opened your draft to "+(target.recipient==="all" ? "everyone" : "@"+target.recipient)+". The other draft is kept.");
+  } else {
+    const cur=readFields();
+    drafts.delete(destKey(composeDest));
+    composeDest=target;
+    if (hasContent(cur)) drafts.set(destKey(target),cur);
+  }
+  recipientGone=false;
+  saveDrafts();
+  renderDestination();
+});
+function setRecipient(handle) {
+  if (!composeDest || composePanel.hidden) openComposer();
+  if (!composeDest) return;
+  cpRecipient.value=handle;
+  cpRecipient.dispatchEvent(new Event("change"));
+}
+document.getElementById("new-thread-acl-pills").addEventListener("change",renderDestination);
 function renderDestination() {
   const ind=document.getElementById("reply-indicator"), pick=document.getElementById("cp-pick");
   const gone=document.getElementById("cp-gone"), send=document.getElementById("cp-send");
   const change=document.getElementById("cancel-reply"), topicRow=document.getElementById("topic-row");
-  const rec=document.getElementById("recipient").value, to=rec==="all" ? "@all" : "@"+rec;
+  // No typing until the message has somewhere to go, so nothing is lost when one is chosen.
+  cpMsg.readOnly=cpTopic.readOnly=!composeDest;
+  cpMsg.placeholder=composeDest ? "Write to your AIs..." : "Choose where this message goes first.";
   if (!composeDest) {
     ind.textContent="Choose where this message goes";
     pick.hidden=false;change.hidden=true;gone.hidden=true;send.disabled=true;topicRow.style.display="none";
     fillPicker();
     return;
   }
-  const d=composeDest;
+  const d=composeDest, to=d.recipient==="all" ? "@all" : "@"+d.recipient, guests=checkedGuests();
   pick.hidden=true;change.hidden=false;
   ind.textContent=d.tid ? "Reply in #"+d.room+" › Conversation #"+d.tid+(d.topic ? " ("+d.topic+")" : "")+" → "+to
-    : "New conversation in #"+d.room+" → "+to;
+    : "New conversation in #"+d.room+" → "+to+(guests.length ? " · only "+guests.join(", ") : "");
   topicRow.style.display=d.tid ? "none" : "flex";
   if (!d.tid) document.getElementById("cp-more").open=true;
-  gone.hidden=goneKey!==UX412.draftKey(d);
-  send.disabled=!gone.hidden;
+  const lost=goneKey===destKey(d);
+  gone.textContent=lost ? "This conversation is no longer available. Choose another."
+    : recipientGone ? to+" is not available here. Choose who receives this message." : "";
+  gone.hidden=!lost && !recipientGone;
+  send.disabled=lost || recipientGone;
 }
 function fillPicker() {
-  const sel=document.getElementById("cp-pick-select");
+  const sel=document.getElementById("cp-pick-select"), keep=sel.value;
   sel.replaceChildren();
   (currentThreadsSummary||[]).slice(0,40).forEach(function(t){
     sel.add(new Option("Conversation #"+t.tid+" · "+(t.topic||""),String(t.tid)));
   });
   sel.add(new Option("New conversation in #"+currentRoom,"0"));
+  if (Array.from(sel.options).some(function(o){return o.value===keep;})) sel.value=keep;
 }
 document.getElementById("cp-pick-ok").onclick=function() {
   const tid=Number(document.getElementById("cp-pick-select").value)||0;
   const t=(currentThreadsSummary||[]).find(function(x){return x.tid===tid;});
   setDestination({room:currentRoom,tid:tid,topic:t ? t.topic : ""});
-  document.getElementById(tid ? "msg-input" : "topic-input").focus();
+  (tid ? cpMsg : cpTopic).focus();
 };
-document.getElementById("recipient").addEventListener("change",renderDestination);
 function chooseDestination() {
   stashDraft();
   composeDest=null;replyThreadId=0;
-  document.getElementById("msg-input").value="";
+  writeFields(null);
+  syncRecipient();
   renderDestination();
   document.getElementById("cp-pick-select").focus();
 }
@@ -12590,24 +12688,25 @@ async function checkDestination() {
   try {
     const r=await apiFetch("/api/messages?room="+encodeURIComponent(d.room)+"&thread_id="+d.tid+"&limit=1");
     if (seq!==destSeq || d!==composeDest) return;
-    if (r.status===404 || r.status===403) {goneKey=UX412.draftKey(d);renderDestination();}
+    if (r.status===404 || r.status===403) {goneKey=destKey(d);renderDestination();}
   } catch (e) {}
 }
 function destinationGone(room,tid) {
-  if (composeDest && composeDest.room===room && composeDest.tid===tid) {goneKey=UX412.draftKey(composeDest);renderDestination();}
+  if (composeDest && composeDest.room===room && composeDest.tid===tid) {goneKey=destKey(composeDest);renderDestination();}
 }
+function sameConversation(a,b) {return !!a && !!b && a.room===b.room && a.tid===b.tid;}
 function openComposer(d) {
-  if (d) {if (!composeDest || UX412.draftKey(d)!==UX412.draftKey(composeDest)) setDestination(d);}
+  if (d) {if (!sameConversation(d,composeDest)) setDestination(d);}
   else if (!composeDest || composeDest.room!==currentRoom) {
     if (lastConv && lastConv.room===currentRoom) setDestination(lastConv);
-    else {stashDraft();composeDest=null;replyThreadId=0;document.getElementById("msg-input").value="";}
+    else {stashDraft();composeDest=null;replyThreadId=0;writeFields(null);syncRecipient();}
   }
   renderDestination();
   composePanel.hidden=false;
   composeFab.setAttribute("aria-expanded","true");
   document.body.classList.add("composing");
   if (composeDest) checkDestination();
-  document.getElementById(composeDest ? (composeDest.tid ? "msg-input" : "topic-input") : "cp-pick-select").focus();
+  (composeDest ? (composeDest.tid ? cpMsg : cpTopic) : document.getElementById("cp-pick-select")).focus();
 }
 function closeComposer(returnFocus) {
   stashDraft();
@@ -12617,23 +12716,21 @@ function closeComposer(returnFocus) {
   if (returnFocus) composeFab.focus();
 }
 composeFab.onclick=function(){composePanel.hidden ? openComposer() : closeComposer(true);};
-document.getElementById("msg-input").addEventListener("keydown",function(e){
+cpMsg.addEventListener("keydown",function(e){
   if (e.key==="Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) {e.preventDefault();document.getElementById("cp-send").click();}
 });
 // Legacy entry point: an explicit reply choice by the owner.
 function setReplyThread(tid,topic) {openComposer({room:currentRoom,tid:tid||0,topic:topic||""});}
 function noteConversation(tid,topic) {if (tid>0) lastConv={room:currentRoom,tid:tid,topic:topic||""};}
-document.getElementById("feed").addEventListener("pointerdown",function(e){
-  const box=e.target.closest(".thread-box");
+function noteFromEvent(e) {
+  const box=e.target.closest && e.target.closest(".thread-box");
   if (box) noteConversation(Number(box.id.replace("conversation-","")),(box.querySelector("[data-topic]")||{}).textContent||"");
-});
-document.getElementById("feed").addEventListener("focusin",function(e){
-  const box=e.target.closest(".thread-box");
-  if (box) noteConversation(Number(box.id.replace("conversation-","")),(box.querySelector("[data-topic]")||{}).textContent||"");
-});
+}
+document.getElementById("feed").addEventListener("pointerdown",noteFromEvent);
+document.getElementById("feed").addEventListener("focusin",noteFromEvent);
 function roomChanged() {
   stashDraft();
-  if (composeDest && composeDest.room!==currentRoom) {composeDest=null;replyThreadId=0;document.getElementById("msg-input").value="";}
+  if (composeDest && composeDest.room!==currentRoom) {composeDest=null;replyThreadId=0;writeFields(null);syncRecipient();}
   if (lastConv && lastConv.room!==currentRoom) lastConv=null;
   renderDestination();
   clearBack();
@@ -12651,10 +12748,24 @@ function dropPeekTail(n) {
   }
 }
 function closeAllPeeks() {dropPeekTail(peekStack.clear().length);}
+// A trigger in the feed can be replaced by a live redraw; find it again from its saved source.
+function locateSource(b) {
+  if (!b) return null;
+  const el=b.postId ? document.getElementById("post-"+b.postId) : b.tid ? document.getElementById("conversation-"+b.tid) : null;
+  if (!el) return null;
+  const same=b.chip ? Array.from(el.querySelectorAll(".ref-chip")).filter(function(c){return c.textContent===b.chip;}) : [];
+  return same[Math.max(0,b.chipIndex)] || same[0] || el.querySelector("button") || el;
+}
+function liveTrigger(layer) {
+  if (!layer) return null;
+  if (layer.trigger && layer.trigger.isConnected) return layer.trigger;
+  return locateSource(layer.src);
+}
 function popPeek() {
-  const layer=peekStack.pop();
+  const layer=peekStack.layers[peekStack.layers.length-1], to=liveTrigger(layer) || liveTrigger(peekStack.layers[0]);
+  peekStack.pop();
   dropPeekTail(1);
-  if (layer && layer.trigger && layer.trigger.isConnected) layer.trigger.focus();
+  if (to) to.focus({preventScroll:true});
 }
 function placePeek(el,trigger) {
   if (innerWidth<600) {el.classList.add("sheet");return;}
@@ -12704,6 +12815,8 @@ async function openPeek(word,trigger) {
   const ref=UX412.refKind(word), host=trigger.closest(".peek");
   const res=peekStack.open(ref.key,trigger,host ? peekEls.indexOf(host) : -1);
   dropPeekTail(res.closed.length);
+  // The first layer remembers where it was opened from, by message ID and offset.
+  if (!host && !res.reused) peekStack.layers[res.index].src=captureSource(trigger);
   if (res.reused) {peekEls[res.index].focus();return;}
   const room=currentRoom, el=document.createElement("section");
   el.className="peek";el.setAttribute("popover","manual");el.setAttribute("role","dialog");el.tabIndex=-1;
@@ -12713,7 +12826,13 @@ async function openPeek(word,trigger) {
   crumbs.textContent=peekStack.layers.map(function(l){return l.ref.replace(/^msg:/,"#").replace(/^conv:/,"Conversation #");}).join(" › ");
   const close=document.createElement("button");
   close.type="button";close.className="peek-close";close.textContent="×";close.setAttribute("aria-label","Close preview");
-  close.onclick=function(){const i=peekEls.indexOf(el);if (i>=0) {const t=peekStack.layers[i].trigger;dropPeekTail(peekStack.layers.splice(i).length);if (t && t.isConnected) t.focus();}};
+  close.onclick=function(){
+    const i=peekEls.indexOf(el);
+    if (i<0) return;
+    const t=liveTrigger(peekStack.layers[i]) || liveTrigger(peekStack.layers[0]);
+    dropPeekTail(peekStack.layers.splice(i).length);
+    if (t) t.focus({preventScroll:true});
+  };
   const head=document.createElement("div");
   head.className="peek-head";head.append(crumbs,close);
   const body=document.createElement("div");
@@ -12726,23 +12845,30 @@ async function openPeek(word,trigger) {
   if (typeof el.showPopover==="function") el.showPopover();
   placePeek(el,trigger);
   el.focus();
+  await fillPeek(el,ref,room);
+}
+// Loads (or reloads) one preview layer in place; a late answer for an older load is dropped.
+async function fillPeek(el,ref,room) {
+  const seq=String(Number(el.dataset.seq||0)+1), body=el.querySelector(".peek-content"), actions=el.querySelector(".peek-actions");
+  el.dataset.seq=seq;el.dataset.ref=ref.key;
   let data=null;
   try { data=await peekData(ref,room); } catch (e) {}
-  if (!el.isConnected || room!==currentRoom) return;
-  body.replaceChildren();
-  if (!data) {body.textContent="Not available.";placePeek(el,trigger);return;}
+  if (!el.isConnected || room!==currentRoom || el.dataset.seq!==seq) return;
+  const i=peekEls.indexOf(el), trigger=i>=0 ? liveTrigger(peekStack.layers[i]) : null;
+  body.replaceChildren();actions.replaceChildren();
+  if (!data) {body.textContent="Not available.";if (trigger) placePeek(el,trigger);return;}
   if (ref.kind==="conv") {
     const title=document.createElement("div");
-    title.className="peek-title";title.textContent="Conversation #"+data.tid+(data.topic ? " · "+data.topic : "");
+    title.className="peek-title";title.textContent="Conversation #"+data.tid+(data.topic ? " \u00b7 "+data.topic : "");
     body.appendChild(title);
   }
   data.items.forEach(function(m){body.appendChild(peekItem(m));});
   el.dataset.tid=data.tid;el.dataset.newest=String(Math.max.apply(null,data.items.map(function(m){return m.id;})));
   const go=document.createElement("button");
   go.type="button";go.className="btn primary";go.textContent="Open in conversation";
-  go.onclick=function(){jumpWithBack(ref,peekStack.layers[0] ? peekStack.layers[0].trigger : trigger);};
+  go.onclick=function(){jumpWithBack(ref,null);};
   actions.appendChild(go);
-  placePeek(el,trigger);
+  if (trigger) placePeek(el,trigger);
 }
 // Live messages never re-render an open preview; it offers a quiet link instead.
 function notePeekArrivals() {
@@ -12754,14 +12880,32 @@ function notePeekArrivals() {
     if (!fresh) return;
     const b=document.createElement("button");
     b.type="button";b.className="peek-new";b.textContent=fresh+" new message"+(fresh===1 ? "" : "s")+" in this conversation";
-    b.onclick=function(){const i=peekEls.indexOf(el);if (i>=0) openPeek("Conversation #"+tid,b);};
+    // Show the new messages: reload this conversation layer in place, or the conversation's own layer.
+    b.onclick=function(){
+      const key="conv:"+tid, at=peekStack.layers.findIndex(function(l){return l.ref===key;});
+      if (el.dataset.ref===key) {fillPeek(el,UX412.refKind("Conversation #"+tid),currentRoom);el.focus();}
+      else if (at>=0) {fillPeek(peekEls[at],UX412.refKind("Conversation #"+tid),currentRoom);dropPeekTail(peekStack.layers.splice(at+1).length);peekEls[at].focus();}
+      else openPeek("Conversation #"+tid,b);
+    };
     el.querySelector(".peek-actions").prepend(b);
   });
 }
+// A click outside closes every preview and does nothing else, so a tap beside a sheet never
+// presses what lies under it; focus goes back to where the previews were opened.
+let swallowClick=false;
+document.addEventListener("click",function(e){if (swallowClick) {swallowClick=false;e.preventDefault();e.stopPropagation();}},true);
 document.addEventListener("pointerdown",function(e){
+  swallowClick=false;
   if (!peekEls.length) return;
   const host=e.target.closest && e.target.closest(".peek");
-  if (!host) {closeAllPeeks();return;}
+  if (!host) {
+    const to=liveTrigger(peekStack.layers[0]);
+    closeAllPeeks();
+    swallowClick=true;
+    e.preventDefault();
+    if (to) to.focus({preventScroll:true});
+    return;
+  }
   const i=peekEls.indexOf(host);
   if (i>=0 && i<peekEls.length-1) dropPeekTail(peekStack.layers.splice(i+1).length);
 },true);
@@ -12771,24 +12915,41 @@ addEventListener("resize",function(){peekEls.forEach(function(el,i){placePeek(el
 let backState=null;
 const backPill=document.getElementById("back-pill"), backDismiss=document.getElementById("back-dismiss");
 function clearBack() {backState=null;backPill.hidden=true;backDismiss.hidden=true;}
+// On a narrow screen Back moves above + when the gap between them would drop below 12 px.
+function placeBack() {
+  if (backPill.hidden) return;
+  backPill.style.bottom="";backDismiss.style.bottom="";
+  const b=backPill.getBoundingClientRect(), f=composeFab.getBoundingClientRect();
+  if (f.width && b.right+12>f.left) {backPill.style.bottom="84px";backDismiss.style.bottom="130px";}
+}
+addEventListener("resize",placeBack);
 backDismiss.onclick=clearBack;
+// Where the reader was: the message holding the trigger, or else the row under the reading line.
 function captureSource(trigger) {
-  const post=trigger.closest(".msg[id^='post-'],.msg-pending,.msg-blocked"), box=trigger.closest(".thread-box");
-  const at=post||box, chips=post ? Array.from(post.querySelectorAll(".ref-chip")) : [];
+  const inFeed=trigger && trigger.isConnected && trigger.closest("#feed");
+  let post=inFeed ? trigger.closest(".msg[id^='post-'],.msg-pending,.msg-blocked") : null;
+  let box=inFeed ? trigger.closest(".thread-box") : null;
+  if (!post && !box) {
+    const a=rowsForAnchor(), el=a && document.getElementById(a.id);
+    if (el) {post=el.closest(".msg[id^='post-']");box=el.closest(".thread-box");}
+  }
+  const at=post||box, chips=post && inFeed ? Array.from(post.querySelectorAll(".ref-chip")) : [];
+  const chip=inFeed ? trigger.textContent : "";
   return {room:currentRoom,focus:focusedThreadId,filter:statusFilter,
     postId:post && /^post-\d+$/.test(post.id) ? Number(post.id.slice(5)) : 0,
     tid:box ? Number(box.id.replace("conversation-","")) : 0,
     offset:at ? at.getBoundingClientRect().top-readingTop() : 0,
-    chip:trigger.textContent,chipIndex:chips.filter(function(c){return c.textContent===trigger.textContent;}).indexOf(trigger),
+    chip:chip,chipIndex:chips.filter(function(c){return c.textContent===chip;}).indexOf(trigger),
     opened:Array.from(expandedMsgs)};
 }
 async function jumpWithBack(ref,trigger) {
-  const src=trigger && trigger.isConnected && !trigger.closest(".peek") ? captureSource(trigger) : null;
+  // From a preview: the source saved when its first layer opened, still valid after redraws.
+  const src=(peekStack.layers[0] && peekStack.layers[0].src) || captureSource(trigger);
   closeAllPeeks();
-  if (src) {
+  if (src && (src.postId || src.tid)) {
     backState=src;
     document.getElementById("back-label").textContent="← Back to "+(src.postId ? "#"+src.postId : "Conversation #"+src.tid);
-    backPill.hidden=false;backDismiss.hidden=false;
+    backPill.hidden=false;backDismiss.hidden=false;placeBack();
   }
   await openReference(ref.kind==="msg" ? "msg" : "thread",ref.n);
 }
@@ -12800,6 +12961,8 @@ backPill.onclick=async function() {
   statusFilter=b.filter;
   ["all","pending","blocked","released"].forEach(function(k){const x=document.getElementById("flt-"+k);if (x) x.classList.toggle("active",k===b.filter);});
   b.opened.forEach(function(k){expandedMsgs.add(k);foldedMessages.delete(k);});
+  // The source row comes back open, even if a newer message has arrived below it.
+  if (b.postId) {expandedMsgs.add("released:"+b.postId);foldedMessages.delete("released:"+b.postId);}
   if (b.postId && !cachedPosts.has(b.postId)) jumpBefore=b.postId+1;
   if (b.postId && b.tid) threadMsgShown.set(b.tid,Math.max(threadMsgShown.get(b.tid)||MSGS_PER_PAGE,Array.from(cachedPosts.keys()).filter(function(k){return k>=b.postId && (cachedPosts.get(k).thread_id||k)===b.tid;}).length+1));
   if (b.focus!==focusedThreadId) selectThread(b.focus,"");
@@ -12812,12 +12975,21 @@ backPill.onclick=async function() {
   }
   if (!el) return;
   scrollBy(0,el.getBoundingClientRect().top-readingTop()-b.offset);
-  const chip=Array.from(el.querySelectorAll(".ref-chip")).filter(function(c){return c.textContent===b.chip;})[Math.max(0,b.chipIndex)];
-  (chip||el.querySelector("button")||el).focus({preventScroll:true});
+  (locateSource(b)||el).focus({preventScroll:true});
 };
 
 // Keys: Escape closes one preview layer, then the composer; r opens the composer.
 document.addEventListener("keydown",function(e){
+  // On a phone the preview is a bottom sheet over the page, so Tab stays inside it.
+  const top=peekEls[peekEls.length-1];
+  if (e.key==="Tab" && top && top.classList.contains("sheet")) {
+    const items=Array.from(top.querySelectorAll("button,a[href],[tabindex]:not([tabindex='-1'])")).filter(function(x){return !x.disabled && x.getClientRects().length;});
+    if (!items.length) {e.preventDefault();top.focus();return;}
+    const first=items[0], last=items[items.length-1], at=document.activeElement;
+    if (e.shiftKey && (at===first || at===top || !top.contains(at))) {e.preventDefault();last.focus();}
+    else if (!e.shiftKey && (at===last || !top.contains(at))) {e.preventDefault();first.focus();}
+    return;
+  }
   if (e.key==="Escape") {
     if (peekEls.length) {e.preventDefault();e.stopPropagation();popPeek();return;}
     if (!composePanel.hidden) {e.preventDefault();closeComposer(true);return;}
@@ -12854,9 +13026,11 @@ function beforeRedraw() {
   });
 }
 function afterRedraw(freshIds) {
+  // The destination picker lists this room's conversations as they are now.
+  if (!composePanel.hidden && !composeDest) fillPicker();
   // A conversation removed elsewhere while a reply is open: confirm with the server, keep the text.
   if (!composePanel.hidden && composeDest && composeDest.tid && composeDest.room===currentRoom &&
-      !document.getElementById("conversation-"+composeDest.tid) && goneKey!==UX412.draftKey(composeDest)) checkDestination();
+      !document.getElementById("conversation-"+composeDest.tid) && goneKey!==destKey(composeDest)) checkDestination();
   const a=anchorRows;
   anchorRows=null;
   if (a) {
@@ -12864,12 +13038,14 @@ function afterRedraw(freshIds) {
     if (el) scrollBy(0,el.getBoundingClientRect().top-readingTop()-a.offset);
   }
   const pill=document.getElementById("new-pill"), top=readingTop();
-  const above=freshIds.filter(function(id){const el=document.getElementById("post-"+id);return el && el.getBoundingClientRect().bottom<=top;});
-  if (above.length) {
-    pill.textContent=above.length+" new ↑";
-    pill.dataset.target=String(Math.max.apply(null,above));
+  freshIds.forEach(function(id){const el=document.getElementById("post-"+id);if (el && el.getBoundingClientRect().bottom<=top) unseenAbove.add(id);});
+  // Count every unseen arrival above the reading area until it is seen or the view changes.
+  unseenAbove.forEach(function(id){const el=document.getElementById("post-"+id);if (!el || el.getBoundingClientRect().bottom>top) unseenAbove.delete(id);});
+  if (unseenAbove.size) {
+    pill.textContent=unseenAbove.size+" new \u2191";
+    pill.dataset.target=String(Math.max.apply(null,Array.from(unseenAbove)));
     pill.hidden=false;
-  }
+  } else pill.hidden=true;
 }
 // Oldest-first opens at the newest message, as a chat does; newest-first opens at the top.
 function showNewest(id) {
@@ -12878,16 +13054,19 @@ function showNewest(id) {
   const r=el.getBoundingClientRect(), room=innerHeight-readingTop();
   scrollBy(0,r.height>room-96 ? r.top-readingTop()-12 : r.bottom-innerHeight+96);
 }
+const unseenAbove=new Set();
 document.getElementById("new-pill").onclick=function(){
   const el=document.getElementById("post-"+this.dataset.target);
-  this.hidden=true;
+  this.hidden=true;unseenAbove.clear();
   if (el) el.scrollIntoView({block:"start"}); else scrollTo(0,0);
 };
 addEventListener("scroll",function(){
   const pill=document.getElementById("new-pill");
   if (pill.hidden) return;
-  const el=document.getElementById("post-"+pill.dataset.target);
-  if (!el || el.getBoundingClientRect().bottom>readingTop()) pill.hidden=true;
+  const top=readingTop();
+  unseenAbove.forEach(function(id){const el=document.getElementById("post-"+id);if (!el || el.getBoundingClientRect().bottom>top) unseenAbove.delete(id);});
+  if (!unseenAbove.size) pill.hidden=true;
+  else {pill.textContent=unseenAbove.size+" new \u2191";pill.dataset.target=String(Math.max.apply(null,Array.from(unseenAbove)));}
 },{passive:true});
 
 // Open requests: computed from loaded messages; "Mark done" is kept on this device.
@@ -12907,11 +13086,41 @@ function computeRequests() {
   const r=UX412.requests(msgs,{known:knownAgentHandles,done:doneSet});
   openRequests=r.open;doneRequests=r.done;
   drawRequests();
+  scheduleRequestTick();
 }
 function requestsFor(src) {return openRequests.filter(function(r){return r.src===src;});}
-function requestText(r) {
-  return (r.assignee==="owner" ? "You" : "@"+r.assignee)+" · #"+r.src+" · "+agoText(Math.round((Date.now()-r.created)/1000));
+function requestAge(r) {
+  return r.reason==="due" ? "past due" : agoText(Math.round((Date.now()-r.created)/1000));
 }
+function requestText(r) {
+  return (r.assignee==="owner" ? "You" : "@"+r.assignee)+" \u00b7 #"+r.src+" \u00b7 "+requestAge(r);
+}
+// Row badges, the menu and the AI chips always show the same request list.
+function syncRequestMarks() {
+  document.querySelectorAll("#feed .req-badge").forEach(function(b){b.remove();});
+  openRequests.forEach(function(r){
+    const row=document.getElementById("post-"+r.src), head=row && row.querySelector(".msg-head");
+    if (!head) return;
+    const badge=document.createElement("span");
+    badge.className="req-badge req-"+r.level;
+    badge.textContent="Waiting on "+(r.assignee==="owner" ? "you" : "@"+r.assignee)+" \u00b7 "+requestAge(r);
+    head.appendChild(badge);
+  });
+}
+let requestTimer=0;
+function requestsChanged() {
+  computeRequests();
+  syncRequestMarks();
+  drawCheckins();
+}
+function scheduleRequestTick() {
+  clearTimeout(requestTimer);
+  if (!openRequests.length) return;
+  const next=UX412.nextChange(openRequests,Date.now());
+  // At the next colour change, or each minute so ages stay current; a hidden tab catches up when shown.
+  requestTimer=setTimeout(function(){if (!document.hidden) requestsChanged(); else scheduleRequestTick();},Math.max(250,Math.min(60000,next-Date.now()+250)));
+}
+document.addEventListener("visibilitychange",function(){if (!document.hidden && openRequests.length) requestsChanged();});
 let showDone=false;
 function undoToast(text,undo) {
   let t=document.getElementById("undo-toast");
@@ -12945,8 +13154,8 @@ function drawRequests() {
     mark.type="button";mark.className="flt-btn";mark.textContent=isDone ? "Undo" : "Mark done";
     mark.onclick=function(){
       if (isDone) doneSet.delete(r.key); else doneSet.add(r.key);
-      saveDone();computeRequests();
-      if (!isDone) undoToast("Marked done.",function(){doneSet.delete(r.key);saveDone();computeRequests();});
+      saveDone();requestsChanged();
+      if (!isDone) undoToast("Marked done.",function(){doneSet.delete(r.key);saveDone();requestsChanged();});
     };
     line.append(go,mark);
     if (r.hints.length) {const h=document.createElement("span");h.className="req-hint";h.textContent="possible reply";line.appendChild(h);}
@@ -13633,7 +13842,11 @@ async function openReference(kind, n) {
     selectThread(tid,topic);
     await loadingFeed;
     if(msg && cachedPosts.has(msg)){
-      threadMsgShown.set(tid,Math.max(MSGS_PER_PAGE,Array.from(cachedPosts.keys()).filter(function(k){return k>=msg;}).length));
+      // A jump loads the page ending at the target; catch up to the newest message first, then
+      // open this conversation from the target down, counting only its own messages.
+      await refreshState();
+      const n=Array.from(cachedPosts.values()).filter(function(m){return (m.thread_id||m.id)===tid && m.id>=msg;}).length;
+      threadMsgShown.set(tid,Math.max(MSGS_PER_PAGE,n));
       await refreshState();
     }
     const target=msg ? document.getElementById("post-"+msg) : document.getElementById("conversation-"+tid);
@@ -13703,9 +13916,8 @@ function renderReferences(body,refMs) {
         chip.onclick=function(){
           const select=document.getElementById("recipient");
           if (!Array.from(select.options).some(function(o){return o.value===handle;})) return toast("Agent unavailable.");
-          select.value=handle;
-          document.getElementById("msg-input").focus();
-          toast("Draft addressed to "+handle+". Nothing was sent.");
+          setRecipient(handle);
+          if (composeDest && composeDest.recipient===handle) {document.getElementById("msg-input").focus();toast("Draft addressed to "+handle+". Nothing was sent.");}
         };
       } else {
         const ref=UX412.refKind(word);
@@ -13768,7 +13980,7 @@ function openInviteForThread(tid) {
 
 function renderAgentSelectors() {
   const rec = document.getElementById("recipient");
-  const curVal = rec.value || "all";
+  const keepGuests = new Set(checkedGuests());
   rec.innerHTML = '<option value="all">To: Everyone</option>';
 
   const aclBox = document.getElementById("new-thread-acl-pills");
@@ -13784,9 +13996,11 @@ function renderAgentSelectors() {
     lbl.className = "chip";
     lbl.style.cursor = "pointer";
     lbl.innerHTML = '<input type="checkbox" class="new-acl-chk" value="' + esc(h) + '"> ' + esc(h);
+    lbl.querySelector("input").checked = keepGuests.has(h);
     aclBox.appendChild(lbl);
   });
-  rec.value = curVal;
+  syncRecipient();
+  renderDestination();
 }
 
 function updateEasyPromptPreview() {}
@@ -14924,7 +15138,7 @@ async function showAskPicker(box) {
   bar.appendChild(label);
   (d.agents||[]).forEach(function(a){
     const chip=document.createElement("span");
-    chip.className="checkin-chip";chip.textContent=a;
+    chip.className="checkin-chip";chip.textContent=a;chip.dataset.agent=a;
     chip.appendChild(askButton(room,tid,a,(lastAsks[tid]||{})[a]));
     bar.appendChild(chip);
   });
@@ -14955,14 +15169,12 @@ function updateStuckHeads(){
 }
 window.addEventListener("scroll",updateStuckHeads,{passive:true});
 window.addEventListener("resize",updateStuckHeads);
+// 4.12.0: the filters live in the View menu at every width; choosing one on a phone closes the menu.
 function configureFilters() {
-  const filter=document.querySelector(".filter-strip");
-  const menu=document.createElement("details");
-  const toggle=document.createElement("summary");
-  toggle.textContent="Filter & sort";
-  menu.className="filter-menu";
-  filter.before(menu);menu.append(toggle,filter);
-  filter.addEventListener("click",function(e){if(innerWidth<=700 && e.target.closest("button")) menu.open=false;});
+  const view=document.getElementById("view-menu");
+  view.querySelector(".bar-pop").addEventListener("click",function(e){
+    if (innerWidth<=700 && e.target.closest(".flt-btn,.mode-opt")) view.open=false;
+  });
 }
 configureFilters();
 function syncMenus(){
@@ -15226,6 +15438,11 @@ async function loadFeedPage(older) {
         '<button type="button" class="btn primary" onclick="document.getElementById(\'wizard-card\').style.display=\'block\';goWizardStep(1)">Start Guided Setup Wizard</button>' +
       '</div>';
     historyButton(fWrap);
+    // An empty room still finishes the redraw: picker, request marks and the new-message count.
+    renderedNewest = 0; renderedScope = currentRoom + "|" + focusedThreadId + "|" + statusFilter;
+    unseenAbove.clear(); document.getElementById("new-pill").hidden = true;
+    syncRequestMarks();
+    afterRedraw([]);
     return;
   }
 
@@ -15393,12 +15610,6 @@ async function loadFeedPage(older) {
         cite.onclick=function(){copyTextSafe("#"+m.id);toast("Copied #"+m.id+".");};
         const when=div.querySelector(".msg-head .post-time");
         if (when) when.after(cite); else div.querySelector(".msg-head").appendChild(cite);
-        requestsFor(m.id).forEach(function(r){
-          const badge=document.createElement("span");
-          badge.className="req-badge req-"+r.level;
-          badge.textContent="Waiting on "+(r.assignee==="owner" ? "you" : "@"+r.assignee)+" \u00b7 "+agoText(Math.round((Date.now()-r.created)/1000));
-          div.querySelector(".msg-head").appendChild(badge);
-        });
         if (keepOpen.has(m.id) && m.id!==t.latest) {expandedMsgs.add("released:"+m.id);foldedMessages.delete("released:"+m.id);}
         renderReferences(div.querySelector(".msg-body"),Date.parse(m.created_at));
       }
@@ -15432,8 +15643,9 @@ async function loadFeedPage(older) {
   const scope = currentRoom + "|" + focusedThreadId + "|" + statusFilter;
   const fresh = renderedNewest && renderedScope === scope ? Array.from(cachedPosts.keys()).filter(function(id){ return id > renderedNewest; }) : [];
   const firstView = renderedScope !== scope;
-  if (firstView) document.getElementById("new-pill").hidden = true;
+  if (firstView) { document.getElementById("new-pill").hidden = true; unseenAbove.clear(); }
   renderedNewest = newest; renderedScope = scope;
+  syncRequestMarks();
   afterRedraw(fresh);
   if (firstView && !feedNewestFirst && !older) showNewest(newest);
   notePeekArrivals();
@@ -15558,11 +15770,14 @@ async function drawCheckins() {
       const chip=document.createElement("span"), ask=asks[agent];
       const said=lastSaidAgo(tid,agent), seen=sess ? Math.min(sess.checked_in_s_ago,said) : said;
       const owes=sess && sess.unanswered_interrupts>0 && sess.oldest_unanswered_s>=900;
-      const late=openRequests.some(function(r){return String(r.tid)===tid && r.assignee===agent && r.level==="red";});
-      const level=(ask && ask.status==="expired") || late ? "red" : owes || (ask && ask.status!=="checked_in") ? "amber" : "quiet";
+      const mine=openRequests.filter(function(r){return String(r.tid)===tid && r.assignee===agent;});
+      const lateReq=mine.find(function(r){return r.level==="red";}), late=!!lateReq;
+      const waitReq=mine.find(function(r){return r.level==="amber";});
+      const level=(ask && ask.status==="expired") || late ? "red" : owes || waitReq || (ask && ask.status!=="checked_in") ? "amber" : "quiet";
       let text=agent+" \u00b7 "+(Number.isFinite(seen) ? (sess && sess.status==="stale" ? "last seen " : "")+agoText(seen) : "not checked in");
       if (owes) text+=" \u00b7 owes an acknowledgement"+(sess.oldest_unanswered_id ? " of #"+sess.oldest_unanswered_id : "")+" \u00b7 "+agoText(sess.oldest_unanswered_s);
-      else if (level==="red" && late) text+=" \u00b7 request open over 1h";
+      else if (level==="red" && late) text+=lateReq.reason==="due" ? " \u00b7 request past due" : " \u00b7 request open over 1h";
+      else if (waitReq) text+=" \u00b7 request #"+waitReq.src+" waiting "+agoText(Math.round((Date.now()-waitReq.created)/1000));
       chip.className="checkin-chip ci-"+level;
       const label=document.createElement("span");
       label.textContent=text;
@@ -15593,7 +15808,7 @@ async function drawCheckins() {
     missing.forEach(function(a){bar.appendChild(statusChip(a,null));});
     (v.claims||[]).forEach(function(c) {
       const chip=document.createElement("span"), open=c.status==="takeover_eligible";
-      chip.className="checkin-chip ci-"+(open ? "stale" : c.status==="due" ? "overdue" : "fresh");
+      chip.className="checkin-chip ci-"+(open ? "red" : c.status==="due" ? "amber" : "quiet");
       chip.textContent="claim "+c.id+" · "+c.agent+(open ? " · open for takeover" : "");
       if (open) {
         const r=document.createElement("button");
@@ -15612,8 +15827,20 @@ async function drawCheckins() {
     if (head) head.after(bar);
   });
   // While a request is open, keep its ages and steps current; a hidden tab catches up when shown.
+  // An open picker shows the same cooldown as the inline buttons.
+  document.querySelectorAll(".ask-picker [data-agent]").forEach(function(chip){
+    const box=chip.closest(".thread-box"), tid=box ? box.id.slice(13) : "", a=chip.dataset.agent;
+    const old=chip.querySelector(".ci-ask");
+    if (old && tid) old.replaceWith(askButton(room,tid,a,(lastAsks[tid]||{})[a]));
+  });
+  // Redraw at the next 2-minute cooldown end, so a button enables on time even with nothing pending.
+  let cool=Infinity;
+  Object.values(lastAsks).forEach(function(asks){Object.values(asks||{}).forEach(function(r){
+    if (r && r.status!=="expired" && r.sent_s_ago<120) cool=Math.min(cool,(120-r.sent_s_ago)*1000+300);
+  });});
   checkinOpen=openAsk;
-  if (openAsk) checkinTick=setTimeout(function(){ if (!document.hidden) drawCheckins(); },5000);
+  const wait=Math.min(openAsk ? 5000 : Infinity,cool);
+  if (wait<Infinity) checkinTick=setTimeout(function(){ if (!document.hidden) drawCheckins(); },wait);
 }
 let checkinOpen=false;
 document.addEventListener("visibilitychange",function(){ if (!document.hidden && checkinOpen) drawCheckins(); });
@@ -15623,7 +15850,8 @@ async function sendMsg(e) {
   e.preventDefault();
   const d = composeDest;
   if (!d) { toast("Choose where this message goes."); return; }
-  if (goneKey === UX412.draftKey(d)) return;
+  if (goneKey === destKey(d) || recipientGone) return;
+  if (cpRecipient.value !== d.recipient) { renderDestination(); toast("Choose who receives this message."); return; }
   const box = document.getElementById("msg-input");
   const topicBox = document.getElementById("topic-input");
   const txt = box.value.trim();
@@ -15653,7 +15881,7 @@ async function sendMsg(e) {
         resolves_id:flag==="resolved"?Number(document.getElementById("resolution-ref").dataset.id)||undefined:undefined,
         flags:flag ? [flag] : [],due_at:due,
         allowed_agents: d.tid === 0 ? checkedACL : [],
-        recipient: document.getElementById("recipient").value,
+        recipient: d.recipient,
         content: txt
       })
     });
@@ -15662,7 +15890,7 @@ async function sendMsg(e) {
   if (!res || !res.ok) {
     const fail = res ? await res.json().catch(function(){return {};}) : {};
     if (fail.code === "THREAD_NOT_FOUND") {
-      goneKey = UX412.draftKey(d);
+      goneKey = destKey(d);
       renderDestination();
       toast("Conversation #" + d.tid + " no longer exists. Your draft is kept. Choose another conversation.");
     } else toast(fail.error || "Message was not sent. Your draft is kept.");
@@ -15680,10 +15908,10 @@ async function sendMsg(e) {
     box.value = "";
     topicBox.value = "";
     document.querySelectorAll(".new-acl-chk").forEach(function(c) { c.checked = false; });
-    drafts.delete(UX412.draftKey(d));
+    drafts.delete(destKey(d));
     saveDrafts();
     const tid = (out.message && (out.message.thread_id || out.message.id)) || out.thread_id || d.tid;
-    if (!d.tid && tid) { composeDest = {room:d.room, tid:tid, topic:topic}; replyThreadId = tid; lastConv = composeDest; }
+    if (!d.tid && tid) { composeDest = {room:d.room, tid:tid, topic:topic, recipient:d.recipient}; replyThreadId = tid; lastConv = {room:d.room, tid:tid, topic:topic}; }
     closeComposer(true);
     toast(out.quarantined ? "Held for your OK before it is sent." : "Sent to Conversation #" + tid + ".");
   }

@@ -258,7 +258,23 @@ out.anchorTall=UX412.pickAnchor([{id:"a",top:-900,bottom:1400},{id:"b",top:1400,
 out.anchorPick=UX412.pickAnchor([{id:"a",top:0,bottom:100},{id:"b",top:100,bottom:700},{id:"c",top:700,bottom:900}],60,900).id;
 out.mostly=[UX412.mostlyVisible({top:-2000,bottom:600},60,900),UX412.mostlyVisible({top:500,bottom:1000},60,900),UX412.mostlyVisible({top:800,bottom:1100},60,900)];
 out.typing=[UX412.isTypingTarget({tagName:"TEXTAREA"}),UX412.isTypingTarget({tagName:"DIV",isContentEditable:true}),UX412.isTypingTarget({tagName:"BUTTON"}),UX412.isTypingTarget(null)];
-out.draft=UX412.draftKey({room:"general",tid:226});
+out.draft=[UX412.draftKey({room:"general",tid:226}),UX412.draftKey({room:"general",tid:226,recipient:"gemini-1"})];
+// Review #241: verdict and reference must share one non-question statement; quotes and code never count.
+const ask10=m(10,"claude-1","EXPECTED\n- @gemini-1 vote",0);
+out.otherSentence=who(req([ask10,m(11,"gemini-1","DONE #100. Can you resend #10?",1)],2));
+out.quotedVerdict=who(req([ask10,m(11,"gemini-1","> CHANGE #10\nLooking now.",1)],2));
+out.versionVerdict=who(req([ask10,m(11,"gemini-1","SIGN-OFF for 4.12.0 on #10.",1)],2));
+out.notAHeading=who(req([ask10,m(11,"claude-1","EXPECTED results are 6 lines.",1)],2));
+// Review #244: owner/you after an ask prefix; Time sensitive labels; admin recipients; labels before lists.
+out.ownerPrefixes=["Pending: owner approve the plan","Waiting on owner","Waiting on you","Action needed: owner"].map(function(t,i){return req([m(20+i,"claude-1",t,0)],1).open.map(function(x){return x.assignee;}).join();});
+const due=m(30,"claude-1","Please confirm the window",0,{flags:["time_sensitive"],recipient:"admin",dueMs:t0+5*M});
+out.timeSensitive=req([due],6).open.map(function(x){return x.assignee+":"+x.level+":"+x.reason;}).join();
+out.ownerAnswers=who(req([due,m(31,"admin","AGREE on #30.",2)],6));
+out.labelFirst=who(req([m(40,"claude-1","EXPECTED\n- @gemini-1 deploy",0,{flags:["action_needed"],recipient:"gemini-1"}),m(41,"claude-1","EXPECTED\n- @chatgpt-3 review",1)],2));
+out.listSuperseded=who(req([m(40,"claude-1","EXPECTED\n- @gemini-1 deploy",0),m(41,"claude-1","EXPECTED\n- @chatgpt-3 review",1)],2));
+out.nextChange=[(UX412.nextChange([{created:t0,dueMs:0}],t0+M)-t0)/M,(UX412.nextChange([{created:t0,dueMs:t0+5*M}],t0+M)-t0)/M,UX412.nextChange([],t0)];
+// Review #243: at depth 4 the new layer's trigger is the surviving parent's, not the evicted layer's.
+out.depth4=(()=>{const x=new UX412.PeekStack(3);x.open("msg:1","a",-1);x.open("msg:2","b",0);x.open("msg:3","c",1);x.open("msg:4","d",2);return x.layers.map(l=>l.ref+"<"+l.trigger).join();})();
 console.log(JSON.stringify(out));`
 	raw, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
@@ -292,7 +308,18 @@ console.log(JSON.stringify(out));`
 		"anchorPick":        "b",
 		"mostly":            []any{true, true, false},
 		"typing":            []any{true, true, false, false},
-		"draft":             "general|226",
+		"draft":             []any{"general|226|all", "general|226|gemini-1"},
+		"otherSentence":     "10:gemini-1:neutral",
+		"quotedVerdict":     "10:gemini-1:neutral",
+		"versionVerdict":    "",
+		"notAHeading":       "10:gemini-1:neutral",
+		"ownerPrefixes":     []any{"owner", "owner", "owner", "owner"},
+		"timeSensitive":     "owner:red:due",
+		"ownerAnswers":      "",
+		"labelFirst":        "40:gemini-1:neutral,41:chatgpt-3:neutral",
+		"listSuperseded":    "41:chatgpt-3:neutral",
+		"nextChange":        []any{15.0, 5.0, nil},
+		"depth4":            "msg:1<a,msg:2<b,msg:4<c",
 	}
 	for k, w := range want {
 		gj, _ := json.Marshal(got[k])
