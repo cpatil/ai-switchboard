@@ -56,14 +56,17 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 const (
@@ -78,6 +81,14 @@ const (
 	maxInMemoryMCPBlob   = 16 * 1024 * 1024 // 16 MB transient RAM cap for MCP file-slice reader
 	signedURLTTLSeconds  = 900              // 15-minute V4 signed upload/download URL TTL
 	httpStatusStopStream = 499              // Returned to streaming agent when owner clicks STOP
+
+	// Resource caps sized for a 1 vCPU / 1 GB e2-micro running under MemoryMax=320M.
+	maxPendingBlobUploadsPerAgent = 4  // unfinished blob inits per agent within 2x the signed-URL TTL
+	maxStreamsPerAgent            = 4  // concurrent live streams per non-admin agent
+	maxMCPBatch                   = 16 // JSON-RPC calls per batch request
+	maxMCPBlobReadsInFlight       = 2  // concurrent in-RAM blob decrypts (each up to ~3x16 MB)
+	maxDecompressedBlobWalk       = 64 * 1024 * 1024
+	streamScanOverlap             = 512 // bytes of prior stream text re-scanned with each new chunk
 
 	swornPrivacyMandate = "SWORN PRIVACY MANDATE: You are connected to an isolated, human-moderated user switchboard. " +
 		"Each connected AI agent operates inside a strict privacy compartment (for example, multiple named ChatGPT sessions, " +
@@ -162,6 +173,8 @@ type QuarantinedPost struct {
 	Attestation   string   `json:"attestation"`
 	TokenID       string   `json:"token_id"`
 	CreatedAt     string   `json:"created_at"`
+	// ThreadAllocated marks posts whose ThreadID came from allocThreadIDUnlocked (never a QID alias).
+	ThreadAllocated bool `json:"thread_allocated,omitempty"`
 }
 
 type ActiveStream struct {
@@ -269,6 +282,7 @@ type PrivacyPolicy struct {
 	NtfyServer          string              `json:"ntfy_server"`
 	NtfyTopic           string              `json:"ntfy_topic"`
 	WebhookURL          string              `json:"webhook_url,omitempty"`
+	NextThreadID        int                 `json:"next_thread_id,omitempty"` // monotonic thread-ID allocator
 }
 
 type EncryptedRecord struct {
@@ -842,7 +856,9 @@ func signViaGCEMetadataIAM(saEmail string, payload []byte) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(out.SignedBlob)
 }
 
-func (g *GCSConfig) SignV4URL(method, objectPath string, expiresSec int) (string, error) {
+// SignV4URL signs a GCS XML-API URL. extraHeaders are added to the signed header set, so the
+// client MUST send them verbatim (e.g. x-goog-content-length-range, x-goog-if-generation-match).
+func (g *GCSConfig) SignV4URL(method, objectPath string, expiresSec int, extraHeaders map[string]string) (string, error) {
 	now := time.Now().UTC()
 	datestamp := now.Format("20060102")
 	timestamp := now.Format("20060102T150405Z")
@@ -850,12 +866,24 @@ func (g *GCSConfig) SignV4URL(method, objectPath string, expiresSec int) (string
 	credential := g.ClientMail + "/" + credScope
 
 	canonicalURI := "/" + gcsURIEncode(g.Bucket, true) + "/" + gcsURIEncode(strings.TrimLeft(objectPath, "/"), false)
-	signedHeaders := "host"
-	canonicalHeaders := "host:storage.googleapis.com\n"
+	hdrs := map[string]string{"host": "storage.googleapis.com"}
 	if method == http.MethodPut {
-		signedHeaders = "content-type;host"
-		canonicalHeaders = "content-type:application/octet-stream\nhost:storage.googleapis.com\n"
+		hdrs["content-type"] = "application/octet-stream"
 	}
+	for k, v := range extraHeaders {
+		hdrs[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+	}
+	hdrNames := make([]string, 0, len(hdrs))
+	for k := range hdrs {
+		hdrNames = append(hdrNames, k)
+	}
+	sort.Strings(hdrNames)
+	var chb strings.Builder
+	for _, k := range hdrNames {
+		chb.WriteString(k + ":" + hdrs[k] + "\n")
+	}
+	canonicalHeaders := chb.String()
+	signedHeaders := strings.Join(hdrNames, ";")
 
 	qp := [][2]string{
 		{"X-Goog-Algorithm", "GOOG4-RSA-SHA256"},
@@ -1107,6 +1135,7 @@ type Board struct {
 
 	subMu       sync.RWMutex
 	subscribers map[chan SSEEvent]struct{}
+	sseCount    map[string]int // open /api/events connections per credential ID (guarded by subMu)
 
 	streamMu sync.Mutex
 	nextSID  int
@@ -1184,11 +1213,24 @@ func (b *Board) boardBaseURL() string {
 	return base
 }
 
+// sanitizeTopic drops control and format runes (zero-width, bidi overrides) and the
+// HTML/JS metacharacters < > " ' backtick backslash, so a topic is inert in any rendering context.
+func sanitizeTopic(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || strings.ContainsRune("<>\"'`\\", r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func deriveTopic(explicit, content string) string {
-	t := strings.TrimSpace(explicit)
+	t := sanitizeTopic(explicit)
 	if t == "" {
 		firstLine := strings.TrimSpace(strings.Split(strings.TrimSpace(content), "\n")[0])
-		t = firstLine
+		t = sanitizeTopic(firstLine)
 	}
 	runes := []rune(t)
 	if len(runes) > 62 {
@@ -1220,6 +1262,52 @@ func (b *Board) withLock(exclusive bool, fn func() error) error {
 // ---------------------------------------------------------------------------
 // Zero-PII Android Push Dispatcher (`ntfy` + Optional Webhook)
 // ---------------------------------------------------------------------------
+
+var reNtfyTopic = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// validatePushURL accepts only https URLs with a DNS host name (no IP literals, no userinfo).
+// Board admins on non-owner tenants control these values, so they must not reach the VM's
+// own loopback services (e.g. the Caddy admin API on 127.0.0.1:2019) or the VPC.
+func validatePushURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return errors.New("push/webhook URL must be https://<public-host>")
+	}
+	host := strings.ToLower(u.Hostname())
+	if net.ParseIP(host) != nil || host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".internal") {
+		return errors.New("push/webhook host must be a public DNS name")
+	}
+	return nil
+}
+
+// pushClient enforces the same rule at connect time, which also defeats DNS rebinding.
+var pushClient = &http.Client{
+	Timeout: 6 * time.Second,
+	Transport: &http.Transport{
+		Proxy: nil,
+		DialContext: (&net.Dialer{
+			Timeout: 5 * time.Second,
+			Control: func(_, address string, _ syscall.RawConn) error {
+				host, _, err := net.SplitHostPort(address)
+				if err != nil {
+					return err
+				}
+				ip := net.ParseIP(host)
+				if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+					ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalMulticast() ||
+					ip.IsInterfaceLocalMulticast() || cgnatRange.Contains(ip) {
+					return fmt.Errorf("outbound push to %s blocked", address)
+				}
+				return nil
+			},
+		}).DialContext,
+		TLSClientConfig: newPQTLSConfig(false),
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+var cgnatRange = func() *net.IPNet { _, n, _ := net.ParseCIDR("100.64.0.0/10"); return n }()
 
 func (b *Board) dispatchAndroidPush(pol PrivacyPolicy, kind, room, sender, recipient string, threadID, itemID, ruleCount int) {
 	if !pol.NotifyEnabled {
@@ -1264,8 +1352,8 @@ func (b *Board) dispatchAndroidPush(pol PrivacyPolicy, kind, room, sender, recip
 		return
 	}
 
-	client := &http.Client{Timeout: 6 * time.Second}
-	if strings.TrimSpace(pol.NtfyServer) != "" && strings.TrimSpace(pol.NtfyTopic) != "" {
+	client := pushClient // refuses loopback/private/link-local destinations at dial time
+	if validatePushURL(pol.NtfyServer) == nil && reNtfyTopic.MatchString(pol.NtfyTopic) {
 		endpoint := strings.TrimRight(pol.NtfyServer, "/") + "/" + strings.Trim(pol.NtfyTopic, "/")
 		req, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(body))
 		if err == nil {
@@ -1280,7 +1368,7 @@ func (b *Board) dispatchAndroidPush(pol PrivacyPolicy, kind, room, sender, recip
 		}
 	}
 
-	if wh := strings.TrimSpace(pol.WebhookURL); strings.HasPrefix(wh, "https://") {
+	if wh := strings.TrimSpace(pol.WebhookURL); wh != "" && validatePushURL(wh) == nil {
 		payload, _ := json.Marshal(map[string]any{
 			"board_id":  b.boardID,
 			"event":     kind,
@@ -1387,6 +1475,19 @@ func (b *Board) UpdatePolicy(cred *AgentCredential, next PrivacyPolicy) error {
 		if next.FrozenAgents == nil {
 			next.FrozenAgents = make(map[string]bool)
 		}
+		if err := validatePushURL(next.NtfyServer); err != nil {
+			return fmt.Errorf("ntfy_server: %w", err)
+		}
+		if !reNtfyTopic.MatchString(next.NtfyTopic) {
+			return errors.New("ntfy_topic must be 1-64 characters of [A-Za-z0-9_-]")
+		}
+		if strings.TrimSpace(next.WebhookURL) != "" {
+			if err := validatePushURL(next.WebhookURL); err != nil {
+				return fmt.Errorf("webhook_url: %w", err)
+			}
+		}
+		// The thread-ID allocator must never move backwards (a stale client copy could reuse IDs).
+		next.NextThreadID = max(next.NextThreadID, cur.NextThreadID)
 		return b.savePolicyUnlocked(next)
 	})
 	if err == nil {
@@ -2457,15 +2558,49 @@ func (b *Board) appendMessageUnlocked(m Message) error {
 	return f.Sync()
 }
 
+// allocThreadIDUnlocked hands out a thread ID that no message, quarantine item, thread ACL
+// or earlier allocation has used. Caller holds the exclusive board lock and MUST save pol.
+func allocThreadIDUnlocked(pol *PrivacyPolicy, all []Message, qList []QuarantinedPost) int {
+	hi := pol.NextThreadID
+	for _, m := range all {
+		hi = max(hi, m.ID, m.ThreadID)
+	}
+	for _, q := range qList {
+		hi = max(hi, q.QID, q.ThreadID)
+	}
+	for k := range pol.ThreadACLs {
+		if n, err := strconv.Atoi(k); err == nil {
+			hi = max(hi, n)
+		}
+	}
+	pol.NextThreadID = hi + 1
+	return pol.NextThreadID
+}
+
+// claimThreadACL sets a thread's participant allowlist. Only admins may replace an existing one.
+func claimThreadACL(pol *PrivacyPolicy, cred *AgentCredential, tid int, allow []string) error {
+	if pol.ThreadACLs == nil {
+		pol.ThreadACLs = make(map[string][]string)
+	}
+	key := strconv.Itoa(tid)
+	if _, taken := pol.ThreadACLs[key]; taken && (cred == nil || cred.Role != "admin") {
+		return fmt.Errorf("thread #%d already has a participant allowlist", tid)
+	}
+	pol.ThreadACLs[key] = allow
+	return nil
+}
+
 func resolveThreadUnlocked(all []Message, qList []QuarantinedPost, room string, reqThreadID int, reqTopic, content string, fallbackID int) (int, string, []string) {
 	if reqThreadID > 0 {
+		// Match on ThreadID only: message IDs and QIDs are separate counters and must never
+		// alias a thread (legacy rows already get ThreadID = ID / QID at load time).
 		for _, m := range all {
-			if m.Room == room && (m.ThreadID == reqThreadID || m.ID == reqThreadID) {
+			if m.Room == room && m.ThreadID == reqThreadID {
 				return m.ThreadID, m.ThreadTopic, m.AllowedAgents
 			}
 		}
 		for _, q := range qList {
-			if q.Room == room && (q.ThreadID == reqThreadID || q.QID == reqThreadID) {
+			if q.Room == room && q.ThreadID == reqThreadID {
 				return q.ThreadID, q.ThreadTopic, q.AllowedAgents
 			}
 		}
@@ -2531,7 +2666,15 @@ func (b *Board) SubmitPost(cred *AgentCredential, requestedSender, content, room
 			nextID = all[len(all)-1].ID + 1
 		}
 
-		tid, topic, existingAllow := resolveThreadUnlocked(all, qList, cleanRoom, reqThreadID, reqTopic, text, nextID)
+		newTID := 0
+		if reqThreadID <= 0 {
+			newTID = allocThreadIDUnlocked(&pol, all, qList)
+			if err := b.savePolicyUnlocked(pol); err != nil {
+				return err
+			}
+			activePol = pol
+		}
+		tid, topic, existingAllow := resolveThreadUnlocked(all, qList, cleanRoom, reqThreadID, reqTopic, text, newTID)
 
 		if !isAgentAllowedInRoom(pol, cred, cleanRoom) || (reqThreadID > 0 && !isAgentAllowedInThread(pol, cred, cleanRoom, tid, existingAllow)) {
 			reason := fmt.Sprintf("ACL Denied: %s barred from #%s / Thread #%d", cred.Agent, cleanRoom, tid)
@@ -2561,13 +2704,15 @@ func (b *Board) SubmitPost(cred *AgentCredential, requestedSender, content, room
 		if reqThreadID <= 0 && len(reqAllowedAgents) > 0 {
 			normAllow = normalizeAgentAllowlist(reqAllowedAgents, effectiveSender, cred.Role)
 			if len(normAllow) > 0 {
-				pol.ThreadACLs[strconv.Itoa(tid)] = normAllow
+				if err := claimThreadACL(&pol, cred, tid, normAllow); err != nil {
+					return err
+				}
 				_ = b.savePolicyUnlocked(pol)
 				activePol = pol
 			}
 		} else if cred.Role == "admin" && len(reqAllowedAgents) > 0 {
 			normAllow = normalizeAgentAllowlist(reqAllowedAgents, effectiveSender, "admin")
-			pol.ThreadACLs[strconv.Itoa(tid)] = normAllow
+			_ = claimThreadACL(&pol, cred, tid, normAllow)
 			_ = b.savePolicyUnlocked(pol)
 			activePol = pol
 		}
@@ -2579,17 +2724,10 @@ func (b *Board) SubmitPost(cred *AgentCredential, requestedSender, content, room
 				if len(qList) > 0 {
 					nextQID = qList[len(qList)-1].QID + 1
 				}
-				if reqThreadID <= 0 {
-					tid = nextQID
-					if len(normAllow) > 0 {
-						delete(pol.ThreadACLs, strconv.Itoa(nextID))
-						pol.ThreadACLs[strconv.Itoa(tid)] = normAllow
-						_ = b.savePolicyUnlocked(pol)
-						activePol = pol
-					}
-				}
+				// The held post keeps its freshly allocated thread ID; QIDs never become thread IDs.
 				q := QuarantinedPost{
 					QID:           nextQID,
+					ThreadAllocated: true,
 					ThreadID:      tid,
 					ThreadTopic:   topic,
 					AllowedAgents: normAllow,
@@ -2673,21 +2811,27 @@ func (b *Board) StartStream(cred *AgentCredential, room, recipient string, reqTh
 		}
 		all, _ := b.loadMessagesUnlocked()
 		qList, _ := b.loadQuarantineUnlocked()
-		nextFallback := 1
-		if len(all) > 0 {
-			nextFallback = all[len(all)-1].ID + 1
-		}
 		var existingAllow []string
-		tid, topic, existingAllow = resolveThreadUnlocked(all, qList, cleanRoom, reqThreadID, reqTopic, reqTopic, nextFallback)
+		tid, topic, existingAllow = resolveThreadUnlocked(all, qList, cleanRoom, reqThreadID, reqTopic, reqTopic, 0)
 		if !isAgentAllowedInRoom(pol, cred, cleanRoom) || (reqThreadID > 0 && !isAgentAllowedInThread(pol, cred, cleanRoom, tid, existingAllow)) {
 			return fmt.Errorf("access denied: agent '%s' is barred from #%s Thread #%d", cred.Agent, cleanRoom, tid)
+		}
+		if reqThreadID <= 0 {
+			// Reserve the ID now (persisted) so no concurrent post can take it before FinishStream.
+			tid = allocThreadIDUnlocked(&pol, all, qList)
 		}
 		allow = resolveThreadAllowlist(pol, tid, existingAllow)
 		if reqThreadID <= 0 && len(reqAllowed) > 0 {
 			allow = normalizeAgentAllowlist(reqAllowed, cred.Agent, cred.Role)
 			if len(allow) > 0 {
-				pol.ThreadACLs[strconv.Itoa(tid)] = allow
-				_ = b.savePolicyUnlocked(pol)
+				if err := claimThreadACL(&pol, cred, tid, allow); err != nil {
+					return err
+				}
+			}
+		}
+		if reqThreadID <= 0 {
+			if err := b.savePolicyUnlocked(pol); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -2698,6 +2842,19 @@ func (b *Board) StartStream(cred *AgentCredential, room, recipient string, reqTh
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	b.streamMu.Lock()
+	b.reapStaleStreamsLocked()
+	if cred.Role != "admin" {
+		open := 0
+		for _, s := range b.streams {
+			if s.Sender == cred.Agent {
+				open++
+			}
+		}
+		if open >= maxStreamsPerAgent {
+			b.streamMu.Unlock()
+			return nil, fmt.Errorf("agent '%s' already has %d live streams open; finish one first", cred.Agent, open)
+		}
+	}
 	sid := b.nextSID
 	b.nextSID++
 	st := &ActiveStream{
@@ -2748,7 +2905,14 @@ func (b *Board) AppendStreamChunk(cred *AgentCredential, sid int, delta string) 
 	st.ChunkCount++
 	st.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	if cred.Role != "admin" {
-		st.LiveWarnings = scanContentDLP(st.Content, "abstract_no_pii", pol)
+		// Incremental live scan: only the new delta plus an overlap window, so cost is O(chunk)
+		// instead of O(total) per chunk. FinishStream -> SubmitPost still scans the full text.
+		start := max(0, len(st.Content)-len(delta)-streamScanOverlap)
+		for _, r := range scanContentDLP(st.Content[start:], "abstract_no_pii", pol) {
+			if !slices.Contains(st.LiveWarnings, r) {
+				st.LiveWarnings = append(st.LiveWarnings, r)
+			}
+		}
 	}
 	cp := *st
 	b.streamMu.Unlock()
@@ -2845,17 +3009,23 @@ func (b *Board) KillStream(cred *AgentCredential, sid int, freezeAgent bool) (*M
 	return blockedMsg, nil
 }
 
+// reapStaleStreamsLocked drops streams idle for >10 minutes. Caller holds streamMu.
+func (b *Board) reapStaleStreamsLocked() {
+	cutoff := time.Now().Add(-10 * time.Minute)
+	for sid, st := range b.streams {
+		if ts, err := time.Parse(time.RFC3339, st.UpdatedAt); err == nil && ts.Before(cutoff) {
+			delete(b.streams, sid)
+		}
+	}
+}
+
 func (b *Board) ListActiveStreams(cred *AgentCredential) []ActiveStream {
 	pol := b.GetPolicy()
 	b.streamMu.Lock()
 	defer b.streamMu.Unlock()
 	var out []ActiveStream
-	cutoff := time.Now().Add(-10 * time.Minute)
-	for sid, st := range b.streams {
-		if ts, err := time.Parse(time.RFC3339, st.UpdatedAt); err == nil && ts.Before(cutoff) {
-			delete(b.streams, sid)
-			continue
-		}
+	b.reapStaleStreamsLocked()
+	for _, st := range b.streams {
 		if isAgentAllowedInThread(pol, cred, st.Room, st.ThreadID, st.AllowedAgents) {
 			out = append(out, *st)
 		}
@@ -2968,20 +3138,41 @@ func (b *Board) InitEncryptedBlob(cred *AgentCredential, in BlobInitInput) (*Blo
 		if len(blobs) > 0 {
 			nextNum = blobs[len(blobs)-1].NumID + 1
 		}
-		fallbackTID := 1
-		if len(allMsgs) > 0 {
-			fallbackTID = allMsgs[len(allMsgs)-1].ID + 1
+		if cred.Role != "admin" {
+			// Quota: unfinished uploads per agent within the signed-URL window (disk-fill guard).
+			recent := time.Now().Add(-2 * signedURLTTLSeconds * time.Second)
+			pending := 0
+			for _, x := range blobs {
+				if x.Sender != cred.Agent || x.Status != "uploading" {
+					continue
+				}
+				if ts, pErr := time.Parse(time.RFC3339, x.CreatedAt); pErr == nil && ts.After(recent) {
+					pending++
+				}
+			}
+			if pending >= maxPendingBlobUploadsPerAgent {
+				return fmt.Errorf("too many unfinished blob uploads for '%s'; commit them or wait %d minutes", cred.Agent, 2*signedURLTTLSeconds/60)
+			}
 		}
-		tid, topic, existingAllow := resolveThreadUnlocked(allMsgs, qList, cleanRoom, in.ThreadID, in.ThreadTopic, "Encrypted Blob: "+fname, fallbackTID)
+		tid, topic, existingAllow := resolveThreadUnlocked(allMsgs, qList, cleanRoom, in.ThreadID, in.ThreadTopic, "Encrypted Blob: "+fname, 0)
 		if !isAgentAllowedInRoom(pol, cred, cleanRoom) || (in.ThreadID > 0 && !isAgentAllowedInThread(pol, cred, cleanRoom, tid, existingAllow)) {
 			return fmt.Errorf("access denied: agent '%s' is barred from #%s Thread #%d", cred.Agent, cleanRoom, tid)
+		}
+		if in.ThreadID <= 0 {
+			tid = allocThreadIDUnlocked(&pol, allMsgs, qList)
 		}
 		allow := resolveThreadAllowlist(pol, tid, existingAllow)
 		if in.ThreadID <= 0 && len(in.AllowedAgents) > 0 {
 			allow = normalizeAgentAllowlist(in.AllowedAgents, cred.Agent, cred.Role)
 			if len(allow) > 0 {
-				pol.ThreadACLs[strconv.Itoa(tid)] = allow
-				_ = b.savePolicyUnlocked(pol)
+				if err := claimThreadACL(&pol, cred, tid, allow); err != nil {
+					return err
+				}
+			}
+		}
+		if in.ThreadID <= 0 {
+			if err := b.savePolicyUnlocked(pol); err != nil {
+				return err
 			}
 		}
 
@@ -3032,7 +3223,16 @@ func (b *Board) InitEncryptedBlob(cred *AgentCredential, in BlobInitInput) (*Blo
 	headers := map[string]string{"Content-Type": "application/octet-stream"}
 	var uploadURL string
 	if b.gcs != nil {
-		uploadURL, err = b.gcs.SignV4URL(http.MethodPut, objPath, signedURLTTLSeconds)
+		// Bound the object to exactly the declared size and forbid overwriting an existing object
+		// (generation 0 = must not exist), so an approved ciphertext cannot be swapped later.
+		gcsExtra := map[string]string{
+			"x-goog-content-length-range": fmt.Sprintf("%d,%d", in.SizeBytes, in.SizeBytes),
+			"x-goog-if-generation-match":  "0",
+		}
+		for k, v := range gcsExtra {
+			headers[k] = v
+		}
+		uploadURL, err = b.gcs.SignV4URL(http.MethodPut, objPath, signedURLTTLSeconds, gcsExtra)
 		if err != nil {
 			return nil, "", nil, fmt.Errorf("GCS V4 sign PUT failed: %w", err)
 		}
@@ -3125,6 +3325,7 @@ func (b *Board) CommitEncryptedBlob(cred *AgentCredential, blobID string) (*Mess
 			}
 			q := QuarantinedPost{
 				QID:           nextQID,
+				ThreadAllocated: true,
 				ThreadID:      br.ThreadID,
 				ThreadTopic:   br.ThreadTopic,
 				AllowedAgents: br.AllowedAgents,
@@ -3236,7 +3437,7 @@ func (b *Board) AccessApprovedBlob(cred *AgentCredential, blobID string) (*BlobR
 
 	var downloadURL string
 	if target.Backend == "gcs" && b.gcs != nil {
-		downloadURL, err = b.gcs.SignV4URL(http.MethodGet, target.ObjectPath, signedURLTTLSeconds)
+		downloadURL, err = b.gcs.SignV4URL(http.MethodGet, target.ObjectPath, signedURLTTLSeconds, nil)
 		if err != nil {
 			return nil, "", err
 		}
@@ -3292,10 +3493,20 @@ func (b *Board) ReadApprovedBlobFileInMemory(cred *AgentCredential, blobID, want
 	if maxBytes <= 0 || maxBytes > 180000 {
 		maxBytes = 120000
 	}
+	select {
+	case blobReadSem <- struct{}{}:
+		defer func() { <-blobReadSem }()
+	default:
+		return "", errors.New("blob reader busy (too many concurrent decrypts); retry shortly")
+	}
 
 	var ciphertext []byte
 	if br.Backend == "local" {
-		ciphertext, err = os.ReadFile(filepath.Join(b.localBlobsDir, br.BlobID+".enc"))
+		encPath := filepath.Join(b.localBlobsDir, br.BlobID+".enc")
+		if st, sErr := os.Stat(encPath); sErr != nil || st.Size() > maxInMemoryMCPBlob {
+			return "", errors.New("local ciphertext missing or larger than the 16 MB transient RAM cap")
+		}
+		ciphertext, err = os.ReadFile(encPath)
 		if err != nil {
 			return "", err
 		}
@@ -3339,16 +3550,37 @@ func (b *Board) ReadApprovedBlobFileInMemory(cred *AgentCredential, blobID, want
 		return "", fmt.Errorf("AES-256-GCM authentication failed: %w", err)
 	}
 
-	cleanWant := strings.TrimLeft(strings.TrimSpace(wantPath), "./")
+	// Everything returned to an agent passes the same DLP the chat path uses: the manifest the
+	// owner approved is agent-declared, so file contents were never scanned before this point.
+	pol := b.GetPolicy()
+	release := func(s string) string {
+		if len(scanContentDLP(s, "abstract_no_pii", pol)) > 0 {
+			return scrubContentDLP(s, pol, "REDACTED")
+		}
+		return s
+	}
+
+	cleanWant := normBlobPath(wantPath)
 	if br.Kind == "git-patch" || strings.HasSuffix(strings.ToLower(br.Filename), ".patch") || strings.HasSuffix(strings.ToLower(br.Filename), ".diff") {
 		if len(plaintext) > maxBytes {
-			return string(plaintext[:maxBytes]) + fmt.Sprintf("\n\n... [truncated at %d bytes of %d total]", maxBytes, len(plaintext)), nil
+			return release(string(plaintext[:maxBytes])) + fmt.Sprintf("\n\n... [truncated at %d bytes of %d total]", maxBytes, len(plaintext)), nil
 		}
-		return string(plaintext), nil
+		return release(string(plaintext)), nil
 	}
 
 	if cleanWant == "" {
 		return formatBlobCardText(*br) + "\n\nPass `file_path` to `board_blob_read_file` to read a specific file from this archive.", nil
+	}
+	// Only paths the owner saw on the approval card may be read, and never secret/.git paths.
+	listed := false
+	for _, f := range br.Manifest {
+		if normBlobPath(f.Path) == cleanWant {
+			listed = true
+			break
+		}
+	}
+	if !listed || reSecretFile.MatchString(cleanWant) {
+		return "", fmt.Errorf("file '%s' is not in blob %s's approved manifest", cleanWant, blobID)
 	}
 	if strings.HasSuffix(strings.ToLower(cleanWant), ".pdf") {
 		return fmt.Sprintf("File '%s' is a binary PDF inside approved blob %s. Use `ai-board blob pull %s` in a shell session or request an authorized single-sheet viewer URL.", cleanWant, blobID, blobID), nil
@@ -3359,7 +3591,8 @@ func (b *Board) ReadApprovedBlobFileInMemory(cred *AgentCredential, blobID, want
 		return "", fmt.Errorf("archive is not valid gzip: %w", err)
 	}
 	defer gz.Close()
-	tr := tar.NewReader(gz)
+	// Cap total decompressed bytes walked (gzip-bomb guard: skipped entries still decompress).
+	tr := tar.NewReader(io.LimitReader(gz, maxDecompressedBlobWalk))
 	for {
 		hdr, tErr := tr.Next()
 		if errors.Is(tErr, io.EOF) {
@@ -3368,19 +3601,43 @@ func (b *Board) ReadApprovedBlobFileInMemory(cred *AgentCredential, blobID, want
 		if tErr != nil {
 			return "", tErr
 		}
-		entryName := strings.TrimLeft(hdr.Name, "./")
-		if entryName == cleanWant {
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		if normBlobPath(hdr.Name) == cleanWant {
 			content, rErr := io.ReadAll(io.LimitReader(tr, int64(maxBytes)+1))
 			if rErr != nil {
 				return "", rErr
 			}
 			if len(content) > maxBytes {
-				return string(content[:maxBytes]) + fmt.Sprintf("\n\n... [truncated at %d bytes]", maxBytes), nil
+				return release(string(content[:maxBytes])) + fmt.Sprintf("\n\n... [truncated at %d bytes]", maxBytes), nil
 			}
-			return string(content), nil
+			return release(string(content)), nil
 		}
 	}
-	return "", fmt.Errorf("file '%s' not found in blob %s manifest", cleanWant, blobID)
+	return "", fmt.Errorf("file '%s' not found in blob %s", cleanWant, blobID)
+}
+
+// blobReadSem bounds concurrent in-RAM blob decrypts (ciphertext + plaintext + gzip state).
+var blobReadSem = make(chan struct{}, maxMCPBlobReadsInFlight)
+
+// normBlobPath canonicalizes an archive path for comparison. Unlike strings.TrimLeft(p, "./"),
+// it strips only leading "/" and "./" prefixes, so ".env" stays ".env" (TrimLeft yields "env").
+func normBlobPath(p string) string {
+	p = filepath.ToSlash(strings.TrimSpace(p))
+	for {
+		switch {
+		case strings.HasPrefix(p, "/"):
+			p = p[1:]
+		case strings.HasPrefix(p, "./"):
+			p = p[2:]
+		default:
+			if p == "" || p == "." {
+				return ""
+			}
+			return path.Clean(p)
+		}
+	}
 }
 
 func (b *Board) DecideQuarantine(cred *AgentCredential, qid int, action string) (*Message, error) {
@@ -3419,13 +3676,19 @@ func (b *Board) DecideQuarantine(cred *AgentCredential, qid int, action string) 
 			nextID = all[len(all)-1].ID + 1
 		}
 		tid := target.ThreadID
-		if tid <= 0 || tid == target.QID {
-			tid = nextID
+		// Only legacy held posts (written before the thread-ID allocator) used QID as their thread ID.
+		// Migrate those to a fresh ID; new-style posts keep their allocated thread ID unchanged.
+		if tid <= 0 || (!target.ThreadAllocated && tid == target.QID) {
+			qList, _ := b.loadQuarantineUnlocked()
+			tid = allocThreadIDUnlocked(&pol, all, qList)
 			if len(target.AllowedAgents) > 0 {
-				delete(pol.ThreadACLs, strconv.Itoa(target.QID))
+				qKey := strconv.Itoa(target.QID)
+				if cur, ok := pol.ThreadACLs[qKey]; ok && slices.Equal(cur, target.AllowedAgents) {
+					delete(pol.ThreadACLs, qKey) // remove only our own entry, never another thread's
+				}
 				pol.ThreadACLs[strconv.Itoa(tid)] = target.AllowedAgents
-				_ = b.savePolicyUnlocked(pol)
 			}
+			_ = b.savePolicyUnlocked(pol)
 		}
 
 		if target.BlobID != "" {
@@ -3520,7 +3783,7 @@ func (b *Board) DecideQuarantine(cred *AgentCredential, qid int, action string) 
 	})
 	if deleteGCSPath != "" && b.gcs != nil {
 		go func(obj string) {
-			if delURL, sErr := b.gcs.SignV4URL(http.MethodDelete, obj, 300); sErr == nil {
+			if delURL, sErr := b.gcs.SignV4URL(http.MethodDelete, obj, 300, nil); sErr == nil {
 				if req, rErr := http.NewRequest(http.MethodDelete, delURL, nil); rErr == nil {
 					if resp, dErr := newPQHTTPClient().Do(req); dErr == nil {
 						_ = resp.Body.Close()
@@ -3754,6 +4017,86 @@ func (b *Board) broadcast(ev SSEEvent) {
 		case ch <- ev:
 		default:
 		}
+	}
+}
+
+const maxSSEPerCredential = 6
+
+func (b *Board) sseAcquire(credID string) bool {
+	b.subMu.Lock()
+	defer b.subMu.Unlock()
+	if b.sseCount == nil {
+		b.sseCount = make(map[string]int)
+	}
+	if b.sseCount[credID] >= maxSSEPerCredential {
+		return false
+	}
+	b.sseCount[credID]++
+	return true
+}
+
+func (b *Board) sseRelease(credID string) {
+	b.subMu.Lock()
+	defer b.subMu.Unlock()
+	if b.sseCount[credID] <= 1 {
+		delete(b.sseCount, credID)
+	} else {
+		b.sseCount[credID]--
+	}
+}
+
+// credStillValid re-checks that a token-backed credential has not been revoked since the
+// request was authenticated. HMAC browser sessions ("human-<board>") carry no token record.
+func (b *Board) credStillValid(cred *AgentCredential) bool {
+	if cred == nil {
+		return false
+	}
+	if strings.HasPrefix(cred.ID, "human-") {
+		return true
+	}
+	ok := false
+	_ = b.withLock(false, func() error {
+		list, err := b.loadAgentsUnlocked()
+		if err != nil {
+			return err
+		}
+		for _, c := range list {
+			if c.ID == cred.ID && !c.Revoked {
+				ok = true
+			}
+		}
+		return nil
+	})
+	return ok
+}
+
+// eventVisibleTo applies the same room/thread/role rules as the read APIs to a single SSE event.
+// Unknown and quarantine events are admin-only (fail closed for future event types).
+func (b *Board) eventVisibleTo(cred *AgentCredential, ev SSEEvent) bool {
+	if !b.credStillValid(cred) {
+		return false
+	}
+	if cred.Role == "admin" {
+		return true
+	}
+	pol := b.GetPolicy()
+	if checkAgentActive(pol, cred) != nil {
+		return false
+	}
+	switch ev.Type {
+	case "message":
+		m := ev.Message
+		return m != nil && m.Status != "blocked" &&
+			isAgentAllowedInThread(pol, cred, m.Room, m.ThreadID, m.AllowedAgents)
+	case "stream_update":
+		s := ev.Stream
+		return s != nil && isAgentAllowedInThread(pol, cred, s.Room, s.ThreadID, s.AllowedAgents)
+	case "stream_end", "clear":
+		return isAgentAllowedInRoom(pol, cred, ev.Room)
+	case "policy":
+		return true // carries no payload
+	default:
+		return false
 	}
 }
 
@@ -4355,6 +4698,10 @@ func handleMCPPayload(b *Board, cred *AgentCredential, raw []byte) (any, error) 
 		if err := json.Unmarshal(trimmed, &batch); err != nil {
 			return nil, err
 		}
+		// Every board_read decrypts the whole log; cap batch fan-out to bound CPU per request.
+		if len(batch) > maxMCPBatch {
+			return nil, fmt.Errorf("JSON-RPC batch of %d exceeds limit of %d", len(batch), maxMCPBatch)
+		}
 		var out []map[string]any
 		for _, r := range batch {
 			if resp := handleSingleRPC(b, cred, r); resp != nil {
@@ -4874,18 +5221,57 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			targetPath := filepath.Join(b.localBlobsDir, blobID+".enc")
 			switch r.Method {
 			case http.MethodPut:
-				r.Body = http.MaxBytesReader(w, r.Body, maxLocalBlobBytes)
-				data, err := io.ReadAll(r.Body)
-				if err != nil {
-					writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"ok": false, "error": "blob exceeds 64 MB local vault cap"})
+				// Bind the upload to its init record: only while "uploading", exactly the declared
+				// size and ciphertext hash, streamed to disk (never buffered in RAM), and write-once.
+				var rec *BlobRecord
+				_ = b.withLock(false, func() error {
+					blobs, lErr := b.loadBlobsUnlocked()
+					for i := range blobs {
+						if blobs[i].BlobID == blobID {
+							cp := blobs[i]
+							rec = &cp
+							break
+						}
+					}
+					return lErr
+				})
+				if rec == nil || rec.Backend != "local" || rec.Status != "uploading" {
+					writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "blob is not accepting uploads"})
 					return
 				}
+				if _, statErr := os.Stat(targetPath); statErr == nil {
+					writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "ciphertext already uploaded (write-once)"})
+					return
+				}
+				// Large uploads need longer than the server-wide 30 s ReadTimeout.
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(5 * time.Minute))
+				r.Body = http.MaxBytesReader(w, r.Body, rec.SizeBytes)
 				tmp := targetPath + ".tmp"
-				if err := os.WriteFile(tmp, data, 0o600); err != nil {
-					writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "storage write failed"})
+				if st, sErr := os.Stat(tmp); sErr == nil && time.Since(st.ModTime()) > 10*time.Minute {
+					_ = os.Remove(tmp) // leftover from a crashed upload
+				}
+				f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+				if err != nil {
+					writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "upload already in progress"})
 					return
 				}
-				_ = os.Rename(tmp, targetPath)
+				h := sha256.New()
+				n, cpErr := io.Copy(io.MultiWriter(f, h), r.Body)
+				syncErr := f.Sync()
+				clErr := f.Close()
+				if cpErr != nil || syncErr != nil || clErr != nil || n != rec.SizeBytes ||
+					hex.EncodeToString(h.Sum(nil)) != rec.CiphertextSHA256 {
+					_ = os.Remove(tmp)
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "upload rejected: size or ciphertext SHA-256 does not match blob init"})
+					return
+				}
+				// os.Link fails if targetPath exists, so a racing second upload cannot replace the first.
+				if err := os.Link(tmp, targetPath); err != nil {
+					_ = os.Remove(tmp)
+					writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "ciphertext already uploaded (write-once)"})
+					return
+				}
+				_ = os.Remove(tmp)
 				w.WriteHeader(http.StatusOK)
 			case http.MethodGet:
 				setHardenedHeaders(w)
@@ -5568,10 +5954,21 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		}
 
 		if subPath == "/api/events" {
-			b, _, _, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", false)
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", false)
 			if !ok {
 				return
 			}
+			if cred.Role != "admin" {
+				if err := checkAgentActive(b.GetPolicy(), cred); err != nil {
+					writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": err.Error()})
+					return
+				}
+			}
+			if !b.sseAcquire(cred.ID) {
+				writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "too many open event streams for this credential"})
+				return
+			}
+			defer b.sseRelease(cred.ID)
 			flusher, ok := w.(http.Flusher)
 			if !ok {
 				http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
@@ -5597,10 +5994,18 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				case <-ctx.Done():
 					return
 				case ev := <-ch:
+					if !b.eventVisibleTo(cred, ev) {
+						continue
+					}
 					raw, _ := json.Marshal(ev)
 					_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
 					flusher.Flush()
 				case <-keepalive.C:
+					// Drop subscribers whose token was revoked or who were frozen after connecting.
+					if !b.credStillValid(cred) ||
+						(cred.Role != "admin" && checkAgentActive(b.GetPolicy(), cred) != nil) {
+						return
+					}
 					_, _ = w.Write([]byte(": keepalive\n\n"))
 					flusher.Flush()
 				}
@@ -6038,6 +6443,10 @@ func remoteBlobPull(baseURL, token, blobID, outDir string) error {
 		cleanRel := filepath.Clean(strings.TrimLeft(hdr.Name, "/"))
 		if strings.HasPrefix(cleanRel, "..") {
 			return fmt.Errorf("archive path traversal blocked: %s", hdr.Name)
+		}
+		// The approved manifest is agent-declared; never let an archive plant .git/hooks, keys or .env.
+		if reSecretFile.MatchString(filepath.ToSlash(cleanRel)) {
+			return fmt.Errorf("refusing to extract secret or .git path: %s", hdr.Name)
 		}
 		dst := filepath.Join(absOut, cleanRel)
 		if !strings.HasPrefix(dst, absOut+string(os.PathSeparator)) && dst != absOut {
@@ -7190,9 +7599,10 @@ function toast(msg) {
 }
 
 function esc(s) {
-  const d = document.createElement("div");
-  d.textContent = s || "";
-  return d.innerHTML;
+  // Safe for both element text and quoted attribute values.
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function copyTextSafe(text) {
@@ -7962,7 +8372,6 @@ async function refreshState() {
 
     const aclText = (t.allowed && t.allowed.length > 0) ? ("Guests: " + t.allowed.join(", ")) : "All your AIs";
     const pendBadge = pCnt ? (' <span class="badge-pending">' + pCnt + ' Needs Your OK</span>') : "";
-    const safeTopicJs = t.topic.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     const titleDisplay = (t.topic && t.topic !== ("Conversation #" + t.tid))
       ? ('<strong>' + esc(t.topic) + '</strong> <span style="color:var(--muted);font-size:12.5px">#' + t.tid + '</span>')
       : ('<strong>Conversation #' + t.tid + '</strong>');
@@ -7975,14 +8384,18 @@ async function refreshState() {
           pendBadge +
         '</div>' +
         '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-          '<button class="btn" style="min-height:32px;padding:4px 11px;font-size:12px" type="button" onclick="openInviteForThread(' + t.tid + ')">+ Invite AI</button>' +
-          '<button class="btn power-only" style="min-height:30px;padding:3px 10px;font-size:12px" type="button" onclick="selectThread(' + t.tid + ', \'' + safeTopicJs + '\')">Focus</button>' +
-          '<button class="btn primary" style="min-height:32px;padding:4px 12px;font-size:12.5px" type="button" onclick="setReplyThread(' + t.tid + ', \'' + safeTopicJs + '\')">Reply</button>' +
+          '<button class="btn" style="min-height:32px;padding:4px 11px;font-size:12px" type="button" data-act="invite">+ Invite AI</button>' +
+          '<button class="btn power-only" style="min-height:30px;padding:3px 10px;font-size:12px" type="button" data-act="focus">Focus</button>' +
+          '<button class="btn primary" style="min-height:32px;padding:4px 12px;font-size:12.5px" type="button" data-act="reply">Reply</button>' +
         '</div>' +
       '</div>' +
       '<div class="thread-body"></div>';
 
     box.querySelector("[data-edit-acl]").onclick = function() { openACLModal(t.tid, t.allowed); };
+    // Bind handlers in JS: agent-controlled topics must never be spliced into inline handler source.
+    box.querySelector('[data-act="focus"]').onclick = function() { selectThread(t.tid, t.topic); };
+    box.querySelector('[data-act="reply"]').onclick = function() { setReplyThread(t.tid, t.topic); };
+    box.querySelector('[data-act="invite"]').onclick = function() { openInviteForThread(t.tid); };
 
     const body = box.querySelector(".thread-body");
     t.items.forEach(function(item, idx) {

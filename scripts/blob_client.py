@@ -150,8 +150,11 @@ def cmd_pull(args: argparse.Namespace) -> None:
             rel = Path(m.name.lstrip("/"))
             if ".." in rel.parts:
                 sys.exit(f"Blocked path traversal: {m.name}")
+            # The approved manifest is agent-declared; never plant .git/hooks, keys or .env files.
+            if RE_SECRET_PATH.search(rel.as_posix()):
+                sys.exit(f"Blocked secret or .git path: {m.name}")
             dst = (out_dir / rel).resolve()
-            if not str(dst).startswith(str(out_dir)):
+            if dst != out_dir and not dst.is_relative_to(out_dir):
                 sys.exit(f"Blocked path escape: {m.name}")
             dst.parent.mkdir(parents=True, exist_ok=True)
             fobj = tf.extractfile(m)
