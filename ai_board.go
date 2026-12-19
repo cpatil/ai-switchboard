@@ -13037,6 +13037,7 @@ function renderDestination() {
     document.getElementById("compose-panel").setAttribute("aria-label","Write a message. Choose where it goes.");
     pick.hidden=false;change.hidden=true;gone.hidden=true;send.disabled=true;topicRow.style.display="none";
     fillPicker();
+    if (imgAttach) renderAttach();
     return;
   }
   const d=composeDest, to=d.recipient==="all" ? "@all" : "@"+d.recipient, guests=checkedGuests().concat(guestsGone).sort();
@@ -15176,6 +15177,8 @@ async function loadPolicy() {
   document.getElementById("sel-notify-scope").value = policy.notify_scope || "all";
   document.getElementById("inp-webhook").value = policy.webhook_url || "";
   document.getElementById("btn-push-toggle").textContent = "Alerts: " + (policy.notify_enabled ? "ON" : "OFF");
+  if (imgAttach) renderAttach();
+  if (imgEd && imgEd.step!=="edit" && imgEd.audience!==audienceKey(composeDest)) edAudienceMoved();
 
   const lockBar = document.getElementById("lockdown-bar");
   const lockBtn = document.getElementById("btn-lockdown");
@@ -16722,7 +16725,11 @@ function pickImage(){document.getElementById("cp-image-file").click();}
 // message is addressed to (#314, #315).
 function imageViewers(d){
   if (!d) return [];
-  const list=!d.tid ? checkedGuests() : ((policy && policy.thread_acls && policy.thread_acls[String(d.tid)]) || threadAllowMap().get(d.tid) || []);
+  // Mirrors resolveThreadAllowlist: a policy entry wins over the root's list, and ["*"] (a
+  // conversation opened back up to everyone) means unrestricted (#319).
+  const pol=d.tid && policy && policy.thread_acls ? policy.thread_acls[String(d.tid)] : null;
+  const list=!d.tid ? checkedGuests() : (pol && pol.length ? pol : (threadAllowMap().get(d.tid) || []));
+  if (list.indexOf("*")>=0) return [];
   return list.filter(function(h){return h && h!=="admin";}).slice().sort();
 }
 function audienceKey(d){return d ? destKey(d)+"|"+imageViewers(d).join(",") : "";}
@@ -16772,8 +16779,21 @@ function edStep(step){
   go.textContent={edit:"Preview",local:"Upload and check",server:"Attach to message",recheck:"Keep this image"}[step];
   document.getElementById("img-ed-cancel").textContent={edit:"Cancel",local:"Back to editing",server:"Back to editing",recheck:"Close"}[step];
   go.disabled=false;
-  document.getElementById("img-ed-dest").textContent=destText(composeDest);
+  edShowAudience();
   if (editing) edNote();
+}
+// The audience the owner is looking at is the one that gets accepted (#320).
+function edShowAudience(){
+  if (!imgEd) return;
+  imgEd.audience=audienceKey(composeDest);
+  document.getElementById("img-ed-dest").textContent=destText(composeDest);
+}
+function edAudienceMoved(){
+  if (!imgEd || audienceKey(composeDest)===imgEd.audience) return false;
+  edShowAudience();
+  edNote("Who can see this image just changed. Check the line above, then choose again.");
+  document.getElementById("img-ed-go").focus();
+  return true;
 }
 function edRect(){return imgEd.crop || {x:0,y:0,w:imgEd.src.width,h:imgEd.src.height};}
 function edOutSize(){const c=edRect(), s=Math.min(1,IMG_SIDE/Math.max(c.w,c.h));return {w:Math.max(1,Math.round(c.w*s)),h:Math.max(1,Math.round(c.h*s))};}
@@ -16845,8 +16865,9 @@ function canvasBlob(cv,type,q){return new Promise(function(res){cv.toBlob(res,ty
 async function edPrepare(){
   const go=document.getElementById("img-ed-go"), ed=imgEd;
   if (!ed) return;
+  if ((ed.step==="server" || ed.step==="recheck") && edAudienceMoved()) return;
   if (ed.step==="server") {attachStaged();return;}
-  if (ed.step==="recheck") {imgAttach.audience=audienceKey(composeDest);ed.opener=document.getElementById("msg-input");closeImageEditor();renderAttach();return;}
+  if (ed.step==="recheck") {imgAttach.audience=ed.audience;ed.opener=document.getElementById("msg-input");closeImageEditor();renderAttach();return;}
   if (ed.step==="edit") {
     go.disabled=true;
     edNote("Preparing the preview…");
@@ -16910,7 +16931,7 @@ function showStored(out,step){
 }
 // Re-confirm an attached image after the conversation, addressee or guests changed (#314).
 function recheckAttach(){
-  if (!imgAttach || imgEd) return;
+  if (!imgAttach || imgEd || !composeDest) return;
   imgEd={seq:++edSeq,src:null,boxes:[],crop:null,hist:[],drag:null,topbar:0,staged:null,blob:null,abort:null,step:"recheck",opener:document.getElementById("cp-attach-check")};
   document.getElementById("img-editor").showModal();
   showStored(imgAttach.out,"recheck");
@@ -16919,6 +16940,7 @@ function discardStaged(id){if (id) apiFetch("/api/images/"+encodeURIComponent(id
 function attachStaged(){
   const s=imgEd.staged, full=s.variants.find(function(v){return v.name==="full";});
   imgAttach={id:s.id,digests:["full","agent","thumb"].map(function(n){return s.variants.find(function(v){return v.name===n;}).sha256;}),audience:audienceKey(composeDest),w:full.w,h:full.h,mime:full.mime,out:s};
+  imgAttach.audience=imgEd.audience;
   imgEd.staged=null;
   imgEd.opener=document.getElementById("msg-input");
   closeImageEditor();
@@ -16931,6 +16953,13 @@ function renderAttach(){
   if (!imgAttach) {im.removeAttribute("src");delete im.dataset.id;meta.classList.remove("stale");return;}
   if (im.dataset.id!==imgAttach.id) {im.src=imageURL(imgAttach.id,"thumb");im.dataset.id=imgAttach.id;}
   im.alt="Attached image";
+  if (!composeDest) {
+    // Nothing to check against until a destination is chosen (#319).
+    meta.textContent="Choose where this message goes, then check the image again before sending.";
+    meta.classList.add("stale");
+    document.getElementById("cp-attach-check").hidden=true;
+    return;
+  }
   const stale=attachStale();
   meta.textContent=stale ? "Where this goes or who can see the image changed after you checked it. Check it again before sending. Now: "+destText(composeDest)
     : imgAttach.mime.replace("image/","").toUpperCase()+" "+imgAttach.w+"×"+imgAttach.h+" · checked · "+destText(composeDest);
@@ -16982,6 +17011,8 @@ function openLightbox(m,from){
   document.getElementById("img-lb-close").focus();
 }
 function imagesAfterRender(){
+  if (imgAttach) renderAttach(); // a guest-list edit marks the attachment stale at once (#319)
+  if (imgEd && imgEd.step!=="edit" && imgEd.audience!==audienceKey(composeDest)) edAudienceMoved();
   const dlg=document.getElementById("img-lightbox");
   if (dlg.open && lbMsgId && !document.getElementById("post-"+lbMsgId)) {
     dlg.close();
