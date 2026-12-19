@@ -283,6 +283,9 @@ type PrivacyPolicy struct {
 	NtfyTopic           string              `json:"ntfy_topic"`
 	WebhookURL          string              `json:"webhook_url,omitempty"`
 	NextThreadID        int                 `json:"next_thread_id,omitempty"` // monotonic thread-ID allocator
+	LoadError           string              `json:"load_error,omitempty"`     // set (never persisted) when failing closed
+
+	loadFailed bool // true for failClosedPolicy(); savePolicyUnlocked refuses to persist it
 }
 
 type EncryptedRecord struct {
@@ -1137,6 +1140,8 @@ type Board struct {
 	subscribers map[chan SSEEvent]struct{}
 	sseCount    map[string]int // open /api/events connections per credential ID (guarded by subMu)
 
+	policyErrOnce sync.Once // log a fail-closed policy load once per process
+
 	streamMu sync.Mutex
 	nextSID  int
 	streams  map[int]*ActiveStream
@@ -1389,19 +1394,47 @@ func (b *Board) dispatchAndroidPush(pol PrivacyPolicy, kind, room, sender, recip
 
 // --- Encrypted Policy, Room ACLs & Thread Participant Allowlists ---
 
+// failClosedPolicy is used when policy.pq.json exists but cannot be read, parsed or decrypted.
+// Falling back to defaults would silently drop thread ACLs, frozen agents and lockdown (and the
+// next save would persist that), so instead every non-admin agent is locked out until the owner
+// explicitly saves a policy via POST /api/policy. Per-message allowed_agents still apply.
+func failClosedPolicy(reason string) PrivacyPolicy {
+	p := defaultPrivacyPolicy()
+	p.EmergencyLockdown = true
+	p.StrictAirlock = true
+	p.RequireBlobApproval = true
+	p.NotifyEnabled = false // the default policy carries a fresh random topic nobody subscribes to
+	p.LoadError = reason
+	p.loadFailed = true
+	return p
+}
+
 func (b *Board) loadPolicyUnlocked() PrivacyPolicy {
 	raw, err := os.ReadFile(b.policyPath)
-	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
-		return defaultPrivacyPolicy()
+	if errors.Is(err, os.ErrNotExist) {
+		return defaultPrivacyPolicy() // brand-new board: nothing to lose
+	}
+	fail := func(reason string) PrivacyPolicy {
+		b.policyErrOnce.Do(func() {
+			fmt.Fprintf(os.Stderr, "SECURITY: board %s policy unreadable (%s); failing closed with emergency lockdown until an admin re-saves the policy\n", b.boardID, reason)
+		})
+		return failClosedPolicy(reason)
+	}
+	if err != nil {
+		return fail("read error: " + err.Error())
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return fail("policy file is empty")
 	}
 	var rec EncryptedRecord
 	if err := json.Unmarshal(raw, &rec); err != nil {
-		return defaultPrivacyPolicy()
+		return fail("policy file is not valid JSON")
 	}
 	var pol PrivacyPolicy
 	if err := decryptPayloadPQ(b.dk, "policy", rec, &pol); err != nil {
-		return defaultPrivacyPolicy()
+		return fail("policy decrypt/authentication failed")
 	}
+	pol.LoadError = ""
 	if pol.RoomACLs == nil {
 		pol.RoomACLs = make(map[string][]string)
 	}
@@ -1421,6 +1454,10 @@ func (b *Board) loadPolicyUnlocked() PrivacyPolicy {
 }
 
 func (b *Board) savePolicyUnlocked(pol PrivacyPolicy) error {
+	if pol.loadFailed {
+		return errors.New("refusing to overwrite an unreadable policy with a fail-closed placeholder; an admin must POST /api/policy")
+	}
+	pol.LoadError = ""
 	if pol.RoomACLs == nil {
 		pol.RoomACLs = make(map[string][]string)
 	}
@@ -1442,8 +1479,16 @@ func (b *Board) savePolicyUnlocked(pol PrivacyPolicy) error {
 		return err
 	}
 	tmp := b.policyPath + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
 		return err
+	}
+	_, wErr := f.Write(append(raw, '\n'))
+	sErr := f.Sync() // without this, a crash after rename can leave an empty policy file
+	cErr := f.Close()
+	if wErr != nil || sErr != nil || cErr != nil {
+		_ = os.Remove(tmp)
+		return errors.Join(wErr, sErr, cErr)
 	}
 	return os.Rename(tmp, b.policyPath)
 }
@@ -5289,6 +5334,17 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			pathTok := ""
 			if strings.HasPrefix(subPath, "/mcp/") {
 				pathTok = strings.Trim(strings.TrimPrefix(subPath, "/mcp/"), "/")
+			}
+			// MCP clients authenticate with a bearer header or a path token, never the browser cookie.
+			// Ignoring cookies here means a cross-site or same-site form POST cannot ride an admin
+			// session into board_post (MCP calls carry no CSRF header to check).
+			if pathTok == "" {
+				a := strings.TrimSpace(r.Header.Get("Authorization"))
+				if len(a) <= 7 || !strings.EqualFold(a[:7], "bearer ") {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="ai-board-pq"`)
+					writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "MCP requires an Authorization: Bearer token or /mcp/<token> URL; browser sessions are not accepted"})
+					return
+				}
 			}
 			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, pathTok, false)
 			if !ok {
