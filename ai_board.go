@@ -13297,17 +13297,17 @@ async function drawWire(d) {
     return row;
   });
   box.replaceChildren.apply(box,rows);
-  if (had) {
-    // 4.12.3: the row stays focused if it is still here; if it expired, the row now in its place
-    // (or the one before); if the strip is empty, the first visible enabled control in the feed.
+  // Nothing new and nobody typing: no bar at all.
+  bar.hidden=!rows.length && !(d.active_streams||[]).length;
+  // 4.12.3: only when the focused row was replaced (focus fell to the page): the same row if it is
+  // still here, else the row now in its place (or the one before), else the first visible enabled
+  // control in the feed. Never a typing card's Stop or Pause, and never focus taken from elsewhere.
+  if (had && (document.activeElement===document.body || !document.activeElement)) {
     const same=rows.find(function(r){return r.dataset.key===had;}) || rows[Math.min(Math.max(hadAt,0),rows.length-1)];
-    const top=scrollY, inView=function(x){const b=x.getBoundingClientRect();return x.getClientRects().length && !x.disabled && b.bottom>0 && b.top<innerHeight;};
-    const to=same || Array.from(document.querySelectorAll("#feed .thread-head button,#feed .msg-head button")).find(inView);
+    const top=scrollY, to=same || readingControl();
     if (to) to.focus({preventScroll:true});
     if (scrollY!==top) scrollTo(0,top);
   }
-  // Nothing new and nobody typing: no bar at all.
-  bar.hidden=!rows.length && !(d.active_streams||[]).length;
   // Redraw when the oldest shown item is due to leave.
   clearTimeout(wireTimer);
   if (items.length) {
@@ -13588,6 +13588,14 @@ function undoToast(text,undo) {
   t.hidden=false;
   clearTimeout(t.timer);t.timer=setTimeout(function(){t.hidden=true;},7000);
 }
+// The first visible, enabled control where the owner is reading: where focus goes when the
+// control that had it disappears and nothing nearer is left.
+function readingControl() {
+  return Array.from(document.querySelectorAll("#feed .thread-head button,#feed .msg-head button")).find(function(x){
+    const b=x.getBoundingClientRect();
+    return x.getClientRects().length && !x.disabled && b.bottom>0 && b.top<innerHeight;
+  }) || null;
+}
 function drawRequests() {
   const menu=document.getElementById("requests-menu"), chip=document.getElementById("requests-chip"), pop=document.getElementById("requests-pop");
   const worst=openRequests.some(function(r){return r.level==="red";}) ? "red" : openRequests.some(function(r){return r.level==="amber";}) ? "amber" : "";
@@ -13599,7 +13607,7 @@ function drawRequests() {
   // 4.12.3: a background redraw keeps keyboard focus on the same request and the same button.
   const act=document.activeElement, inPop=act && pop.contains(act);
   const focusWas=inPop ? {key:act.closest(".req-row") ? act.closest(".req-row").dataset.key : "",
-    cls:act.className, at:Array.from(pop.querySelectorAll("button")).indexOf(act)} : null;
+    cls:act.className, at:Array.from(pop.querySelectorAll(".req-go")).indexOf(act.closest(".req-row") ? act.closest(".req-row").querySelector(".req-go") : null)} : null;
   pop.replaceChildren();
   const note=document.createElement("div");
   note.className="pop-label";note.textContent="Waiting for a reply";
@@ -13653,11 +13661,19 @@ function drawRequests() {
   menu.open=keepOpen;
   if (focusWas && !pop.contains(document.activeElement)) {
     const sameRow=focusWas.key ? Array.from(pop.querySelectorAll(".req-row")).find(function(x){return x.dataset.key===focusWas.key;}) : null;
-    const btns=Array.from(pop.querySelectorAll("button"));
+    // If the request left: the nearest request's link (never another request's ✓), then Show done, then the chip.
+    const gos=Array.from(pop.querySelectorAll(".req-go"));
     const to=(sameRow && Array.from(sameRow.querySelectorAll("button")).find(function(b){return b.className===focusWas.cls;}))
       || (!focusWas.key && pop.querySelector("."+focusWas.cls.split(" ")[0]))
-      || btns[Math.min(Math.max(focusWas.at,0),btns.length-1)] || chip;
-    to.focus({preventScroll:true});
+      || gos[Math.min(Math.max(focusWas.at,0),gos.length-1)] || pop.querySelector(".req-showdone") || (menu.hidden ? readingControl() : chip);
+    if (to) {
+      to.focus({preventScroll:true});
+      // Keep it in view inside the popover's own scroll, without moving the page.
+      if (pop.contains(to)) {
+        const pr=pop.getBoundingClientRect(), tr=to.getBoundingClientRect();
+        if (tr.top<pr.top) pop.scrollTop-=pr.top-tr.top; else if (tr.bottom>pr.bottom) pop.scrollTop+=tr.bottom-pr.bottom;
+      }
+    }
   }
 }
 let policy = { watchwords: [], allowed_link_prefixes: [], room_acls: {}, thread_acls: {}, frozen_agents: {}, notify_enabled: true, notify_scope: "all", require_blob_approval: true };
