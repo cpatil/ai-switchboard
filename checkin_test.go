@@ -351,3 +351,90 @@ func TestCheckinToolOverMCP(t *testing.T) {
 	}
 	f.request(t, "chatgpt", "GET", "/api/checkins?room=general", "", 403)
 }
+
+func TestCheckinScanNeverSkipsInterrupts(t *testing.T) {
+	f := setup(t)
+	root := f.post(t, 0)
+	tid := root.ThreadID
+	c := f.cred(t, "claude")
+	now := time.Now()
+	if _, err := f.checkin(t, c, tid, now, func(r *checkinRequest) { r.Ack, r.ETAMin, r.Note = []int{root.ID}, 5, "seen" }); err != nil {
+		t.Fatal(err)
+	}
+	g := f.cred(t, "gemini")
+	head := root.ID
+	for i := 0; i < 1000; i++ {
+		m, _, err := f.b.submitPost(g, "", fmt.Sprint("progress ", i), "general", "all", "abstract_no_pii", tid, "", nil, postOptions{expectedHead: head})
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		head = m.ID
+	}
+	direct, _, err := f.b.submitPost(g, "", "needs your answer", "general", "claude", "abstract_no_pii", tid, "", nil, postOptions{expectedHead: head})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := func(v *checkinView) bool {
+		for _, x := range v.Interrupts {
+			if x.ID == direct.ID {
+				return true
+			}
+		}
+		return false
+	}
+	v, err := f.checkin(t, c, tid, now, nil)
+	if err != nil || v.Head != direct.ID {
+		t.Fatal(err)
+	}
+	if !found(v) && (!v.MoreToScan || v.Scanned >= direct.ID) {
+		t.Fatal("interrupt skipped without a continuation", v.Scanned, v.MoreToScan)
+	}
+	for i := 0; i < 3 && !found(v); i++ {
+		if v, err = f.checkin(t, c, tid, now, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !found(v) || v.MoreToScan || v.Scanned != direct.ID {
+		t.Fatal("interrupt never surfaced", v.Scanned, v.MoreToScan, len(v.Interrupts))
+	}
+}
+
+func TestClaimGenerationsNeverRepeat(t *testing.T) {
+	f := setup(t)
+	root := f.post(t, 0)
+	tid := root.ThreadID
+	c := f.cred(t, "claude")
+	now := time.Now()
+	op := func(name string, gen int) func(*checkinRequest) {
+		return func(r *checkinRequest) { r.NextByMin, r.Claims = 5, []checkinClaimOp{{ID: "task", Gen: gen, Op: name}} }
+	}
+	gen := func() int {
+		v, _ := f.b.CheckinView(f.admin, "general", tid, now)
+		if len(v.Claims) != 1 {
+			return 0
+		}
+		return v.Claims[0].Gen
+	}
+	if _, err := f.checkin(t, c, tid, now, op("hold", 0)); err != nil || gen() != 1 {
+		t.Fatal(err, gen())
+	}
+	if err := f.b.ReleaseClaim(f.admin, "general", tid, "task", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.checkin(t, c, tid, now, op("hold", 0)); err != nil || gen() != 2 {
+		t.Fatal("reclaim reused a generation", err, gen())
+	}
+	// A delayed release for the old assignment cannot clear the new one.
+	if err := f.b.ReleaseClaim(f.admin, "general", tid, "task", 1); checkinCode(err) != "STALE_GENERATION" || gen() != 2 {
+		t.Fatal("delayed release", err)
+	}
+	if _, err := f.checkin(t, c, tid, now, op("release", 2)); err != nil {
+		t.Fatal(err)
+	}
+	f.b.checkinMu.Lock()
+	f.b.checkins = nil // restart
+	f.b.checkinMu.Unlock()
+	if _, err := f.checkin(t, c, tid, now, op("hold", 0)); err != nil || gen() != 3 {
+		t.Fatal("generation reset after release and restart", err, gen())
+	}
+}

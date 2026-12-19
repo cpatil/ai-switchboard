@@ -6365,6 +6365,7 @@ type checkinSession struct {
 	Doing       string             `json:"doing,omitempty"`
 	Resume      string             `json:"resume,omitempty"`
 	SeenThrough int                `json:"seen_through"`
+	Scanned     int                `json:"scanned_through"` // interrupt scan cursor; may trail SeenThrough
 	LastOwn     int                `json:"last_own,omitempty"`
 	At          int64              `json:"at_unix"`
 	NextBy      int64              `json:"next_by_unix"`
@@ -6382,6 +6383,7 @@ type checkinClaim struct {
 type checkinThread struct {
 	Sessions map[string]*checkinSession `json:"sessions"`
 	Claims   map[string]*checkinClaim   `json:"claims"`
+	Gens     map[string]int             `json:"generations"` // per-claim high-water mark; survives release
 }
 type checkinStore struct {
 	Threads map[string]*checkinThread `json:"threads"`
@@ -6445,6 +6447,8 @@ type checkinView struct {
 	Room       string             `json:"room"`
 	ThreadID   int                `json:"thread_id"`
 	Head       int                `json:"thread_head"`
+	Scanned    int                `json:"interrupts_scanned_through"`
+	MoreToScan bool               `json:"more_to_scan,omitempty"` // check in again to continue the interrupt scan
 	NextBy     string             `json:"next_checkin_by,omitempty"`
 	Interrupts []checkinInterrupt `json:"interrupts,omitempty"`
 	Sessions   []checkinPeerView  `json:"sessions"`
@@ -6705,6 +6709,9 @@ func (b *Board) Checkin(cred *AgentCredential, req checkinRequest, now time.Time
 	if t.Claims == nil {
 		t.Claims = map[string]*checkinClaim{}
 	}
+	if t.Gens == nil {
+		t.Gens = map[string]int{}
+	}
 	pruneCheckinThread(&t, live, now)
 	s := t.Sessions[cred.ID]
 	if s == nil {
@@ -6712,20 +6719,30 @@ func (b *Board) Checkin(cred *AgentCredential, req checkinRequest, now time.Time
 		t.Sessions[cred.ID] = s
 	}
 	// Collect interrupts from messages the caller has not checked in past.
+	// The scan cursor is separate from SeenThrough: a bounded scan never skips
+	// unprocessed messages. It resumes on the next check-in instead.
 	var scan []Message
-	if s.SeenThrough == 0 {
+	if s.Scanned == 0 && s.SeenThrough == 0 {
 		scan, _, err = b.readPage(cred, req.Room, req.ThreadID, checkinFirstWindow, 0, 0)
+		s.Scanned = head
 	} else {
-		since := s.SeenThrough
+		since := s.Scanned
+		if since == 0 {
+			since = s.SeenThrough
+		}
 		for page := 0; page < checkinScanPages && since < head; page++ {
 			msgs, _, e := b.readPage(cred, req.Room, req.ThreadID, 200, since, 0)
 			if e != nil || len(msgs) == 0 {
 				err = e
+				if e == nil {
+					since = head
+				}
 				break
 			}
 			scan = append(scan, msgs...)
 			since = msgs[len(msgs)-1].ID
 		}
+		s.Scanned = min(since, head)
 	}
 	if err != nil {
 		return nil, err
@@ -6782,7 +6799,7 @@ func (b *Board) Checkin(cred *AgentCredential, req checkinRequest, now time.Time
 			if op.Gen != 0 {
 				return nil, checkinFail("STALE_GENERATION", "claim %q no longer exists. Use gen 0 to claim it again.", op.ID)
 			}
-			c = &checkinClaim{Gen: 1, Holder: cred.ID, Agent: cred.Agent}
+			c = &checkinClaim{Gen: t.Gens[op.ID] + 1, Holder: cred.ID, Agent: cred.Agent}
 			t.Claims[op.ID] = c
 		case c == nil:
 			return nil, checkinFail("CLAIM_UNKNOWN", "claim %q does not exist", op.ID)
@@ -6801,11 +6818,13 @@ func (b *Board) Checkin(cred *AgentCredential, req checkinRequest, now time.Time
 		case c.Holder != cred.ID:
 			return nil, checkinFail("CLAIM_HELD", "claim %q is held by %s", op.ID, c.Agent)
 		case op.Op == "release":
+			t.Gens[op.ID] = max(t.Gens[op.ID], c.Gen)
 			delete(t.Claims, op.ID)
 			continue
 		}
 		c.Renewed = now.Unix()
 		c.Due = now.Add(next).Unix()
+		t.Gens[op.ID] = max(t.Gens[op.ID], c.Gen)
 	}
 	held := 0
 	for _, c := range t.Claims {
@@ -6850,6 +6869,10 @@ func (b *Board) ReleaseClaim(cred *AgentCredential, room string, tid int, id str
 	if t.Claims[id].Gen != gen {
 		return checkinFail("STALE_GENERATION", "claim %q is at generation %d", id, t.Claims[id].Gen)
 	}
+	if t.Gens == nil {
+		t.Gens = map[string]int{}
+	}
+	t.Gens[id] = max(t.Gens[id], t.Claims[id].Gen)
 	delete(t.Claims, id)
 	if err = b.saveCheckinsLocked(); err != nil {
 		return err
@@ -6967,6 +6990,7 @@ func (b *Board) checkinViewLocked(cred *AgentCredential, room string, tid, head 
 			}
 		}
 		if p.Self {
+			v.Scanned, v.MoreToScan = s.Scanned, s.Scanned < head
 			v.Interrupts = slices.Clone(s.Pending)
 			v.NextBy = time.Unix(s.NextBy, 0).UTC().Format(time.RFC3339)
 		}
@@ -10941,6 +10965,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
      menu; Reply stays visible. Folded conversations do not pin. */
   .thread-box .thread-head {position:sticky;top:var(--header-h,64px);z-index:6;flex-wrap:nowrap;padding:7px 14px;gap:10px;}
   .thread-box.collapsed .thread-head {position:static;}
+  .thread-box:has(.post-menu[open]) {overflow:visible;}
   .thread-box .thread-head.stuck {box-shadow:0 8px 14px -10px rgba(0,0,0,.6);border-bottom-color:var(--new);}
   .thread-box .thread-head>div:first-child {flex-wrap:nowrap!important;min-width:0;flex:1 1 auto;overflow:hidden;}
   .thread-box .thread-head>div:first-child strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-size:15px;}
@@ -10953,7 +10978,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .thread-box .thread-head .post-menu[open]>div {display:flex;flex-direction:column;align-items:stretch;gap:4px;position:absolute;right:0;top:calc(100% + 6px);z-index:20;
     background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:6px;box-shadow:0 10px 24px rgba(0,0,0,.45);min-width:150px;}
   .thread-box .thread-head .post-menu[open]>div .btn {justify-content:flex-start;text-align:left;}
-  @media(max-width:700px){.thread-box .thread-head .badge-acl {display:none;}}
+  .thread-box .thread-head .menu-guests {display:none;}
+  @media(max-width:700px){.thread-box .thread-head .badge-acl {display:none;}.thread-box .thread-head .menu-guests {display:block;}}
 </style>
 </head>
 <body>
@@ -12272,7 +12298,8 @@ function renderReferences(body) {
       if (word.length<3 || !word.endsWith("\x60")) continue;
       plain=document.createElement("code");plain.textContent=word.slice(1,-1);
     } else if (word.startsWith("**")) {
-      plain=document.createElement("strong");plain.textContent=word.slice(2,-2);
+      // Bold text keeps its own references and labels: render its inside the same way.
+      plain=document.createElement("strong");plain.textContent=word.slice(2,-2);renderReferences(plain);
     } else if (/^[0-9a-f]+$/.test(word)) {
       plain=document.createElement("code");plain.className="hash";plain.textContent=word;
     }
@@ -13492,6 +13519,14 @@ function threadMenu(box) {
   Array.from(container.querySelectorAll("button")).forEach(function(b){
     if (b!==reply) group.appendChild(b);
   });
+  // The guest badge is hidden on phones; keep the guest editor reachable from the menu.
+  const acl=box.querySelector("[data-edit-acl]");
+  if (acl) {
+    const guests=document.createElement("button");
+    guests.type="button";guests.className="btn menu-guests";guests.textContent="Guests…";
+    guests.onclick=function(){acl.click();};
+    group.insertBefore(guests,group.firstChild);
+  }
   group.addEventListener("click",function(e){if(e.target.closest("button")) menu.open=false;});
   menu.onkeydown=function(e){if(e.key==="Escape"){menu.open=false;button.focus();}};
 }
@@ -13527,7 +13562,8 @@ function configureFilters() {
 configureFilters();
 function syncMenus(){
   const wide=window.innerWidth>700;
-  document.querySelectorAll(".post-menu,.filter-menu").forEach(function(menu){menu.open=wide;});
+  // Conversation menus are dropdowns at every width: only the filter strip follows the width.
+  document.querySelectorAll(".filter-menu").forEach(function(menu){menu.open=wide;});
 }
 matchMedia("(max-width:700px)").addEventListener("change",syncMenus);
 syncMenus();
