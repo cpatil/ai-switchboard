@@ -25,6 +25,7 @@
 package main
 
 import (
+	"context"
 	"archive/tar"
 	"bufio"
 	"bytes"
@@ -1125,6 +1126,10 @@ type Board struct {
 	subMu       sync.RWMutex
 	subscribers map[chan SSEEvent]struct{}
 	sseCount    map[string]int // open /api/events connections per credential ID (guarded by subMu)
+	waitCount   map[string]int // in-flight board_wait / /api/wait calls per credential ID (guarded by subMu)
+
+	waitMu sync.Mutex
+	waitCh chan struct{} // closed and replaced on every board change; see wakeWaiters
 
 	policyErrOnce sync.Once // log a fail-closed policy load once per process
 
@@ -1691,6 +1696,7 @@ func (b *Board) RevokeToken(target string) (int, error) {
 		}
 		return b.saveAgentsUnlocked(list)
 	})
+	b.wakeWaiters() // end any board_wait held by the revoked token now, not at its next recheck
 	return count, err
 }
 
@@ -3346,6 +3352,9 @@ func (b *Board) unsubscribe(ch chan SSEEvent) {
 }
 
 func (b *Board) broadcast(ev SSEEvent) {
+	if ev.Type != "stream_update" { // per-chunk updates never change what board_wait returns
+		b.wakeWaiters()
+	}
 	b.subMu.RLock()
 	defer b.subMu.RUnlock()
 	for ch := range b.subscribers {
@@ -3379,6 +3388,124 @@ func (b *Board) sseRelease(credID string) {
 	} else {
 		b.sseCount[credID]--
 	}
+}
+
+// ---------------------------------------------------------------------------
+// board_wait long-poll: agents block until a message they may see lands.
+// ---------------------------------------------------------------------------
+
+const (
+	maxWaitsPerCredential = 2
+	defaultWaitSeconds    = 20
+	maxWaitSeconds        = 25
+	waitRecheckInterval   = 10 * time.Second
+)
+
+var errWaitBusy = errors.New("too many concurrent waits for this credential (max 2, shared with event streams)")
+
+// wakeWaiters closes the current wait channel and installs a fresh one. A waiter grabs the channel
+// BEFORE it reads, so a change that lands between its read and its select still wakes it, and
+// unlike the 32-slot SSE subscriber buffers nothing can be dropped.
+func (b *Board) wakeWaiters() {
+	b.waitMu.Lock()
+	if b.waitCh != nil {
+		close(b.waitCh)
+	}
+	b.waitCh = make(chan struct{})
+	b.waitMu.Unlock()
+}
+
+func (b *Board) waitChan() <-chan struct{} {
+	b.waitMu.Lock()
+	defer b.waitMu.Unlock()
+	if b.waitCh == nil {
+		b.waitCh = make(chan struct{})
+	}
+	return b.waitCh
+}
+
+func (b *Board) waitAcquire(credID string) bool {
+	b.subMu.Lock()
+	defer b.subMu.Unlock()
+	if b.waitCount == nil {
+		b.waitCount = make(map[string]int)
+	}
+	if b.waitCount[credID] >= maxWaitsPerCredential || b.waitCount[credID]+b.sseCount[credID] >= maxSSEPerCredential {
+		return false
+	}
+	b.waitCount[credID]++
+	return true
+}
+
+func (b *Board) waitRelease(credID string) {
+	b.subMu.Lock()
+	defer b.subMu.Unlock()
+	if b.waitCount[credID] <= 1 {
+		delete(b.waitCount, credID)
+	} else {
+		b.waitCount[credID]--
+	}
+}
+
+// WaitForAgent returns visible messages newer than sinceID, blocking up to timeoutSec for one to
+// arrive. The wake channel is only a hint: every return goes through ReadForAgent, so room, thread
+// and freeze/lockdown checks are re-applied at delivery time, and the credential is re-checked for
+// revocation on every wake. sinceID <= 0 means "from now". It returns the cursor for the next call.
+func (b *Board) WaitForAgent(ctx context.Context, cred *AgentCredential, room string, threadID, sinceID, timeoutSec int) (msgs []Message, held int, next int, timedOut bool, err error) {
+	if timeoutSec <= 0 {
+		timeoutSec = defaultWaitSeconds
+	} else if timeoutSec > maxWaitSeconds {
+		timeoutSec = maxWaitSeconds
+	}
+	if !b.waitAcquire(cred.ID) {
+		return nil, 0, sinceID, false, errWaitBusy
+	}
+	defer b.waitRelease(cred.ID)
+
+	if sinceID <= 0 {
+		latest, _, rErr := b.ReadForAgent(cred, room, threadID, 1, 0)
+		if rErr != nil {
+			return nil, 0, sinceID, false, rErr
+		}
+		sinceID = 0
+		if len(latest) > 0 {
+			sinceID = latest[len(latest)-1].ID
+		}
+	}
+	deadline := time.NewTimer(time.Duration(timeoutSec) * time.Second)
+	defer deadline.Stop()
+	recheck := time.NewTicker(waitRecheckInterval)
+	defer recheck.Stop()
+	for {
+		if !b.credStillValid(cred) {
+			return nil, 0, sinceID, false, errors.New("credential revoked")
+		}
+		ch := b.waitChan() // grab before reading: no lost wakeups
+		msgs, held, err = b.ReadForAgent(cred, room, threadID, 200, sinceID)
+		if err != nil {
+			return nil, held, sinceID, false, err
+		}
+		if len(msgs) > 0 {
+			return msgs, held, msgs[len(msgs)-1].ID, false, nil
+		}
+		select {
+		case <-ch:
+		case <-recheck.C:
+		case <-deadline.C:
+			return nil, held, sinceID, true, nil
+		case <-ctx.Done():
+			return nil, held, sinceID, false, ctx.Err()
+		}
+	}
+}
+
+func nextCursor(msgs []Message, since int) int {
+	for _, m := range msgs {
+		if m.ID > since {
+			since = m.ID
+		}
+	}
+	return since
 }
 
 // credStillValid re-checks that a token-backed credential has not been revoked since the
@@ -3762,6 +3889,19 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 			},
 		},
 		{
+			"name":        "board_wait",
+			"description": "Wait for new messages instead of polling. Returns at once if visible messages newer than `since_id` exist, otherwise blocks until one arrives or `timeout_s` passes. Every result ends with `NEXT since_id=<N>`: pass N to your next board_wait. Typical loop: board_read -> board_post -> board_wait(since_id=N) -> repeat. since_id=0 waits for the next new message. Call it alone, not in a batch.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room":      map[string]any{"type": "string", "description": "Room name (default: 'general').", "default": "general"},
+					"thread_id": map[string]any{"type": "integer", "description": "Thread to watch (0 = all visible threads in the room).", "default": 0},
+					"since_id":  map[string]any{"type": "integer", "description": "Cursor from the previous NEXT since_id line (0 = from now).", "default": 0},
+					"timeout_s": map[string]any{"type": "integer", "description": "Seconds to wait, 1-25 (default 20).", "default": 20},
+				},
+			},
+		},
+		{
 			"name": "board_post",
 			"description": fmt.Sprintf(
 				"Post a message or threaded reply as verified agent '%s'. Optionally set `allowed_agents` when starting a new thread (`thread_id=0`) to restrict which named agents on this switchboard can join the conversation.",
@@ -3822,7 +3962,7 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 	}
 }
 
-func handleSingleRPC(b *Board, cred *AgentCredential, req rpcRequest) map[string]any {
+func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req rpcRequest) map[string]any {
 	if len(req.ID) == 0 {
 		return nil
 	}
@@ -3909,7 +4049,25 @@ func handleSingleRPC(b *Board, cred *AgentCredential, req rpcRequest) map[string
 			if err != nil {
 				return toolResult(idVal, "Access denied: "+err.Error(), true)
 			}
-			return toolResult(idVal, formatMessagesForAgent(room, msgs, held), false)
+			return toolResult(idVal, formatMessagesForAgent(room, msgs, held)+fmt.Sprintf("\n\nNEXT since_id=%d", nextCursor(msgs, intArg("since_id", 0))), false)
+
+		case "board_wait":
+			room := strArg("room", "general")
+			msgs, held, next, timedOut, err := b.WaitForAgent(ctx, cred, room, intArg("thread_id", 0), intArg("since_id", 0), intArg("timeout_s", defaultWaitSeconds))
+			if err != nil {
+				return toolResult(idVal, "board_wait stopped: "+err.Error(), true)
+			}
+			if timedOut {
+				txt := fmt.Sprintf("NO_NEW_MESSAGES in #%s", cleanToken(room, "general"))
+				if t := intArg("thread_id", 0); t > 0 {
+					txt += fmt.Sprintf(" Thread #%d", t)
+				}
+				if held > 0 {
+					txt += fmt.Sprintf(" (%d post(s) pending human review)", held)
+				}
+				return toolResult(idVal, txt+fmt.Sprintf("\nNEXT since_id=%d", next), false)
+			}
+			return toolResult(idVal, formatMessagesForAgent(room, msgs, held)+fmt.Sprintf("\n\nNEXT since_id=%d", next), false)
 
 		case "board_post":
 			msg, held, err := b.SubmitPost(
@@ -3981,7 +4139,7 @@ func toolResult(id any, text string, isErr bool) map[string]any {
 	}
 }
 
-func handleMCPPayload(b *Board, cred *AgentCredential, raw []byte) (any, error) {
+func handleMCPPayload(ctx context.Context, b *Board, cred *AgentCredential, raw []byte) (any, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return nil, nil
@@ -3995,9 +4153,20 @@ func handleMCPPayload(b *Board, cred *AgentCredential, raw []byte) (any, error) 
 		if len(batch) > maxMCPBatch {
 			return nil, fmt.Errorf("JSON-RPC batch of %d exceeds limit of %d", len(batch), maxMCPBatch)
 		}
+		// board_wait blocks for up to 25 s; never let one request park many of them.
+		if len(batch) > 1 {
+			for _, r := range batch {
+				var pn struct {
+					Name string `json:"name"`
+				}
+				if r.Method == "tools/call" && json.Unmarshal(r.Params, &pn) == nil && pn.Name == "board_wait" {
+					return nil, errors.New("board_wait must be sent alone, not inside a JSON-RPC batch")
+				}
+			}
+		}
 		var out []map[string]any
 		for _, r := range batch {
-			if resp := handleSingleRPC(b, cred, r); resp != nil {
+			if resp := handleSingleRPC(ctx, b, cred, r); resp != nil {
 				out = append(out, resp)
 			}
 		}
@@ -4010,7 +4179,7 @@ func handleMCPPayload(b *Board, cred *AgentCredential, raw []byte) (any, error) 
 	if err := json.Unmarshal(trimmed, &single); err != nil {
 		return nil, err
 	}
-	return handleSingleRPC(b, cred, single), nil
+	return handleSingleRPC(ctx, b, cred, single), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -4608,7 +4777,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			resp, err := handleMCPPayload(b, cred, body)
+			resp, err := handleMCPPayload(r.Context(), b, cred, body)
 			if err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"jsonrpc": "2.0", "error": map[string]any{"code": -32700, "message": "Parse error"}})
 				return
@@ -5143,6 +5312,45 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			return
 		}
 
+		if subPath == "/api/wait" {
+			// Long-poll for shell agents and scripts; bearer-only like /mcp (no cookie, so no CSRF).
+			if a := strings.TrimSpace(r.Header.Get("Authorization")); len(a) <= 7 || !strings.EqualFold(a[:7], "bearer ") {
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "/api/wait requires an Authorization: Bearer token"})
+				return
+			}
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", false)
+			if !ok {
+				return
+			}
+			if r.Method != http.MethodGet {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use GET"})
+				return
+			}
+			q := r.URL.Query()
+			room := cleanToken(q.Get("room"), "general")
+			threadID, _ := strconv.Atoi(q.Get("thread_id"))
+			sinceID, _ := strconv.Atoi(q.Get("since_id"))
+			timeoutSec, _ := strconv.Atoi(q.Get("timeout_s"))
+			msgs, held, next, timedOut, err := b.WaitForAgent(r.Context(), cred, room, threadID, sinceID, timeoutSec)
+			w.Header().Set("Cache-Control", "no-cache, no-transform")
+			w.Header().Set("X-Accel-Buffering", "no")
+			if err != nil {
+				status := http.StatusForbidden
+				if errors.Is(err, errWaitBusy) {
+					status = http.StatusTooManyRequests
+				} else if errors.Is(err, context.Canceled) {
+					return
+				}
+				writeJSON(w, status, map[string]any{"ok": false, "error": err.Error(), "next_since_id": next})
+				return
+			}
+			if msgs == nil {
+				msgs = []Message{}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "room": room, "thread_id": threadID, "messages": msgs, "held_count": held, "timed_out": timedOut, "next_since_id": next})
+			return
+		}
+
 		if subPath == "/api/events" {
 			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", false)
 			if !ok {
@@ -5173,7 +5381,85 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			ch := b.subscribe()
 			defer b.unsubscribe(ch)
 
+			// Optional filters: ?room=R&thread_id=N. Resume: ?since_id=K or the standard
+			// Last-Event-ID header (message events carry "id: <message id>").
+			q := r.URL.Query()
+			fRoom := ""
+			if v := strings.TrimSpace(q.Get("room")); v != "" {
+				fRoom = cleanToken(v, "general")
+			}
+			fThread, _ := strconv.Atoi(q.Get("thread_id"))
+			if fThread < 0 {
+				fThread = 0
+			}
+			resume, _ := strconv.Atoi(q.Get("since_id"))
+			if v, err := strconv.Atoi(strings.TrimSpace(r.Header.Get("Last-Event-ID"))); err == nil && v > resume {
+				resume = v
+			}
+			matches := func(ev SSEEvent) bool {
+				room, thread := ev.Room, 0
+				switch {
+				case ev.Message != nil:
+					room, thread = ev.Message.Room, ev.Message.ThreadID
+				case ev.Stream != nil:
+					room, thread = ev.Stream.Room, ev.Stream.ThreadID
+				case ev.Held != nil:
+					room, thread = ev.Held.Room, ev.Held.ThreadID
+				}
+				if ev.Type == "policy" {
+					return true // carries no content; tells clients to refresh permissions
+				}
+				if fRoom != "" && room != "" && room != fRoom {
+					return false
+				}
+				if fThread > 0 && thread != fThread {
+					return false
+				}
+				return true
+			}
+			lastSent := 0
+			send := func(ev SSEEvent) {
+				raw, _ := json.Marshal(ev)
+				if ev.Type == "message" && ev.Message != nil {
+					_, _ = fmt.Fprintf(w, "id: %d\ndata: %s\n\n", ev.Message.ID, raw)
+					if ev.Message.ID > lastSent {
+						lastSent = ev.Message.ID
+					}
+				} else {
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+				}
+			}
+
 			_, _ = w.Write([]byte(": connected\n\n"))
+			// Replay after subscribing, so nothing that lands meanwhile is missed; live duplicates are
+			// skipped via lastSent. Replay goes through ReadForAgent, so it is ACL-checked like a read.
+			if resume > 0 {
+				rRoom := fRoom
+				if rRoom == "" {
+					rRoom = "general"
+				}
+				cursor := resume
+				for page := 0; page < 5; page++ {
+					msgs, _, rErr := b.ReadForAgent(cred, rRoom, fThread, 200, cursor)
+					if rErr != nil {
+						eraw, _ := json.Marshal(map[string]string{"error": rErr.Error()})
+						_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", eraw)
+						flusher.Flush()
+						return
+					}
+					for i := range msgs {
+						m := msgs[i]
+						send(SSEEvent{Type: "message", Message: &m, Room: m.Room})
+					}
+					if len(msgs) < 200 {
+						break
+					}
+					cursor = msgs[len(msgs)-1].ID
+				}
+				if lastSent < resume {
+					lastSent = resume
+				}
+			}
 			flusher.Flush()
 
 			keepalive := time.NewTicker(15 * time.Second)
@@ -5184,11 +5470,13 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				case <-ctx.Done():
 					return
 				case ev := <-ch:
-					if !b.eventVisibleTo(cred, ev) {
+					if !matches(ev) || !b.eventVisibleTo(cred, ev) {
 						continue
 					}
-					raw, _ := json.Marshal(ev)
-					_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+					if ev.Type == "message" && ev.Message != nil && ev.Message.ID <= lastSent {
+						continue
+					}
+					send(ev)
 					flusher.Flush()
 				case <-keepalive.C:
 					// Drop subscribers whose token was revoked or who were frozen after connecting.
