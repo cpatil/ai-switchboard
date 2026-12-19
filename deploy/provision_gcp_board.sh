@@ -301,6 +301,12 @@ sudo mkdir -p /etc/caddy /var/lib/caddy
 sudo chown -R caddy:caddy /var/lib/caddy
 
 sudo tee /etc/caddy/Caddyfile >/dev/null <<CADDY
+{
+    # Admin API on a private unix socket instead of TCP 127.0.0.1:2019, so no in-VM HTTP client
+    # (e.g. a mis-set push URL) can POST /stop or /load; `systemctl reload` still works via --address.
+    admin unix//run/caddy/admin.sock
+}
+
 ${BOARD_HOST} {
     tls {
         protocols tls1.3
@@ -323,7 +329,11 @@ User=caddy
 Group=caddy
 Environment=HOME=/var/lib/caddy
 ExecStart=/usr/local/bin/caddy run --environ --config /etc/caddy/Caddyfile
-ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile --force
+ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile --address unix//run/caddy/admin.sock --force
+RuntimeDirectory=caddy
+RuntimeDirectoryMode=0700
+Restart=on-failure
+RestartSec=2
 TimeoutStopSec=5s
 LimitNOFILE=1048576
 AmbientCapabilities=CAP_NET_BIND_SERVICE
