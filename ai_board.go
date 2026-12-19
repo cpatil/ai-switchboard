@@ -69,6 +69,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -8684,7 +8685,7 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 
 		case "board_blob_read_file":
 			if id := strArg("blob_id", ""); strings.HasPrefix(id, "img_") {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 				defer cancel()
 				return b.mcpImageResult(ctx, idVal, cred, id)
 			}
@@ -10135,7 +10136,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			switch {
 			case r.Method == http.MethodPost && subPath == "/api/images":
 				declared, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";")
-				rec, err := b.StageImage(r.Context(), cred, r.Body, strings.TrimSpace(strings.ToLower(declared)))
+				rec, err := b.StageImage(r.Context(), cred, r.Body, r.ContentLength, strings.TrimSpace(strings.ToLower(declared)))
 				if err != nil {
 					status := http.StatusBadRequest
 					if cred == nil || cred.Role != "admin" {
@@ -12046,6 +12047,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     #new-pill {top:auto;bottom:84px;}
   }
   /*IMG413*/
+  .message-folded .img-thumb,.message-folded .img-gone {display:none}
+  #cp-attach-meta.stale {color:var(--tx-warn);font-weight:600}
   .cp-attach-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 0}
   .cp-attach-row[hidden] {display:none}
   .cp-attach-row img {max-width:96px;max-height:72px;border:1px solid var(--ux-line);border-radius:6px;background:#fff}
@@ -12566,7 +12569,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <p id="cp-gone" class="cp-gone" hidden>This conversation is no longer available. Choose another.</p>
         <div class="composer">
           <textarea id="msg-input" rows="3" placeholder="Write to your AIs..." aria-label="Message"></textarea>
-          <div id="cp-attach" class="cp-attach-row" hidden><img id="cp-attach-img" alt=""><span class="cp-attach-meta" id="cp-attach-meta"></span><button type="button" class="btn" id="cp-attach-remove">Remove image</button></div>
+          <div id="cp-attach" class="cp-attach-row" hidden><img id="cp-attach-img" alt=""><span class="cp-attach-meta" id="cp-attach-meta"></span><button type="button" class="btn" id="cp-attach-check" hidden>Check again</button><button type="button" class="btn" id="cp-attach-remove">Remove image</button></div>
           <div class="cp-foot">
         <details id="cp-more">
               <summary>Options</summary>
@@ -13054,6 +13057,7 @@ function renderDestination() {
     : guestLost ? guestsGone.map(function(h){return "@"+h;}).join(", ")+(guestsGone.length>1 ? " are" : " is")+" no longer available. Choose the guests again." : "";
   gone.hidden=!lost && !recipientGone && !guestLost;
   send.disabled=lost || recipientGone || guestLost;
+  if (imgAttach) renderAttach(); // keep the checked audience and the current one side by side
 }
 function fillPicker() {
   const sel=document.getElementById("cp-pick-select"), keep=sel.value;
@@ -14283,7 +14287,7 @@ function controlsForMessage(div,key) {
   if (body && !div.querySelector(".fold-preview")) {
     const preview=document.createElement("span");
     preview.className="fold-preview";
-    preview.textContent=(body.textContent||"").replace(/\s+/g," ").trim().slice(0,320);
+    preview.textContent=(div.querySelector(".img-thumb") ? "[image] " : "")+(body.textContent||"").replace(/\s+/g," ").trim().slice(0,320);
     div.querySelector(".msg-head").appendChild(preview);
   }
   function update() {
@@ -16170,6 +16174,7 @@ async function loadFeedPage(older) {
     const t = threadsMap.get(id);
     if (topic && t.topic === ("Conversation #" + id)) t.topic = topic;
     if ((!t.allowed || t.allowed.length === 0) && allowed && allowed.length > 0) t.allowed = allowed;
+    threadAllowMap().set(id, t.allowed || []);
     return t;
   }
 
@@ -16703,15 +16708,26 @@ setInterval(function(){ if (!document.hidden && document.querySelector(".thread-
 
 /* 4.13.0 owner images (#303, #305): edit at source resolution, flatten, upload, review the
    server-made renditions, then attach. Only the reviewed digests can be posted. */
-let imgAttach=null, imgEd=null, lbMsgId=0, lbReturn=null;
+let imgAttach=null, imgEd=null, lbMsgId=0, lbReturn=null, edSeq=0;
+// Each conversation's guest list as last seen in the feed (filled by ensureThread).
+function threadAllowMap(){return window.__threadAllow || (window.__threadAllow=new Map());}
 const IMG_SIDE=2048, IMG_PNG_MAX=4*1024*1024;
 function imageURL(id,v){return (API_PREFIX||"")+"/api/images/"+encodeURIComponent(id)+"/"+v;}
 function imageAllowedType(f){return !!f && /^image\/(png|jpeg|webp)$/.test(f.type);}
 function pickImage(){document.getElementById("cp-image-file").click();}
+// Who can view an image is the conversation's guest list, which can differ from who the
+// message is addressed to (#314, #315).
+function imageViewers(d){
+  if (!d) return [];
+  const list=!d.tid ? checkedGuests() : ((policy && policy.thread_acls && policy.thread_acls[String(d.tid)]) || threadAllowMap().get(d.tid) || []);
+  return list.filter(function(h){return h && h!=="admin";}).slice().sort();
+}
+function audienceKey(d){return d ? destKey(d)+"|"+imageViewers(d).join(",") : "";}
 function destText(d){
   if (!d) return "";
-  const acl=!d.tid ? Array.from(document.querySelectorAll(".new-acl-chk:checked")).map(function(c){return "@"+c.value;}) : [];
-  return "Goes to #"+d.room+(d.tid ? " · Conversation #"+d.tid : " · a new conversation")+" · To: "+(d.recipient==="all" ? "Everyone" : "@"+d.recipient)+(acl.length ? " · Only "+acl.join(", ") : "");
+  const v=imageViewers(d);
+  return "#"+d.room+(d.tid ? " › Conversation #"+d.tid : " › new conversation")+" · Addressed to "+(d.recipient==="all" ? "everyone" : "@"+d.recipient)+
+    " · Can view the image: "+(v.length ? "only "+v.map(function(h){return "@"+h;}).join(", ") : "every AI allowed in #"+d.room)+", if they have Read files";
 }
 function fmtBytes(n){return n>=1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1,Math.round(n/1024))+" KB";}
 async function openImageEditor(file){
@@ -16727,21 +16743,31 @@ async function openImageEditor(file){
   sx.fillStyle="#fff";sx.fillRect(0,0,src.width,src.height);
   sx.drawImage(bmp,0,0);
   if (bmp.close) bmp.close();
-  imgEd={src:src,boxes:[],crop:null,hist:[],mode:"hide",drag:null,topbar:0,staged:null,opener:document.activeElement};
+  if (imgEd) edCleanup();
+  imgEd={seq:++edSeq,src:src,boxes:[],crop:null,hist:[],mode:"hide",drag:null,topbar:0,staged:null,blob:null,abort:null,step:"edit",opener:document.activeElement};
   const cv=document.getElementById("img-canvas");
-  cv.width=src.width;cv.height=src.height;cv.hidden=false;
-  document.getElementById("img-review").hidden=true;
-  document.getElementById("img-tools").hidden=false;
-  document.getElementById("img-ed-title").textContent="Prepare image";
-  document.getElementById("img-ed-go").textContent="Prepare image";
-  document.getElementById("img-ed-go").disabled=false;
-  document.getElementById("img-ed-cancel").textContent="Cancel";
-  document.getElementById("img-ed-dest").textContent=destText(composeDest);
+  cv.width=src.width;cv.height=src.height;
   setEdMode("hide");
-  edNote();
+  edStep("edit");
   edDraw();
   document.getElementById("img-editor").showModal();
   document.getElementById("img-mode-hide").focus();
+}
+// Steps: edit, then local (the exact flattened export; nothing uploaded yet), then server (the
+// stored copy) before attaching. recheck re-confirms an attached image whose audience changed.
+function edStep(step){
+  imgEd.step=step;
+  const editing=step==="edit", go=document.getElementById("img-ed-go"), rv=document.getElementById("img-review");
+  document.getElementById("img-canvas").hidden=!editing;
+  rv.hidden=editing;
+  if (editing) {rv.removeAttribute("src");rv.alt="";}
+  document.getElementById("img-tools").hidden=!editing;
+  document.getElementById("img-ed-title").textContent={edit:"Prepare image",local:"Preview before upload",server:"Check the stored image",recheck:"Check who can see this image"}[step];
+  go.textContent={edit:"Preview",local:"Upload and check",server:"Attach to message",recheck:"Keep this image"}[step];
+  document.getElementById("img-ed-cancel").textContent={edit:"Cancel",local:"Back to editing",server:"Back to editing",recheck:"Close"}[step];
+  go.disabled=false;
+  document.getElementById("img-ed-dest").textContent=destText(composeDest);
+  if (editing) edNote();
 }
 function edRect(){return imgEd.crop || {x:0,y:0,w:imgEd.src.width,h:imgEd.src.height};}
 function edOutSize(){const c=edRect(), s=Math.min(1,IMG_SIDE/Math.max(c.w,c.h));return {w:Math.max(1,Math.round(c.w*s)),h:Math.max(1,Math.round(c.h*s))};}
@@ -16810,52 +16836,82 @@ function edExport(){
 }
 function canvasBlob(cv,type,q){return new Promise(function(res){cv.toBlob(res,type,q);});}
 async function edPrepare(){
-  const go=document.getElementById("img-ed-go");
-  if (imgEd.staged) {attachStaged();return;}
+  const go=document.getElementById("img-ed-go"), ed=imgEd;
+  if (!ed) return;
+  if (ed.step==="server") {attachStaged();return;}
+  if (ed.step==="recheck") {imgAttach.audience=audienceKey(composeDest);ed.opener=document.getElementById("msg-input");closeImageEditor();renderAttach();return;}
+  if (ed.step==="edit") {
+    go.disabled=true;
+    edNote("Preparing the preview…");
+    const cv=edExport();
+    let blob=await canvasBlob(cv,"image/png");
+    if (blob && blob.size>IMG_PNG_MAX) blob=await canvasBlob(cv,"image/jpeg",0.85);
+    if (imgEd!==ed) return;
+    if (!blob) {go.disabled=false;edNote("The image could not be prepared.");return;}
+    ed.blob=blob;
+    const rv=document.getElementById("img-review");
+    edStep("local");
+    rv.alt="Preview of the image to upload, "+cv.width+" by "+cv.height+" pixels";
+    rv.src=URL.createObjectURL(blob);
+    rv.onload=function(){URL.revokeObjectURL(this.src);};
+    edNote("This is exactly what will be uploaded: "+cv.width+"×"+cv.height+" "+blob.type.replace("image/","").toUpperCase()+", "+fmtBytes(blob.size)+". Nothing has been uploaded yet.");
+    go.focus();
+    return;
+  }
   go.disabled=true;
-  edNote("Preparing…");
-  const cv=edExport();
-  let blob=await canvasBlob(cv,"image/png");
-  if (blob && blob.size>IMG_PNG_MAX) blob=await canvasBlob(cv,"image/jpeg",0.85);
-  if (!blob) {go.disabled=false;edNote("The image could not be prepared.");return;}
+  edNote("Uploading…");
+  ed.abort=new AbortController();
   let res, out={};
   try {
-    res=await apiFetch("/api/images",{method:"POST",headers:{"Content-Type":blob.type},body:blob});
+    res=await apiFetch("/api/images",{method:"POST",headers:{"Content-Type":ed.blob.type},body:ed.blob,signal:ed.abort.signal});
     out=await res.json().catch(function(){return {};});
   } catch (err) {res=null;}
+  // A late answer for an editor that was closed or replaced is discarded, never shown (#315).
+  if (imgEd!==ed || ed.step!=="local") {if (res && res.ok && out.id) discardStaged(out.id);return;}
+  ed.abort=null;
   go.disabled=false;
-  if (!imgEd) return;
   if (!res || !res.ok) {edNote(out.error || "Upload failed. Nothing was sent.");return;}
-  imgEd.staged=out;
+  ed.staged=out;
+  showStored(out,"server");
+}
+function showStored(out,step){
   const full=out.variants.find(function(v){return v.name==="full";}), agent=out.variants.find(function(v){return v.name==="agent";});
+  edStep(step);
   const rv=document.getElementById("img-review");
-  rv.alt="Prepared image, "+full.w+" by "+full.h+" pixels";
+  rv.onload=null;
+  rv.alt="Stored image, "+full.w+" by "+full.h+" pixels";
   rv.src=imageURL(out.id,"full");
-  rv.hidden=false;
-  document.getElementById("img-canvas").hidden=true;
-  document.getElementById("img-tools").hidden=true;
-  document.getElementById("img-ed-title").textContent="Check the prepared image";
-  go.textContent="Attach to message";
-  document.getElementById("img-ed-cancel").textContent="Back to editing";
   edNote("This is the exact image the server stored: "+full.w+"×"+full.h+" "+full.mime.replace("image/","").toUpperCase()+", "+fmtBytes(full.size)+". Your AIs receive "+agent.w+"×"+agent.h+" "+agent.mime.replace("image/","").toUpperCase()+", "+fmtBytes(agent.size)+". Your AIs get nothing until you send the message.");
-  go.focus();
+  document.getElementById("img-ed-go").focus();
+}
+// Re-confirm an attached image after the conversation, addressee or guests changed (#314).
+function recheckAttach(){
+  if (!imgAttach || imgEd) return;
+  imgEd={seq:++edSeq,src:null,boxes:[],crop:null,hist:[],drag:null,topbar:0,staged:null,blob:null,abort:null,step:"recheck",opener:document.getElementById("cp-attach-check")};
+  document.getElementById("img-editor").showModal();
+  showStored(imgAttach.out,"recheck");
 }
 function discardStaged(id){if (id) apiFetch("/api/images/"+encodeURIComponent(id),{method:"DELETE"}).catch(function(){});}
 function attachStaged(){
   const s=imgEd.staged, full=s.variants.find(function(v){return v.name==="full";});
-  imgAttach={id:s.id,digests:["full","agent","thumb"].map(function(n){return s.variants.find(function(v){return v.name===n;}).sha256;}),dest:destKey(composeDest),w:full.w,h:full.h,mime:full.mime};
+  imgAttach={id:s.id,digests:["full","agent","thumb"].map(function(n){return s.variants.find(function(v){return v.name===n;}).sha256;}),audience:audienceKey(composeDest),w:full.w,h:full.h,mime:full.mime,out:s};
   imgEd.staged=null;
+  imgEd.opener=document.getElementById("msg-input");
   closeImageEditor();
   renderAttach();
-  document.getElementById("msg-input").focus();
 }
+function attachStale(){return !!imgAttach && imgAttach.audience!==audienceKey(composeDest);}
 function renderAttach(){
-  const row=document.getElementById("cp-attach");
+  const row=document.getElementById("cp-attach"), im=document.getElementById("cp-attach-img"), meta=document.getElementById("cp-attach-meta");
   row.hidden=!imgAttach;
-  if (!imgAttach) return;
-  const im=document.getElementById("cp-attach-img");
-  im.src=imageURL(imgAttach.id,"thumb");im.alt="Attached image";
-  document.getElementById("cp-attach-meta").textContent=imgAttach.mime.replace("image/","").toUpperCase()+" "+imgAttach.w+"×"+imgAttach.h+" · checked · "+destText(composeDest);
+  if (!imgAttach) {im.removeAttribute("src");delete im.dataset.id;meta.classList.remove("stale");return;}
+  if (im.dataset.id!==imgAttach.id) {im.src=imageURL(imgAttach.id,"thumb");im.dataset.id=imgAttach.id;}
+  im.alt="Attached image";
+  const stale=attachStale();
+  meta.textContent=stale ? "Where this goes or who can see the image changed after you checked it. Check it again before sending. Now: "+destText(composeDest)
+    : imgAttach.mime.replace("image/","").toUpperCase()+" "+imgAttach.w+"×"+imgAttach.h+" · checked · "+destText(composeDest);
+  meta.classList.toggle("stale",stale);
+  document.getElementById("cp-attach-check").hidden=!stale;
 }
 function removeAttach(){
   if (!imgAttach) return;
@@ -16865,14 +16921,17 @@ function removeAttach(){
 }
 function closeImageEditor(){
   const dlg=document.getElementById("img-editor");
-  if (dlg.open) dlg.close(); else edCleanup();
+  if (dlg.open) dlg.close();
+  edCleanup(); // now, not on the queued close event, which can arrive after the next editor opens
 }
 // Runs on every close, including a browser-forced Escape: a staged upload never outlives the editor.
 function edCleanup(){
   if (!imgEd) return;
   const back=imgEd.opener;
+  if (imgEd.abort) imgEd.abort.abort();
   if (imgEd.staged) discardStaged(imgEd.staged.id);
   imgEd=null;
+  const rv=document.getElementById("img-review");rv.onload=null;rv.removeAttribute("src");
   if (back && back.isConnected && !back.disabled) back.focus(); else document.getElementById("msg-input").focus();
 }
 function imageThumb(m){
@@ -16914,13 +16973,18 @@ function imagesAfterRender(){
   });
   panel.addEventListener("dragover",function(e){if (e.dataTransfer && Array.from(e.dataTransfer.types||[]).indexOf("Files")>=0) e.preventDefault();});
   panel.addEventListener("drop",function(e){
-    const f=Array.from((e.dataTransfer && e.dataTransfer.files) || []).find(imageAllowedType);
-    if (f) {e.preventDefault();openImageEditor(f);}
+    const files=Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+    if (!files.length) return;
+    e.preventDefault(); // never let the browser open a dropped file in place of the dashboard
+    const f=files.find(imageAllowedType);
+    if (f) openImageEditor(f); else toast("Use a PNG, JPEG or WebP image.");
   });
   document.getElementById("cp-attach-remove").onclick=removeAttach;
+  document.getElementById("cp-attach-check").onclick=recheckAttach;
+  document.addEventListener("change",function(e){if (imgAttach && e.target && e.target.classList && e.target.classList.contains("new-acl-chk")) renderAttach();});
   const cv=document.getElementById("img-canvas");
   cv.addEventListener("pointerdown",function(e){
-    if (!imgEd || imgEd.staged) return;
+    if (!imgEd || imgEd.step!=="edit") return;
     const p=edPoint(e);
     cv.setPointerCapture(e.pointerId);
     imgEd.drag={x0:p.x,y0:p.y,x1:p.x,y1:p.y};
@@ -16952,11 +17016,11 @@ function imagesAfterRender(){
   };
   document.getElementById("img-ed-go").onclick=edPrepare;
   document.getElementById("img-ed-cancel").onclick=function(){
-    if (imgEd && imgEd.staged) {
-      discardStaged(imgEd.staged.id);imgEd.staged=null;
-      document.getElementById("img-review").hidden=true;document.getElementById("img-canvas").hidden=false;document.getElementById("img-tools").hidden=false;
-      document.getElementById("img-ed-title").textContent="Prepare image";document.getElementById("img-ed-go").textContent="Prepare image";this.textContent="Cancel";
-      edNote();document.getElementById("img-mode-hide").focus();
+    if (imgEd && (imgEd.step==="local" || imgEd.step==="server")) {
+      if (imgEd.abort) {imgEd.abort.abort();imgEd.abort=null;}
+      if (imgEd.staged) {discardStaged(imgEd.staged.id);imgEd.staged=null;}
+      imgEd.blob=null;
+      edStep("edit");edDraw();document.getElementById("img-mode-hide").focus();
       return;
     }
     closeImageEditor();
@@ -16967,9 +17031,11 @@ function imagesAfterRender(){
     if (imgEd && imgEd.topbar) {imgEd.topbar=0;document.getElementById("img-topbar").textContent="Crop top bar";edNote();edDraw();return;}
     closeImageEditor();
   });
-  ed.addEventListener("close",edCleanup);
+  // A close the browser forces (Escape without a cancel event) still cleans up; a late close
+  // event from an earlier editor is ignored once the next one is open.
+  ed.addEventListener("close",function(){if (!ed.open) edCleanup();});
   ed.addEventListener("keydown",function(e){
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase()==="z" && imgEd && !imgEd.staged) {e.preventDefault();edUndo();}
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase()==="z" && imgEd && imgEd.step==="edit") {e.preventDefault();edUndo();}
   });
   const lb=document.getElementById("img-lightbox");
   document.getElementById("img-lb-close").onclick=function(){lb.close();};
@@ -16992,7 +17058,7 @@ async function sendMsg(e) {
   const topicBox = document.getElementById("topic-input");
   const txt = box.value.trim();
   if (!txt && !imgAttach) return;
-  if (imgAttach && imgAttach.dest !== destKey(d)) { toast("You changed where this goes after checking the image. Remove it and attach it again."); return; }
+  if (attachStale()) { renderAttach(); toast("Where this goes or who can see the image changed. Choose Check again first."); document.getElementById("cp-attach-check").focus(); return; }
   const att = imgAttach;
   const topic = topicBox.value.trim();
   const checkedACL = Array.from(document.querySelectorAll(".new-acl-chk:checked")).map(function(c) { return c.value; });
@@ -17579,7 +17645,7 @@ const (
 
 var (
 	imageConvertSem = make(chan struct{}, 1) // one decode/encode at a time, uploads and reads alike
-	imageReadSem    = make(chan struct{}, 4) // concurrent decrypts of stored renditions
+	imageReadSem    = make(chan struct{}, 2) // concurrent decrypts of stored renditions
 	errImageMissing = errors.New("image not found or not available to you")
 	errImageTooBig  = fmt.Errorf("image must be at most %d MiB", imageMaxInput>>20)
 )
@@ -17760,10 +17826,44 @@ func decodeUpload(raw []byte, declared string) (*image.RGBA, error) {
 	if rb.Dx() != cfg.Width || rb.Dy() != cfg.Height {
 		return nil, errors.New("image dimensions changed during decoding")
 	}
+	return flattenOpaque(src), nil
+}
+
+// flattenOpaque composites onto white. Decoded RGBA and NRGBA buffers are reused in place (an
+// opaque NRGBA pixel has the same bytes as an RGBA one), saving a second full-size buffer.
+func flattenOpaque(src image.Image) *image.RGBA {
+	switch s := src.(type) {
+	case *image.NRGBA:
+		if s.Rect.Min == (image.Point{}) {
+			p := s.Pix
+			for i := 0; i+3 < len(p); i += 4 {
+				if a := uint32(p[i+3]); a != 255 {
+					w := 255 * (255 - a)
+					p[i] = uint8((uint32(p[i])*a + w + 127) / 255)
+					p[i+1] = uint8((uint32(p[i+1])*a + w + 127) / 255)
+					p[i+2] = uint8((uint32(p[i+2])*a + w + 127) / 255)
+					p[i+3] = 255
+				}
+			}
+			return &image.RGBA{Pix: p, Stride: s.Stride, Rect: s.Rect}
+		}
+	case *image.RGBA:
+		if s.Rect.Min == (image.Point{}) {
+			p := s.Pix
+			for i := 0; i+3 < len(p); i += 4 {
+				if a := uint32(p[i+3]); a != 255 {
+					w := 255 - a
+					p[i], p[i+1], p[i+2], p[i+3] = uint8(uint32(p[i])+w), uint8(uint32(p[i+1])+w), uint8(uint32(p[i+2])+w), 255
+				}
+			}
+			return s
+		}
+	}
+	rb := src.Bounds()
 	dst := image.NewRGBA(image.Rect(0, 0, rb.Dx(), rb.Dy()))
 	draw.Draw(dst, dst.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
 	draw.Draw(dst, dst.Bounds(), src, rb.Min, draw.Over)
-	return dst, nil
+	return dst
 }
 
 // downscaleRGBA shrinks an opaque image so its long edge is at most side, averaging each
@@ -17804,15 +17904,31 @@ func downscaleRGBA(src *image.RGBA, side int) *image.RGBA {
 	return dst
 }
 
-func encodeRendition(img *image.RGBA, asPNG bool, quality int) ([]byte, string, error) {
-	var buf bytes.Buffer
+var errRenditionTooBig = errors.New("rendition exceeds its size limit")
+
+// cappedBuffer stops an encoder as soon as its output passes max, so an attempt that cannot fit
+// never grows a large buffer.
+type cappedBuffer struct {
+	bytes.Buffer
+	max int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if c.Len()+len(p) > c.max {
+		return 0, errRenditionTooBig
+	}
+	return c.Buffer.Write(p)
+}
+
+func encodeRendition(img *image.RGBA, asPNG bool, quality, limit int) ([]byte, string, error) {
+	buf := &cappedBuffer{max: limit}
 	if asPNG {
-		if err := (&png.Encoder{CompressionLevel: png.DefaultCompression}).Encode(&buf, img); err != nil {
+		if err := (&png.Encoder{CompressionLevel: png.DefaultCompression}).Encode(buf, img); err != nil {
 			return nil, "", err
 		}
 		return buf.Bytes(), "image/png", nil
 	}
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+	if err := jpeg.Encode(buf, img, &jpeg.Options{Quality: quality}); err != nil {
 		return nil, "", err
 	}
 	return buf.Bytes(), "image/jpeg", nil
@@ -17822,21 +17938,21 @@ func encodeRendition(img *image.RGBA, asPNG bool, quality int) ([]byte, string, 
 // PNG would exceed limit. An output that still does not fit is refused, never truncated.
 func fitRendition(img *image.RGBA, name string, preferPNG bool, limit int) (imageRendition, error) {
 	if preferPNG {
-		data, mime, err := encodeRendition(img, true, 0)
-		if err != nil {
-			return imageRendition{}, err
-		}
-		if len(data) <= limit {
+		data, mime, err := encodeRendition(img, true, 0, limit)
+		if err == nil {
 			return imageRendition{name, mime, img.Rect.Dx(), img.Rect.Dy(), data}, nil
+		}
+		if !errors.Is(err, errRenditionTooBig) {
+			return imageRendition{}, err
 		}
 	}
 	for _, q := range []int{90, 85, 75} {
-		data, mime, err := encodeRendition(img, false, q)
-		if err != nil {
-			return imageRendition{}, err
-		}
-		if len(data) <= limit {
+		data, mime, err := encodeRendition(img, false, q, limit)
+		if err == nil {
 			return imageRendition{name, mime, img.Rect.Dx(), img.Rect.Dy(), data}, nil
+		}
+		if !errors.Is(err, errRenditionTooBig) {
+			return imageRendition{}, err
 		}
 	}
 	return imageRendition{}, fmt.Errorf("the %s version of this image is too detailed to store; crop it or reduce its size", name)
@@ -17848,16 +17964,23 @@ func buildRenditions(raw []byte, declared string) ([]imageRendition, error) {
 	if err != nil {
 		return nil, err
 	}
-	asPNG := declared == "image/png"
+	return renditionsFrom(full, declared == "image/png")
+}
+
+// renditionsFrom keeps at most the full and agent pixel buffers alive: the thumbnail is made from
+// the agent image once the full one is encoded and released.
+func renditionsFrom(full *image.RGBA, asPNG bool) ([]imageRendition, error) {
 	f, err := fitRendition(full, "full", asPNG, imageMaxStored)
 	if err != nil {
 		return nil, err
 	}
-	a, err := fitRendition(downscaleRGBA(full, imageAgentSide), "agent", asPNG, imageAgentRawMax)
+	agent := downscaleRGBA(full, imageAgentSide)
+	full = nil
+	a, err := fitRendition(agent, "agent", asPNG, imageAgentRawMax)
 	if err != nil {
 		return nil, err
 	}
-	t, err := fitRendition(downscaleRGBA(full, imageThumbSide), "thumb", false, imageMaxStored)
+	t, err := fitRendition(downscaleRGBA(agent, imageThumbSide), "thumb", false, imageMaxStored)
 	if err != nil {
 		return nil, err
 	}
@@ -17876,12 +17999,9 @@ func imageGCM(cek []byte) (cipher.AEAD, error) {
 // server-made renditions and expires unless posted within imageStageTTL.
 // The body is read only after a converter slot is free, so parallel uploads never hold more than
 // one image's bytes and pixels at a time.
-func (b *Board) StageImage(ctx context.Context, cred *AgentCredential, body io.Reader, declared string) (*ImageRecord, error) {
+func (b *Board) StageImage(ctx context.Context, cred *AgentCredential, body io.Reader, length int64, declared string) (*ImageRecord, error) {
 	if cred == nil || cred.Role != "admin" {
 		return nil, errors.New("only the board owner can upload images")
-	}
-	if err := b.imageQuotaOK(); err != nil {
-		return nil, err
 	}
 	select {
 	case imageConvertSem <- struct{}{}:
@@ -17891,8 +18011,13 @@ func (b *Board) StageImage(ctx context.Context, cred *AgentCredential, body io.R
 		return nil, errors.New("image converter busy; try again shortly")
 	}
 	rends, err := func() ([]imageRendition, error) {
-		defer func() { <-imageConvertSem }()
+		// Owner uploads are rare and serialized: collecting this conversion's scratch buffers before
+		// the next one starts keeps the peak to one conversion instead of several awaiting GC.
+		defer func() { runtime.GC(); <-imageConvertSem }()
 		var buf bytes.Buffer
+		if length > 0 && length <= imageMaxInput {
+			buf.Grow(int(length) + bytes.MinRead) // one allocation instead of repeated doubling
+		}
 		if _, err := buf.ReadFrom(io.LimitReader(body, imageMaxInput+1)); err != nil {
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
@@ -17903,7 +18028,12 @@ func (b *Board) StageImage(ctx context.Context, cred *AgentCredential, body io.R
 		if buf.Len() > imageMaxInput {
 			return nil, errImageTooBig
 		}
-		return buildRenditions(buf.Bytes(), declared)
+		full, err := decodeUpload(buf.Bytes(), declared)
+		buf = bytes.Buffer{} // the encoded upload is not needed once decoded
+		if err != nil {
+			return nil, err
+		}
+		return renditionsFrom(full, declared == "image/png")
 	}()
 	if err != nil {
 		return nil, err
@@ -17960,19 +18090,30 @@ func (b *Board) StageImage(ctx context.Context, cred *AgentCredential, body io.R
 	rec.ExpiresAt = now.Add(imageStageTTL).Format(time.RFC3339)
 	var stale []ImageRecord
 	err = b.withLock(true, func() error {
+		if ctx.Err() != nil {
+			return errors.New("upload cancelled") // the editor was closed; keep nothing for it
+		}
 		imgs, err := b.loadImagesUnlocked()
 		if err != nil {
 			return err
 		}
 		imgs, stale = splitExpiredImages(imgs, now)
+		// Only the owner stages images, so a full staging area holds the owner's own abandoned
+		// drafts (#315): the oldest is dropped instead of blocking the next upload.
 		staged := 0
 		for _, x := range imgs {
 			if x.Status == "staged" {
 				staged++
 			}
 		}
-		if staged >= imageStagedMax {
-			return fmt.Errorf("%d images are already waiting for review; send or discard one first", staged)
+		for k := 0; staged >= imageStagedMax && k < len(imgs); {
+			if imgs[k].Status == "staged" {
+				stale = append(stale, imgs[k])
+				imgs = append(imgs[:k:k], imgs[k+1:]...)
+				staged--
+				continue
+			}
+			k++
 		}
 		rec.NumID = 1
 		if len(imgs) > 0 {
@@ -17986,26 +18127,6 @@ func (b *Board) StageImage(ctx context.Context, cred *AgentCredential, body io.R
 		return nil, err
 	}
 	return &rec, nil
-}
-
-func (b *Board) imageQuotaOK() error {
-	now := time.Now()
-	return b.withLock(false, func() error {
-		imgs, err := b.loadImagesUnlocked()
-		if err != nil {
-			return err
-		}
-		staged := 0
-		for _, x := range imgs {
-			if x.Status == "staged" && !x.stagedExpired(now) {
-				staged++
-			}
-		}
-		if staged >= imageStagedMax {
-			return fmt.Errorf("%d images are already waiting for review; send or discard one first", staged)
-		}
-		return nil
-	})
 }
 
 func splitExpiredImages(imgs []ImageRecord, now time.Time) (keep, stale []ImageRecord) {
@@ -18159,9 +18280,9 @@ func (b *Board) canReadImage(cred *AgentCredential, id, variant string) (ImageRe
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
-		// An owner image is part of the conversation it was posted in, so it follows conversation
-		// read access; this still rejects revoked, paused and expired sessions.
-		if err := b.checkUseUnlocked(cred, "", false, false, false); err != nil {
+		// Agents need the owner's "Read files" permission (blob_read) as well as access to the
+		// conversation, so the owner control and the file-reading tool keep one meaning (#314).
+		if err := b.checkUseUnlocked(cred, "blob_read", false, false, false); err != nil {
 			return err
 		}
 		imgs, err := b.loadImagesUnlocked()
@@ -18259,15 +18380,16 @@ func (b *Board) mcpImageResult(ctx context.Context, idVal any, cred *AgentCreden
 		return toolResult(idVal, "Image access denied: "+err.Error(), true)
 	}
 	caption := fmt.Sprintf("Image %s from message #%d in #%s conversation #%d: %dx%d %s, %d bytes.", rec.ID, rec.MessageID, rec.Room, rec.ThreadID, v.W, v.H, v.Mime, v.Size)
-	res := map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{
+	// The limit is per response (one image plus its caption and JSON-RPC framing). Base64 needs no
+	// JSON escaping, so the size is known without encoding the response twice.
+	if est := base64.StdEncoding.EncodedLen(len(pt)) + 6*len(caption) + 1024; est > imageMaxMCPJSON {
+		return toolResult(idVal, fmt.Sprintf("IMAGE_TOO_LARGE: image %s is %d bytes, which does not fit the %d MiB MCP response limit; nothing was sent.", rec.ID, v.Size, imageMaxMCPJSON>>20), true)
+	}
+	return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{
 		"content": []map[string]any{
 			{"type": "text", "text": caption},
 			{"type": "image", "mimeType": v.Mime, "data": base64.StdEncoding.EncodeToString(pt)},
 		},
 		"isError": false,
 	}}
-	if raw, err := json.Marshal(res); err != nil || len(raw) > imageMaxMCPJSON {
-		return toolResult(idVal, fmt.Sprintf("IMAGE_TOO_LARGE: image %s is %d bytes, which does not fit the %d MiB MCP response limit; nothing was sent.", rec.ID, v.Size, imageMaxMCPJSON>>20), true)
-	}
-	return res
 }

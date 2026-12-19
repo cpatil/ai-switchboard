@@ -16,7 +16,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -103,6 +111,26 @@ func (f *fixture) getImage(t *testing.T, actor, id, variant string) *httptest.Re
 	w := httptest.NewRecorder()
 	f.h.ServeHTTP(w, req)
 	return w
+}
+
+// grantRead gives an agent the owner's "Read files" permission (blob_read).
+func (f *fixture) grantRead(t *testing.T, name string) {
+	t.Helper()
+	id := f.cred(t, name).ID
+	if err := f.b.withLock(true, func() error {
+		list, err := f.b.loadAgentsUnlocked()
+		if err != nil {
+			return err
+		}
+		for i := range list {
+			if list[i].ID == id && list[i].Scopes != nil && !slices.Contains(list[i].Scopes, "blob_read") {
+				list[i].Scopes = append(list[i].Scopes, "blob_read")
+			}
+		}
+		return f.b.saveAgentsUnlocked(list)
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestImageUploadRejectsUnsafeInput(t *testing.T) {
@@ -241,11 +269,16 @@ func TestImageReadAuthorizationIsOneDecision(t *testing.T) {
 	if _, _, _, err := f.b.ReadImage(ctx, f.cred(t, "claude"), id, "agent"); err == nil {
 		t.Fatal("agent read staged via MCP path")
 	}
-	// Restricted conversation: claude may read, chatgpt may not.
-	m, err := f.postImage(t, 0, id, ds, []string{"claude"})
+	// Restricted conversation: claude may read once it also has "Read files"; chatgpt never.
+	m, err := f.postImage(t, 0, id, ds, []string{"claude", "chatgpt-2"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, _, _, err := f.b.ReadImage(ctx, f.cred(t, "claude"), id, "agent"); err == nil || !strings.Contains(err.Error(), "blob_read") {
+		t.Fatal("conversation access alone was enough", err)
+	}
+	f.grantRead(t, "claude")
+	f.grantRead(t, "chatgpt")
 	if _, _, _, err := f.b.ReadImage(ctx, f.cred(t, "claude"), id, "agent"); err != nil {
 		t.Fatal("allowed agent denied", err)
 	}
@@ -300,6 +333,7 @@ func TestImageMCPReturnsNativeImageBlock(t *testing.T) {
 	if _, err := f.postImage(t, 0, id, ds, nil); err != nil {
 		t.Fatal(err)
 	}
+	f.grantRead(t, "claude")
 	body := f.request(t, "claude", "POST", "/mcp", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"board_blob_read_file","arguments":{"blob_id":%q}}}`, id), 200)
 	if len(body) > imageMaxMCPJSON {
 		t.Fatal("response over the MCP cap", len(body))
@@ -349,14 +383,21 @@ func TestImageQuotas(t *testing.T) {
 		id, _ := stagedDigests(f.upload(t, "admin", "image/png", small(), 201))
 		ids = append(ids, id)
 	}
-	f.upload(t, "admin", "image/png", small(), 400)
-	if err := f.b.DiscardImage(f.admin, ids[0]); err != nil {
+	// A full staging area never locks the owner out (#315): the oldest abandoned draft goes.
+	newest, _ := stagedDigests(f.upload(t, "admin", "image/png", small(), 201))
+	if _, err := os.Stat(f.b.imageFile(ids[0], "agent")); !os.IsNotExist(err) {
+		t.Fatal("oldest draft kept", err)
+	}
+	if err := f.b.DiscardImage(f.admin, ids[0]); err == nil {
+		t.Fatal("evicted draft still listed")
+	}
+	if err := f.b.DiscardImage(f.admin, ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(f.b.imageFile(ids[0], "agent")); !os.IsNotExist(err) {
+	if _, err := os.Stat(f.b.imageFile(ids[1], "agent")); !os.IsNotExist(err) {
 		t.Fatal("discarded files kept", err)
 	}
-	for _, id := range ids[1:] {
+	for _, id := range append(ids[2:], newest) {
 		_ = f.b.DiscardImage(f.admin, id)
 	}
 	root := f.post(t, 0)
@@ -372,6 +413,18 @@ func TestImageQuotas(t *testing.T) {
 	}
 }
 
+func TestImageCancelledUploadKeepsNothing(t *testing.T) {
+	f := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := f.b.StageImage(ctx, f.admin, bytes.NewReader(pngBytes(t, solidImage(4, 4, color.White))), 0, "image/png"); err == nil {
+		t.Fatal("cancelled upload staged")
+	}
+	if left, _ := filepath.Glob(filepath.Join(f.b.localBlobsDir, "img_*")); len(left) != 0 {
+		t.Fatal("files left behind", left)
+	}
+}
+
 func TestImagePostOverHTTP(t *testing.T) {
 	f := setup(t)
 	id, ds := stagedDigests(f.upload(t, "admin", "image/png", pngBytes(t, solidImage(5, 5, color.Black)), 201))
@@ -382,4 +435,110 @@ func TestImagePostOverHTTP(t *testing.T) {
 	}
 	bad, _ := json.Marshal(map[string]any{"room": "general", "thread_id": 0, "recipient": "all", "content": "x", "image_id": id})
 	f.request(t, "admin", "POST", "/api/messages", string(bad), 400)
+}
+
+// processRSS reads resident memory: /proc on Linux, ps elsewhere.
+func processRSS() int64 {
+	if b, err := os.ReadFile("/proc/self/statm"); err == nil {
+		var size, res int64
+		if _, err := fmt.Sscan(string(b), &size, &res); err == nil {
+			return res * int64(os.Getpagesize())
+		}
+	}
+	out, err := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(os.Getpid())).Output()
+	if err != nil {
+		return 0
+	}
+	kb, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	return kb * 1024
+}
+
+// TestImageMemoryBudget measures RSS above an idle baseline while 8 clients upload and read
+// detailed images (#305 target: under 64 MiB). Opt-in: IMAGE_MEM=1 go test -run ImageMemory -v
+func TestImageMemoryBudget(t *testing.T) {
+	if os.Getenv("IMAGE_MEM") != "1" {
+		t.Skip("set IMAGE_MEM=1 to measure")
+	}
+	f := setup(t)
+	f.grantRead(t, "claude")
+	src := noiseImage(2048, 2048, 11)
+	for i := 1100 * src.Stride; i < len(src.Pix); i += 4 {
+		src.Pix[i], src.Pix[i+1], src.Pix[i+2], src.Pix[i+3] = 200, 210, 225, 255
+	}
+	var pb bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&pb, src); err != nil {
+		t.Fatal(err)
+	}
+	detailed := pb.Bytes()
+	src = nil
+	id, ds := stagedDigests(f.upload(t, "admin", "image/png", detailed, 201))
+	if _, err := f.postImage(t, 0, id, ds, nil); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	debug.FreeOSMemory()
+	time.Sleep(300 * time.Millisecond)
+	idle := processRSS()
+	var peak atomic.Int64
+	peak.Store(idle)
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if r := processRSS(); r > peak.Load() {
+				peak.Store(r)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	var wg sync.WaitGroup
+	var uploads, reads, fails atomic.Int64
+	for i := 0; i < 4; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 4; j++ {
+				req := httptest.NewRequest("POST", "https://example.org/b/"+f.b.boardID+"/api/images", bytes.NewReader(detailed))
+				req.Header.Set("Authorization", "Bearer "+f.keys["admin"])
+				req.Header.Set("Content-Type", "image/png")
+				w := httptest.NewRecorder()
+				f.h.ServeHTTP(w, req)
+				var out map[string]any
+				if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+					fails.Add(1)
+					continue
+				}
+				uploads.Add(1)
+				_ = f.b.DiscardImage(f.admin, out["id"].(string))
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				req := httptest.NewRequest("POST", "https://example.org/b/"+f.b.boardID+"/mcp", strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"board_blob_read_file","arguments":{"blob_id":%q}}}`, id)))
+				req.Header.Set("Authorization", "Bearer "+f.keys["claude"])
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				f.h.ServeHTTP(w, req)
+				g := f.getImage(t, "claude", id, "full")
+				if w.Code == 200 && strings.Contains(w.Body.String(), `"type":"image"`) && g.Code == 200 {
+					reads.Add(1)
+				} else {
+					fails.Add(1)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(stop)
+	delta := float64(peak.Load()-idle) / (1 << 20)
+	t.Logf("%s/%s upload %d bytes: idle RSS %.1f MiB, peak %.1f MiB, %.1f MiB above idle; uploads %d, reads %d, failures %d",
+		runtime.GOOS, runtime.GOARCH, len(detailed), float64(idle)/(1<<20), float64(peak.Load())/(1<<20), delta, uploads.Load(), reads.Load(), fails.Load())
+	if delta >= 64 || fails.Load() != 0 {
+		t.Fatalf("over budget or failures")
+	}
 }
