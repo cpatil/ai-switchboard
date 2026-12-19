@@ -7262,6 +7262,37 @@ func (b *Board) credStillValid(cred *AgentCredential) bool {
 
 // eventVisibleTo applies the same room/thread/role rules as the read APIs to a single SSE event.
 // Unknown and quarantine events are admin-only (fail closed for future event types).
+// Event-stream replay limits: posts read per room page, and posts sent before a stream that is
+// further behind ends with replay_incomplete and resumes on reconnect.
+const (
+	eventReplayPage   = 200
+	eventReplayBudget = 1000
+)
+
+// eventReplayBounds returns the newest message ID on the board and, when tid > 0, the rooms
+// holding a thread with that ID.
+func (b *Board) eventReplayBounds(tid int) (hw int, rooms []string, err error) {
+	err = b.withLock(false, func() error {
+		ix, iErr := b.indexUnlocked()
+		if iErr != nil {
+			return iErr
+		}
+		for _, ri := range ix.rooms {
+			hw = max(hw, ri.LastID)
+		}
+		if tid > 0 {
+			for k := range ix.threads {
+				if k.id == tid {
+					rooms = append(rooms, k.room)
+				}
+			}
+			sort.Strings(rooms)
+		}
+		return nil
+	})
+	return hw, rooms, err
+}
+
 func (b *Board) eventVisibleTo(cred *AgentCredential, ev SSEEvent) bool {
 	if !b.credStillValid(cred) {
 		return false
@@ -9905,16 +9936,33 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			_, _ = w.Write([]byte(": connected\n\n"))
 			// Replay after subscribing, so nothing that lands meanwhile is missed; live duplicates are
 			// skipped via lastSent. Replay goes through ReadForAgent, so it is ACL-checked like a read.
-			// With no room filter the live stream covers every visible room, so the replay does too:
-			// each room is read from the cursor and the posts are sent in message-ID order.
+			// With no room filter the live stream covers every visible room, so the replay does too.
+			// The replay is one merge of the per-room reads in message-ID order, bounded by the newest
+			// ID on the board when it starts (hw). Posts above hw arrive on the live channel, which
+			// was subscribed first; posts at or below hw are in the replay, so lastSent = hw drops
+			// their live copies without hiding a post from a room read earlier. If the budget runs
+			// out, the stream ends at a gap-free prefix with replay_incomplete instead of going live,
+			// so a client resuming from the last ID it received loses nothing.
 			if resume > 0 {
 				fail := func(err error) {
 					eraw, _ := json.Marshal(map[string]string{"error": err.Error()})
 					_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", eraw)
 					flusher.Flush()
 				}
+				hw, threadRooms, bErr := b.eventReplayBounds(fThread)
+				if bErr != nil {
+					fail(bErr)
+					return
+				}
 				rooms := []string{fRoom}
-				if fRoom == "" {
+				switch {
+				case fRoom != "":
+				case fThread > 0:
+					rooms = threadRooms // the rooms that hold this thread; an unknown thread fails below
+					if len(rooms) == 0 {
+						rooms = []string{"general"}
+					}
+				default:
 					infos, lErr := b.ListRooms(cred)
 					if lErr != nil {
 						fail(lErr)
@@ -9925,29 +9973,63 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 						rooms = append(rooms, ri.Room)
 					}
 				}
-				var replay []Message
-				for _, rRoom := range rooms {
-					cursor := resume
-					for page := 0; page < 5; page++ {
-						msgs, _, rErr := b.ReadForAgent(cred, rRoom, fThread, 200, cursor)
-						if rErr != nil {
-							if fRoom == "" && fThread > 0 {
-								break // the filtered thread lives in another room
-							}
-							fail(rErr)
+				type replaySource struct {
+					room   string
+					buf    []Message
+					cursor int
+					done   bool
+				}
+				srcs := make([]*replaySource, 0, len(rooms))
+				for _, r := range rooms {
+					srcs = append(srcs, &replaySource{room: r, cursor: resume})
+				}
+				fill := func(src *replaySource) error {
+					if src.done || len(src.buf) > 0 {
+						return nil
+					}
+					msgs, _, rErr := b.ReadForAgent(cred, src.room, fThread, eventReplayPage, src.cursor)
+					if rErr != nil {
+						return rErr
+					}
+					for _, m := range msgs {
+						if m.ID <= hw {
+							src.buf = append(src.buf, m)
+						}
+					}
+					if len(msgs) < eventReplayPage || len(src.buf) < len(msgs) {
+						src.done = true // read to the end of the room, or past hw
+					}
+					if len(msgs) > 0 {
+						src.cursor = msgs[len(msgs)-1].ID
+					}
+					return nil
+				}
+				for sent := 0; ; sent++ {
+					var next *replaySource
+					for _, src := range srcs {
+						if fErr := fill(src); fErr != nil {
+							fail(fErr)
 							return
 						}
-						replay = append(replay, msgs...)
-						if len(msgs) < 200 {
-							break
+						if len(src.buf) > 0 && (next == nil || src.buf[0].ID < next.buf[0].ID) {
+							next = src
 						}
-						cursor = msgs[len(msgs)-1].ID
 					}
-				}
-				sort.Slice(replay, func(i, j int) bool { return replay[i].ID < replay[j].ID })
-				for i := range replay {
-					m := replay[i]
+					if next == nil {
+						break // every room replayed up to hw
+					}
+					if sent == eventReplayBudget {
+						raw, _ := json.Marshal(map[string]any{"type": "replay_incomplete", "next_since_id": lastSent})
+						_, _ = fmt.Fprintf(w, "retry: 1000\nevent: replay_incomplete\ndata: %s\n\n", raw)
+						flusher.Flush()
+						return
+					}
+					m := next.buf[0]
+					next.buf = next.buf[1:]
 					send(SSEEvent{Type: "message", Message: &m, Room: m.Room})
+				}
+				if lastSent < hw {
+					lastSent = hw
 				}
 				if lastSent < resume {
 					lastSent = resume
