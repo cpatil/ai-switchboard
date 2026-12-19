@@ -77,7 +77,12 @@ func withTextChunk(p []byte, text string) []byte {
 
 func (f *fixture) upload(t *testing.T, actor, mime string, body []byte, status int) map[string]any {
 	t.Helper()
-	req := httptest.NewRequest("POST", "https://example.org/b/"+f.b.boardID+"/api/images", bytes.NewReader(body))
+	return f.uploadTo(t, "/api/images", actor, mime, body, status)
+}
+
+func (f *fixture) uploadTo(t *testing.T, path, actor, mime string, body []byte, status int) map[string]any {
+	t.Helper()
+	req := httptest.NewRequest("POST", "https://example.org/b/"+f.b.boardID+path, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+f.keys[actor])
 	req.Header.Set("Content-Type", mime)
 	w := httptest.NewRecorder()
@@ -383,8 +388,15 @@ func TestImageQuotas(t *testing.T) {
 		id, _ := stagedDigests(f.upload(t, "admin", "image/png", small(), 201))
 		ids = append(ids, id)
 	}
-	// A full staging area never locks the owner out (#315): the oldest abandoned draft goes.
-	newest, _ := stagedDigests(f.upload(t, "admin", "image/png", small(), 201))
+	// A full staging area asks first (#317): 409 with drafts_full, nothing dropped, until the owner
+	// chooses replace=oldest, which drops only the oldest draft.
+	if out := f.upload(t, "admin", "image/png", small(), 409); out["drafts_full"] != true {
+		t.Fatal("no drafts_full flag", out)
+	}
+	if _, err := os.Stat(f.b.imageFile(ids[0], "agent")); err != nil {
+		t.Fatal("draft dropped without the owner choosing", err)
+	}
+	newest, _ := stagedDigests(f.uploadTo(t, "/api/images?replace=oldest", "admin", "image/png", small(), 201))
 	if _, err := os.Stat(f.b.imageFile(ids[0], "agent")); !os.IsNotExist(err) {
 		t.Fatal("oldest draft kept", err)
 	}
@@ -417,7 +429,7 @@ func TestImageCancelledUploadKeepsNothing(t *testing.T) {
 	f := setup(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := f.b.StageImage(ctx, f.admin, bytes.NewReader(pngBytes(t, solidImage(4, 4, color.White))), 0, "image/png"); err == nil {
+	if _, err := f.b.StageImage(ctx, f.admin, bytes.NewReader(pngBytes(t, solidImage(4, 4, color.White))), 0, "image/png", false); err == nil {
 		t.Fatal("cancelled upload staged")
 	}
 	if left, _ := filepath.Glob(filepath.Join(f.b.localBlobsDir, "img_*")); len(left) != 0 {
@@ -502,7 +514,7 @@ func TestImageMemoryBudget(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 4; j++ {
-				req := httptest.NewRequest("POST", "https://example.org/b/"+f.b.boardID+"/api/images", bytes.NewReader(detailed))
+				req := httptest.NewRequest("POST", "https://example.org/b/"+f.b.boardID+"/api/images?replace=oldest", bytes.NewReader(detailed))
 				req.Header.Set("Authorization", "Bearer "+f.keys["admin"])
 				req.Header.Set("Content-Type", "image/png")
 				w := httptest.NewRecorder()

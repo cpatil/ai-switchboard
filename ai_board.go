@@ -10136,13 +10136,16 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			switch {
 			case r.Method == http.MethodPost && subPath == "/api/images":
 				declared, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";")
-				rec, err := b.StageImage(r.Context(), cred, r.Body, r.ContentLength, strings.TrimSpace(strings.ToLower(declared)))
+				rec, err := b.StageImage(r.Context(), cred, r.Body, r.ContentLength, strings.TrimSpace(strings.ToLower(declared)), r.URL.Query().Get("replace") == "oldest")
 				if err != nil {
 					status := http.StatusBadRequest
 					if cred == nil || cred.Role != "admin" {
 						status = http.StatusForbidden
 					} else if errors.Is(err, errImageTooBig) {
 						status = http.StatusRequestEntityTooLarge
+					} else if errors.Is(err, errImageDraftsFull) {
+						writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": err.Error(), "drafts_full": true})
+						return
 					}
 					writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
 					return
@@ -16757,10 +16760,13 @@ async function openImageEditor(file){
 // stored copy) before attaching. recheck re-confirms an attached image whose audience changed.
 function edStep(step){
   imgEd.step=step;
-  const editing=step==="edit", go=document.getElementById("img-ed-go"), rv=document.getElementById("img-review");
-  document.getElementById("img-canvas").hidden=!editing;
-  rv.hidden=editing;
-  if (editing) {rv.removeAttribute("src");rv.alt="";}
+  const editing=step==="edit", onCanvas=editing || step==="local", go=document.getElementById("img-ed-go"), rv=document.getElementById("img-review");
+  const cv=document.getElementById("img-canvas");
+  cv.hidden=!onCanvas;
+  rv.hidden=onCanvas;
+  if (onCanvas) {rv.removeAttribute("src");rv.alt="";}
+  if (editing && imgEd.src && (cv.width!==imgEd.src.width || cv.height!==imgEd.src.height)) {cv.width=imgEd.src.width;cv.height=imgEd.src.height;}
+  cv.setAttribute("aria-label",editing ? "Image editor. Drag to cover or crop." : "Preview of the image to upload");
   document.getElementById("img-tools").hidden=!editing;
   document.getElementById("img-ed-title").textContent={edit:"Prepare image",local:"Preview before upload",server:"Check the stored image",recheck:"Check who can see this image"}[step];
   go.textContent={edit:"Preview",local:"Upload and check",server:"Attach to message",recheck:"Keep this image"}[step];
@@ -16772,8 +16778,9 @@ function edStep(step){
 function edRect(){return imgEd.crop || {x:0,y:0,w:imgEd.src.width,h:imgEd.src.height};}
 function edOutSize(){const c=edRect(), s=Math.min(1,IMG_SIDE/Math.max(c.w,c.h));return {w:Math.max(1,Math.round(c.w*s)),h:Math.max(1,Math.round(c.h*s))};}
 function edNote(msg){
-  const o=edOutSize();
-  document.getElementById("img-ed-note").textContent=msg || ("Drag over anything private to cover it with a solid box. Solid boxes cannot be reversed; blur can. Uploads "+o.w+"×"+o.h+" with location and other hidden data removed. Your original file is not uploaded.");
+  if (msg) {document.getElementById("img-ed-note").textContent=msg;return;}
+  const o=edOutSize(); // edit step only: needs the source image
+  document.getElementById("img-ed-note").textContent=("Drag over anything private to cover it with a solid box. Solid boxes cannot be reversed; blur can. Uploads "+o.w+"×"+o.h+" with location and other hidden data removed. Your original file is not uploaded.");
 }
 function setEdMode(m){
   imgEd.mode=m;
@@ -16848,13 +16855,22 @@ async function edPrepare(){
     if (blob && blob.size>IMG_PNG_MAX) blob=await canvasBlob(cv,"image/jpeg",0.85);
     if (imgEd!==ed) return;
     if (!blob) {go.disabled=false;edNote("The image could not be prepared.");return;}
+    // Decode the exact bytes that will be uploaded and paint them on the canvas: a canvas needs no
+    // image-src exception in the dashboard's content policy (#317). Upload is offered only after
+    // the preview has been drawn.
+    let bmp=null;
+    try {bmp=await createImageBitmap(blob);} catch (err) {bmp=null;}
+    if (imgEd!==ed) {if (bmp && bmp.close) bmp.close();return;}
+    if (!bmp) {go.disabled=false;edNote("The preview could not be shown, so nothing was uploaded.");return;}
     ed.blob=blob;
-    const rv=document.getElementById("img-review");
     edStep("local");
-    rv.alt="Preview of the image to upload, "+cv.width+" by "+cv.height+" pixels";
-    rv.src=URL.createObjectURL(blob);
-    rv.onload=function(){URL.revokeObjectURL(this.src);};
-    edNote("This is exactly what will be uploaded: "+cv.width+"×"+cv.height+" "+blob.type.replace("image/","").toUpperCase()+", "+fmtBytes(blob.size)+". Nothing has been uploaded yet.");
+    go.disabled=true;
+    const pv=document.getElementById("img-canvas");
+    pv.width=bmp.width;pv.height=bmp.height;
+    pv.getContext("2d").drawImage(bmp,0,0);
+    if (bmp.close) bmp.close();
+    go.disabled=false;
+    edNote("This is exactly what will be uploaded: "+pv.width+"×"+pv.height+" "+blob.type.replace("image/","").toUpperCase()+", "+fmtBytes(blob.size)+". Nothing has been uploaded yet.");
     go.focus();
     return;
   }
@@ -16863,13 +16879,21 @@ async function edPrepare(){
   ed.abort=new AbortController();
   let res, out={};
   try {
-    res=await apiFetch("/api/images",{method:"POST",headers:{"Content-Type":ed.blob.type},body:ed.blob,signal:ed.abort.signal});
+    res=await apiFetch("/api/images"+(ed.replaceOldest ? "?replace=oldest" : ""),{method:"POST",headers:{"Content-Type":ed.blob.type},body:ed.blob,signal:ed.abort.signal});
     out=await res.json().catch(function(){return {};});
   } catch (err) {res=null;}
   // A late answer for an editor that was closed or replaced is discarded, never shown (#315).
   if (imgEd!==ed || ed.step!=="local") {if (res && res.ok && out.id) discardStaged(out.id);return;}
   ed.abort=null;
   go.disabled=false;
+  if (res && res.status===409 && out.drafts_full) {
+    // Another tab may still be using those drafts: the owner decides (#317).
+    ed.replaceOldest=true;
+    go.textContent="Discard oldest and upload";
+    edNote(out.error+". They may be open in another tab. Choose Discard oldest and upload to make room, or go back and send or remove one there.");
+    go.focus();
+    return;
+  }
   if (!res || !res.ok) {edNote(out.error || "Upload failed. Nothing was sent.");return;}
   ed.staged=out;
   showStored(out,"server");
@@ -17019,7 +17043,7 @@ function imagesAfterRender(){
     if (imgEd && (imgEd.step==="local" || imgEd.step==="server")) {
       if (imgEd.abort) {imgEd.abort.abort();imgEd.abort=null;}
       if (imgEd.staged) {discardStaged(imgEd.staged.id);imgEd.staged=null;}
-      imgEd.blob=null;
+      imgEd.blob=null;imgEd.replaceOldest=false;
       edStep("edit");edDraw();document.getElementById("img-mode-hide").focus();
       return;
     }
@@ -17999,9 +18023,34 @@ func imageGCM(cek []byte) (cipher.AEAD, error) {
 // server-made renditions and expires unless posted within imageStageTTL.
 // The body is read only after a converter slot is free, so parallel uploads never hold more than
 // one image's bytes and pixels at a time.
-func (b *Board) StageImage(ctx context.Context, cred *AgentCredential, body io.Reader, length int64, declared string) (*ImageRecord, error) {
+// errImageDraftsFull: the staging area is full. The owner chooses whether to drop the oldest
+// unsent draft (replaceOldest), since that draft may be open in another tab (#317).
+var errImageDraftsFull = fmt.Errorf("%d images are already waiting to be sent", imageStagedMax)
+
+func (b *Board) stagedCount(now time.Time) (int, error) {
+	n := 0
+	err := b.withLock(false, func() error {
+		imgs, err := b.loadImagesUnlocked()
+		for _, x := range imgs {
+			if x.Status == "staged" && !x.stagedExpired(now) {
+				n++
+			}
+		}
+		return err
+	})
+	return n, err
+}
+
+func (b *Board) StageImage(ctx context.Context, cred *AgentCredential, body io.Reader, length int64, declared string, replaceOldest bool) (*ImageRecord, error) {
 	if cred == nil || cred.Role != "admin" {
 		return nil, errors.New("only the board owner can upload images")
+	}
+	if !replaceOldest {
+		if n, err := b.stagedCount(time.Now()); err != nil {
+			return nil, err
+		} else if n >= imageStagedMax {
+			return nil, errImageDraftsFull
+		}
 	}
 	select {
 	case imageConvertSem <- struct{}{}:
@@ -18098,13 +18147,16 @@ func (b *Board) StageImage(ctx context.Context, cred *AgentCredential, body io.R
 			return err
 		}
 		imgs, stale = splitExpiredImages(imgs, now)
-		// Only the owner stages images, so a full staging area holds the owner's own abandoned
-		// drafts (#315): the oldest is dropped instead of blocking the next upload.
+		// Only the owner stages images, so a full staging area holds the owner's own drafts. The
+		// oldest is dropped only when the owner chose that (#315, #317).
 		staged := 0
 		for _, x := range imgs {
 			if x.Status == "staged" {
 				staged++
 			}
+		}
+		if staged >= imageStagedMax && !replaceOldest {
+			return errImageDraftsFull
 		}
 		for k := 0; staged >= imageStagedMax && k < len(imgs); {
 			if imgs[k].Status == "staged" {
