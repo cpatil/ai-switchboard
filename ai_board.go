@@ -12406,7 +12406,15 @@ const UX412=(function(){
     if (/^(?:[-*•]\s*)?(?:owner|you)\b/i.test(rest)) out.push("owner");
     return out.filter(function(h,i,a){return h!==author && a.indexOf(h)===i;});
   }
-  function cites(text,id){return new RegExp("(?:^|[^\\w#:])(?:#|msg:)"+id+"(?!\\d)").test(String(text||""));}
+  // A message citation is #N or msg:N. Conversation references ("Conversation #10", "Thread #10",
+  // conv:10) and links name something else, so they are removed first.
+  function citable(text){
+    return String(text||"")
+      .replace(/\[[^\]]*\]\([^)]*\)/g," ")
+      .replace(/\b(?:https?|ftp):\/\/\S+/gi," ")
+      .replace(/\b(?:conversation|conv|thread)\s*(?::|#|\s)\s*#?\d+/gi," ");
+  }
+  function cites(text,id){return new RegExp("(?:^|[^\\w#:])(?:#|msg:)"+id+"(?!\\d)").test(citable(text));}
   // Statements of plain text (quotes and code removed), split at line ends and sentence ends.
   function statements(text){
     const out=[];
@@ -12557,6 +12565,8 @@ function readingTop() {return document.querySelector("header").getBoundingClient
 // Its text, title, guests, label, due time and resolution target travel with it, and only the
 // owner's own actions change it: live events, previews and room switches never redirect it.
 let composeDest=null, lastConv=null, goneKey="", destSeq=0, recipientGone=false;
+// Whether a conversation still exists does not depend on who the draft is addressed to.
+function convKey(d) {return API_PREFIX+"|"+d.room+"|"+d.tid;}
 // Guests the draft asked for who are no longer offered. Kept in the draft and block Send
 // until the owner changes the guest choice; never silently widened to everyone.
 let guestsGone=[];
@@ -12615,7 +12625,7 @@ function setDestination(d) {
     drafts.forEach(function(f,k){if (k.startsWith(pre) && (!best || f.at>best.at)) best={at:f.at,to:k.slice(pre.length)};});
     d=Object.assign({},d,{recipient:best ? best.to : "all"});
   }
-  composeDest=d;replyThreadId=d ? d.tid : 0;goneKey="";
+  composeDest=d;replyThreadId=d ? d.tid : 0;if (!d || convKey(d)!==goneKey) goneKey="";
   writeFields(d ? drafts.get(destKey(d)) : null);
   syncRecipient();
   renderDestination();
@@ -12625,6 +12635,7 @@ function setDestination(d) {
 // its own draft here, which then opens while this one is kept under its old recipient.
 cpRecipient.addEventListener("change",function(){
   if (!composeDest || !cpRecipient.value) return;
+  if (cpRecipient.value===composeDest.recipient && !recipientGone) {renderDestination();return;}
   const target=Object.assign({},composeDest,{recipient:cpRecipient.value}), existing=drafts.get(destKey(target));
   if (hasContent(existing)) {
     stashDraft();
@@ -12643,8 +12654,11 @@ cpRecipient.addEventListener("change",function(){
 function setRecipient(handle) {
   if (!composeDest || composePanel.hidden) openComposer();
   if (!composeDest) return;
-  cpRecipient.value=handle;
-  cpRecipient.dispatchEvent(new Event("change"));
+  if (handle!==composeDest.recipient || recipientGone) {
+    cpRecipient.value=handle;
+    cpRecipient.dispatchEvent(new Event("change"));
+  }
+  cpMsg.focus();
 }
 // Changing the guests is the owner's new choice: the missing guests are dropped from the draft.
 document.getElementById("new-thread-acl-pills").addEventListener("change",function(){guestsGone=[];renderDestination();stashDraft();});
@@ -12667,7 +12681,7 @@ function renderDestination() {
     : "New conversation in #"+d.room+" → "+to+(guests.length ? " · only "+guests.join(", ") : "");
   topicRow.style.display=d.tid ? "none" : "flex";
   if (!d.tid) document.getElementById("cp-more").open=true;
-  const lost=goneKey===destKey(d), guestLost=!d.tid && guestsGone.length>0;
+  const lost=goneKey===convKey(d), guestLost=!d.tid && guestsGone.length>0;
   gone.textContent=lost ? "This conversation is no longer available. Choose another."
     : recipientGone ? to+" is not available here. Choose who receives this message."
     : guestLost ? guestsGone.map(function(h){return "@"+h;}).join(", ")+(guestsGone.length>1 ? " are" : " is")+" no longer available. Choose the guests again." : "";
@@ -12703,11 +12717,11 @@ async function checkDestination() {
   try {
     const r=await apiFetch("/api/messages?room="+encodeURIComponent(d.room)+"&thread_id="+d.tid+"&limit=1");
     if (seq!==destSeq || d!==composeDest) return;
-    if (r.status===404 || r.status===403) {goneKey=destKey(d);renderDestination();}
+    if (r.status===404 || r.status===403) {goneKey=convKey(d);renderDestination();}
   } catch (e) {}
 }
 function destinationGone(room,tid) {
-  if (composeDest && composeDest.room===room && composeDest.tid===tid) {goneKey=destKey(composeDest);renderDestination();}
+  if (composeDest && composeDest.room===room && composeDest.tid===tid) {goneKey=convKey(composeDest);renderDestination();}
 }
 function sameConversation(a,b) {return !!a && !!b && a.room===b.room && a.tid===b.tid;}
 function openComposer(d) {
@@ -12955,8 +12969,11 @@ function captureSource(trigger) {
     tid:box ? Number(box.id.replace("conversation-","")) : 0,
     offset:at ? at.getBoundingClientRect().top-readingTop() : 0,
     chip:chip,chipIndex:chips.filter(function(c){return c.textContent===chip;}).indexOf(trigger),
+    chipOffset:inFeed ? trigger.getBoundingClientRect().top-readingTop() : null,
     opened:Array.from(expandedMsgs)};
 }
+// Wait until the browser has laid out the last redraw.
+function afterLayout() {return new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(r);});});}
 async function jumpWithBack(ref,trigger) {
   // From a preview: the source saved when its first layer opened, still valid after redraws.
   const src=(peekStack.layers[0] && peekStack.layers[0].src) || captureSource(trigger);
@@ -12990,7 +13007,12 @@ backPill.onclick=async function() {
   }
   if (!el) return;
   scrollBy(0,el.getBoundingClientRect().top-readingTop()-b.offset);
-  (locateSource(b)||el).focus({preventScroll:true});
+  // The row's contents can change while the preview was open (a newer message arrives, so the
+  // row folds differently): put the chip itself back where it was once layout settles.
+  await afterLayout();
+  const chip=locateSource(b);
+  if (chip && chip!==el && b.chipOffset!==null && b.chipOffset!==undefined) scrollBy(0,chip.getBoundingClientRect().top-readingTop()-b.chipOffset);
+  (chip||el).focus({preventScroll:true});
 };
 
 // Keys: Escape closes one preview layer, then the composer; r opens the composer.
@@ -13045,7 +13067,7 @@ function afterRedraw(freshIds) {
   if (!composePanel.hidden && !composeDest) fillPicker();
   // A conversation removed elsewhere while a reply is open: confirm with the server, keep the text.
   if (!composePanel.hidden && composeDest && composeDest.tid && composeDest.room===currentRoom &&
-      !document.getElementById("conversation-"+composeDest.tid) && goneKey!==destKey(composeDest)) checkDestination();
+      !document.getElementById("conversation-"+composeDest.tid) && goneKey!==convKey(composeDest)) checkDestination();
   const a=anchorRows;
   anchorRows=null;
   if (a) {
@@ -13871,6 +13893,9 @@ async function openReference(kind, n) {
       const room=innerHeight-readingTop();
       const tr=target.getBoundingClientRect();
       scrollBy(0,tr.height>room*0.8 ? tr.top-readingTop()-12 : tr.top-readingTop()-(room-tr.height)/2);
+      // Keyboard users land on the target, not on the page body.
+      if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex","-1");
+      target.focus({preventScroll:true});
       target.classList.add("ref-focus");
       setTimeout(function(){target.classList.remove("ref-focus");},1900);
     } else unavailable();
@@ -15872,7 +15897,7 @@ async function sendMsg(e) {
   e.preventDefault();
   const d = composeDest;
   if (!d) { toast("Choose where this message goes."); return; }
-  if (goneKey === destKey(d) || recipientGone || (!d.tid && guestsGone.length)) return;
+  if (goneKey === convKey(d) || recipientGone || (!d.tid && guestsGone.length)) return;
   if (cpRecipient.value !== d.recipient) { renderDestination(); toast("Choose who receives this message."); return; }
   const box = document.getElementById("msg-input");
   const topicBox = document.getElementById("topic-input");
@@ -15912,7 +15937,7 @@ async function sendMsg(e) {
   if (!res || !res.ok) {
     const fail = res ? await res.json().catch(function(){return {};}) : {};
     if (fail.code === "THREAD_NOT_FOUND") {
-      goneKey = destKey(d);
+      goneKey = convKey(d);
       renderDestination();
       toast("Conversation #" + d.tid + " no longer exists. Your draft is kept. Choose another conversation.");
     } else toast(fail.error || "Message was not sent. Your draft is kept.");
