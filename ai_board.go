@@ -12415,7 +12415,16 @@ const UX412=(function(){
     });
     return out;
   }
-  function isVerdict(s){return VERDICT.test(s) && !/\?$/.test(s);}
+  // A verdict word counts unless a negation sits just before it ("not done", "isn't agreed yet",
+  // "no sign-off"). One un-negated verdict is enough: "No CHANGE needed, SIGN-OFF on #10."
+  const NEGATED=/(?:\b(?:not|never|no|cannot|without|yet\s+to)|n['\u2019]t)\s+(?:[\w-]+\s+){0,2}$/i;
+  function isVerdict(s){
+    if (/\?$/.test(s)) return false;
+    const re=new RegExp(VERDICT.source,"gi");
+    let m;
+    while ((m=re.exec(s))!==null) if (!NEGATED.test(s.slice(0,m.index))) return true;
+    return false;
+  }
   // Any statement with a verdict that is not a question.
   function verdict(text){return statements(text).some(isVerdict);}
   // A verdict answers request #id only when both sit in the same non-question statement.
@@ -12548,6 +12557,9 @@ function readingTop() {return document.querySelector("header").getBoundingClient
 // Its text, title, guests, label, due time and resolution target travel with it, and only the
 // owner's own actions change it: live events, previews and room switches never redirect it.
 let composeDest=null, lastConv=null, goneKey="", destSeq=0, recipientGone=false;
+// Guests the draft asked for who are no longer offered. Kept in the draft and block Send
+// until the owner changes the guest choice; never silently widened to everyone.
+let guestsGone=[];
 const drafts=new Map();
 try { JSON.parse(sessionStorage.getItem("ab_drafts_412")||"[]").forEach(function(r){
   if (Array.isArray(r) && typeof r[0]==="string" && r[1] && typeof r[1].text==="string") drafts.set(r[0],r[1]);
@@ -12564,7 +12576,7 @@ function checkedGuests() {
 function readFields() {
   const ref=document.getElementById("resolution-ref");
   return {text:cpMsg.value,topic:cpTopic.value,flag:cpFlag.value,due:cpDeadline.value,
-    res:ref.hidden ? "" : (ref.dataset.id||""),guests:checkedGuests(),at:Date.now()};
+    res:ref.hidden ? "" : (ref.dataset.id||""),guests:checkedGuests().concat(guestsGone).sort(),at:Date.now()};
 }
 function hasContent(f) {return !!f && !!(f.text.trim() || (f.topic||"").trim() || f.flag || f.res || (f.guests||[]).length);}
 function writeFields(f) {
@@ -12579,7 +12591,8 @@ function writeFields(f) {
     ref.hidden=false;ref.dataset.id=f.res;ref.textContent="Resolves #"+f.res;
   }
   const guests=new Set(f ? f.guests||[] : []);
-  document.querySelectorAll(".new-acl-chk").forEach(function(c){c.checked=guests.has(c.value);});
+  document.querySelectorAll(".new-acl-chk").forEach(function(c){c.checked=guests.has(c.value);guests.delete(c.value);});
+  guestsGone=Array.from(guests).sort();
 }
 function stashDraft() {
   if (!composeDest) return;
@@ -12633,7 +12646,8 @@ function setRecipient(handle) {
   cpRecipient.value=handle;
   cpRecipient.dispatchEvent(new Event("change"));
 }
-document.getElementById("new-thread-acl-pills").addEventListener("change",renderDestination);
+// Changing the guests is the owner's new choice: the missing guests are dropped from the draft.
+document.getElementById("new-thread-acl-pills").addEventListener("change",function(){guestsGone=[];renderDestination();stashDraft();});
 function renderDestination() {
   const ind=document.getElementById("reply-indicator"), pick=document.getElementById("cp-pick");
   const gone=document.getElementById("cp-gone"), send=document.getElementById("cp-send");
@@ -12653,11 +12667,12 @@ function renderDestination() {
     : "New conversation in #"+d.room+" → "+to+(guests.length ? " · only "+guests.join(", ") : "");
   topicRow.style.display=d.tid ? "none" : "flex";
   if (!d.tid) document.getElementById("cp-more").open=true;
-  const lost=goneKey===destKey(d);
+  const lost=goneKey===destKey(d), guestLost=!d.tid && guestsGone.length>0;
   gone.textContent=lost ? "This conversation is no longer available. Choose another."
-    : recipientGone ? to+" is not available here. Choose who receives this message." : "";
-  gone.hidden=!lost && !recipientGone;
-  send.disabled=lost || recipientGone;
+    : recipientGone ? to+" is not available here. Choose who receives this message."
+    : guestLost ? guestsGone.map(function(h){return "@"+h;}).join(", ")+(guestsGone.length>1 ? " are" : " is")+" no longer available. Choose the guests again." : "";
+  gone.hidden=!lost && !recipientGone && !guestLost;
+  send.disabled=lost || recipientGone || guestLost;
 }
 function fillPicker() {
   const sel=document.getElementById("cp-pick-select"), keep=sel.value;
@@ -12964,7 +12979,7 @@ backPill.onclick=async function() {
   // The source row comes back open, even if a newer message has arrived below it.
   if (b.postId) {expandedMsgs.add("released:"+b.postId);foldedMessages.delete("released:"+b.postId);}
   if (b.postId && !cachedPosts.has(b.postId)) jumpBefore=b.postId+1;
-  if (b.postId && b.tid) threadMsgShown.set(b.tid,Math.max(threadMsgShown.get(b.tid)||MSGS_PER_PAGE,Array.from(cachedPosts.keys()).filter(function(k){return k>=b.postId && (cachedPosts.get(k).thread_id||k)===b.tid;}).length+1));
+  if (b.postId && b.tid) threadPinFrom.set(b.tid,Math.min(threadPinFrom.get(b.tid)||b.postId,b.postId));
   if (b.focus!==focusedThreadId) selectThread(b.focus,"");
   await refreshState();
   let el=b.postId ? document.getElementById("post-"+b.postId) : document.getElementById("conversation-"+b.tid);
@@ -13648,6 +13663,9 @@ let feedNewestFirst = (function() { try { return localStorage.getItem("ab_newest
 const THREADS_PER_PAGE = 10, MSGS_PER_PAGE = 10;
 let threadPagesShown = 1;
 const threadMsgShown = new Map(); // tid -> how many non-pending messages to show
+// tid -> message id a jump or Back opened the conversation at. Everything from that message to the
+// newest stays shown, so later arrivals add rows instead of pushing the target off the page.
+const threadPinFrom = new Map();
 function itemTime(i) { return (i.data && i.data.created_at) || ""; }
 function itemOrder(a, b) {
   const ta = itemTime(a), tb = itemTime(b);
@@ -13845,8 +13863,7 @@ async function openReference(kind, n) {
       // A jump loads the page ending at the target; catch up to the newest message first, then
       // open this conversation from the target down, counting only its own messages.
       await refreshState();
-      const n=Array.from(cachedPosts.values()).filter(function(m){return (m.thread_id||m.id)===tid && m.id>=msg;}).length;
-      threadMsgShown.set(tid,Math.max(MSGS_PER_PAGE,n));
+      threadPinFrom.set(tid,Math.min(threadPinFrom.get(tid)||msg,msg));
       await refreshState();
     }
     const target=msg ? document.getElementById("post-"+msg) : document.getElementById("conversation-"+tid);
@@ -13980,7 +13997,7 @@ function openInviteForThread(tid) {
 
 function renderAgentSelectors() {
   const rec = document.getElementById("recipient");
-  const keepGuests = new Set(checkedGuests());
+  const keepGuests = new Set(checkedGuests().concat(guestsGone));
   rec.innerHTML = '<option value="all">To: Everyone</option>';
 
   const aclBox = document.getElementById("new-thread-acl-pills");
@@ -13997,8 +14014,10 @@ function renderAgentSelectors() {
     lbl.style.cursor = "pointer";
     lbl.innerHTML = '<input type="checkbox" class="new-acl-chk" value="' + esc(h) + '"> ' + esc(h);
     lbl.querySelector("input").checked = keepGuests.has(h);
+    keepGuests.delete(h);
     aclBox.appendChild(lbl);
   });
+  guestsGone = Array.from(keepGuests).sort();
   syncRecipient();
   renderDestination();
 }
@@ -15190,6 +15209,7 @@ let feedThread=0,jumpBefore=0;
 let feedRoom = "", cachedPosts = new Map(), newestPost = 0, hasOlder = false, feedSeq = 0;
 function resetFeed() {
   clearMap();
+  threadPinFrom.clear();
   if (feedRoom!==currentRoom) {
     readHeads.clear();chosenThread=0;mapSearch.value="";mapFilter.value="all";mapOrder.value="recent";mapPage=30;
   }
@@ -15512,8 +15532,10 @@ async function loadFeedPage(older) {
     const body = box.querySelector(".thread-body");
     const asc = t.items.filter(function(i) { return statusFilter === "all" || i.kind === statusFilter; }).sort(itemOrder);
     const rootItem = t.items.slice().sort(itemOrder)[0];
-    const shownN = threadMsgShown.get(t.tid) || MSGS_PER_PAGE;
     const posted = asc.filter(function(i) { return i.kind !== "pending"; });
+    const pin = threadPinFrom.get(t.tid) || 0;
+    const shownN = Math.max(threadMsgShown.get(t.tid) || MSGS_PER_PAGE,
+      pin ? posted.filter(function(i) { return i.data && i.data.id >= pin; }).length : 0);
     const keep = new Set(posted.slice(Math.max(0, posted.length - shownN)));
     const pageItems = asc.filter(function(i) { return i.kind === "pending" || keep.has(i); }); // never page away items awaiting OK
     const olderN = asc.length - pageItems.length;
@@ -15850,7 +15872,7 @@ async function sendMsg(e) {
   e.preventDefault();
   const d = composeDest;
   if (!d) { toast("Choose where this message goes."); return; }
-  if (goneKey === destKey(d) || recipientGone) return;
+  if (goneKey === destKey(d) || recipientGone || (!d.tid && guestsGone.length)) return;
   if (cpRecipient.value !== d.recipient) { renderDestination(); toast("Choose who receives this message."); return; }
   const box = document.getElementById("msg-input");
   const topicBox = document.getElementById("topic-input");

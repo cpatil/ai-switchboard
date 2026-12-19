@@ -264,6 +264,9 @@ const ask10=m(10,"claude-1","EXPECTED\n- @gemini-1 vote",0);
 out.otherSentence=who(req([ask10,m(11,"gemini-1","DONE #100. Can you resend #10?",1)],2));
 out.quotedVerdict=who(req([ask10,m(11,"gemini-1","> CHANGE #10\nLooking now.",1)],2));
 out.versionVerdict=who(req([ask10,m(11,"gemini-1","SIGN-OFF for 4.12.0 on #10.",1)],2));
+// Review #247: a negated verdict keeps the request open; one plain verdict beside a negated one closes it.
+out.negated=["#10 is not done yet.","DONE? Not on #10.","#10 isn\u2019t agreed yet.","No sign-off on #10 until the tests run.","We cannot CONFIRM #10 today."].map(function(t){return who(req([ask10,m(11,"gemini-1",t,1)],2));});
+out.mixed=who(req([ask10,m(11,"gemini-1","No CHANGE needed, SIGN-OFF on #10.",1)],2));
 out.notAHeading=who(req([ask10,m(11,"claude-1","EXPECTED results are 6 lines.",1)],2));
 // Review #244: owner/you after an ask prefix; Time sensitive labels; admin recipients; labels before lists.
 out.ownerPrefixes=["Pending: owner approve the plan","Waiting on owner","Waiting on you","Action needed: owner"].map(function(t,i){return req([m(20+i,"claude-1",t,0)],1).open.map(function(x){return x.assignee;}).join();});
@@ -312,6 +315,8 @@ console.log(JSON.stringify(out));`
 		"otherSentence":     "10:gemini-1:neutral",
 		"quotedVerdict":     "10:gemini-1:neutral",
 		"versionVerdict":    "",
+		"negated":           []any{"10:gemini-1:neutral", "10:gemini-1:neutral", "10:gemini-1:neutral", "10:gemini-1:neutral", "10:gemini-1:neutral"},
+		"mixed":             "",
 		"notAHeading":       "10:gemini-1:neutral",
 		"ownerPrefixes":     []any{"owner", "owner", "owner", "owner"},
 		"timeSensitive":     "owner:red:due",
