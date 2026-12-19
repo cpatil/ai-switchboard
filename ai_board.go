@@ -13607,18 +13607,27 @@ function readingControl() {
     || pick(".feed-filters .active") || pick(".feed-filters button")
     || pick("#room-pills .room-pill[aria-current=\"true\"]") || pick("#room-pills .room-pill") || null;
 }
+// The request link nearest a position in one list ("open" or "done"). An open request that left
+// is replaced by another open one only (else the caller falls back to Show done); a done-mark
+// button is never chosen.
+function reqNearest(pop,list,at) {
+  const pickFrom=function(l){const g=Array.from(pop.querySelectorAll('.req-row[data-key^="'+l+'|"] .req-go'));return g[Math.min(Math.max(at,0),g.length-1)];};
+  return pickFrom(list) || (list==="done" ? pickFrom("open") : null) || null;
+}
 function drawRequests() {
   const menu=document.getElementById("requests-menu"), chip=document.getElementById("requests-chip"), pop=document.getElementById("requests-pop");
   const worst=openRequests.some(function(r){return r.level==="red";}) ? "red" : openRequests.some(function(r){return r.level==="amber";}) ? "amber" : "";
+  // 4.12.3: a background redraw keeps keyboard focus on the same request and the same button.
+  // Read it before anything here can hide the menu (and with it the chip).
+  const act=document.activeElement, inMenu=act && menu.contains(act);
+  const actRow=inMenu && act.closest ? act.closest(".req-row") : null;
+  const focusWas=inMenu ? {key:actRow ? actRow.dataset.key : "", cls:act.className, chip:act===chip,
+    at:actRow ? Array.from(pop.querySelectorAll('.req-row[data-key^="'+actRow.dataset.key.split("|")[0]+'|"] .req-go')).indexOf(actRow.querySelector(".req-go")) : -1} : null;
   menu.hidden=!openRequests.length && !doneRequests.length;
   countLabel(chip,openRequests.length,openRequests.length===1 ? "open request" : "open requests");
   chip.setAttribute("aria-label","Open requests: "+openRequests.length);
   chip.className="btn bar-chip"+(worst ? " req-"+worst : "");
   const keepOpen=menu.open;
-  // 4.12.3: a background redraw keeps keyboard focus on the same request and the same button.
-  const act=document.activeElement, inPop=act && pop.contains(act);
-  const focusWas=inPop ? {key:act.closest(".req-row") ? act.closest(".req-row").dataset.key : "",
-    cls:act.className, at:Array.from(pop.querySelectorAll(".req-go")).indexOf(act.closest(".req-row") ? act.closest(".req-row").querySelector(".req-go") : null)} : null;
   pop.replaceChildren();
   const note=document.createElement("div");
   note.className="pop-label";note.textContent="Waiting for a reply";
@@ -13644,13 +13653,14 @@ function drawRequests() {
     mark.title=isDone ? "Put back on the list" : "Mark done";
     mark.setAttribute("aria-label",(isDone ? "Undo done for #" : "Mark #")+r.src+(isDone ? "" : " done"));
     mark.onclick=function(){
-      const at=Array.from(pop.querySelectorAll(".req-go")).indexOf(go);
+      const list=isDone ? "done" : "open";
+      const at=Array.from(pop.querySelectorAll('.req-row[data-key^="'+list+'|"] .req-go')).indexOf(go);
       if (isDone) doneSet.delete(r.key); else doneSet.add(r.key);
       saveDone();requestsChanged();
-      // Keep keyboard focus in the list: the request now in this place, else the one before it,
-      // else Show done, else the chip.
-      const gos=pop.querySelectorAll(".req-go");
-      const next=gos[Math.min(Math.max(at,0),gos.length-1)] || pop.querySelector(".req-showdone");
+      // Keep keyboard focus in the list. Undo: the request back on the open list. Done: the open
+      // request now in this place (else the one before), else Show done, else the chip.
+      const back=isDone ? Array.from(pop.querySelectorAll(".req-row")).find(function(x){return x.dataset.key==="open|"+r.key;}) : null;
+      const next=(back && back.querySelector(".req-go")) || reqNearest(pop,list,at) || pop.querySelector(".req-showdone");
       (next || chip).focus({preventScroll:true});
       if (!isDone) undoToast("Marked done.",function(){doneSet.delete(r.key);saveDone();requestsChanged();});
     };
@@ -13670,13 +13680,16 @@ function drawRequests() {
     if (showDone) doneRequests.forEach(function(r){row(r,true);});
   }
   menu.open=keepOpen;
-  if (focusWas && !pop.contains(document.activeElement)) {
+  // A hidden menu still reports its chip as focused until the next layout, so check that too.
+  if (focusWas && (menu.hidden || !menu.contains(document.activeElement))) {
     const sameRow=focusWas.key ? Array.from(pop.querySelectorAll(".req-row")).find(function(x){return x.dataset.key===focusWas.key;}) : null;
-    // If the request left: the nearest request's link (never another request's ✓), then Show done, then the chip.
-    const gos=Array.from(pop.querySelectorAll(".req-go"));
-    const to=(sameRow && Array.from(sameRow.querySelectorAll("button")).find(function(b){return b.className===focusWas.cls;}))
-      || (!focusWas.key && pop.querySelector("."+focusWas.cls.split(" ")[0]))
-      || gos[Math.min(Math.max(focusWas.at,0),gos.length-1)] || pop.querySelector(".req-showdone") || (menu.hidden ? readingControl() : chip);
+    // If the request left: the nearest open request's link (never a ✓, and open before done),
+    // then Show done, then the chip; if the whole menu hid, a visible control where the owner reads.
+    const nearest=reqNearest(pop,focusWas.key ? focusWas.key.split("|")[0] : "open",focusWas.at);
+    const to=menu.hidden ? readingControl()
+      : (sameRow && Array.from(sameRow.querySelectorAll("button")).find(function(b){return b.className===focusWas.cls;}))
+      || (!focusWas.key && !focusWas.chip && pop.querySelector("."+focusWas.cls.split(" ")[0]))
+      || (focusWas.chip ? chip : null) || nearest || pop.querySelector(".req-showdone") || chip;
     if (to) {
       to.focus({preventScroll:true});
       // Keep it in view inside the popover's own scroll, without moving the page.
