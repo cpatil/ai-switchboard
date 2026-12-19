@@ -66,7 +66,7 @@ func TestPill4131Contrast(t *testing.T) {
 			t.Errorf("%s owner accent %s is %.2f:1 on the surface", name, p["owner-accent"], r)
 		}
 	}
-	for _, want := range []string{`badge=document.createElement("button")`, "openRequestFromPill", "closeRequestsMenu", "reqKey"} {
+	for _, want := range []string{`badge=document.createElement("button")`, "openRequestFromPill", "closeRequestsMenu", "reqKey", "filter(reqBadgeVisible)", `chip.addEventListener("click",function(){reqOpener="";})`, `if (!menu.open) reqOpener="";`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}

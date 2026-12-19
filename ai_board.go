@@ -13825,26 +13825,50 @@ function syncRequestMarks() {
 }
 // Enter, Space or a click on a badge opens Open requests on that request: nothing is checked in
 // or changed. Escape returns to the badge (#312).
-let reqOpener="";
+// reqOpener is the request key of the badge that opened the menu, and reqOpenerY where that badge
+// sat on the page. Any other close (the chip, a jump) or a chip open forgets it (#335).
+let reqOpener="", reqOpenerY=0;
 function openRequestFromPill(key,pill) {
   const menu=document.getElementById("requests-menu"), pop=document.getElementById("requests-pop");
   if (menu.hidden) return;
-  reqOpener=key;
+  const pr=pill.getBoundingClientRect();
+  reqOpener=key;reqOpenerY=pr.top+pr.height/2+scrollY;
   menu.open=true;
   const go=pop.querySelector('.req-row[data-key="open|'+CSS.escape(key)+'"] .req-go');
   const to=go || pop.querySelector(".req-go") || document.getElementById("requests-chip");
   to.focus({preventScroll:true});
   reqReveal(pop,to);
 }
-function closeRequestsMenu() {
-  const menu=document.getElementById("requests-menu");
-  menu.open=false;
-  const key=reqOpener;
-  reqOpener="";
-  const pill=key ? Array.from(document.querySelectorAll("#feed .req-badge")).find(function(b){return b.dataset.reqKey===key;}) : null;
-  const to=pill || (key ? (document.querySelector("#feed .req-badge") || readingControl()) : null) || document.getElementById("requests-chip");
-  if (to && to.getClientRects().length) to.focus({preventScroll:true}); else {const r=readingControl();if (r) r.focus({preventScroll:true});}
+// A badge the owner can see now: inside the reading area and on top at its centre.
+function reqBadgeVisible(b) {
+  if (!b.getClientRects().length) return false;
+  const r=b.getBoundingClientRect();
+  if (r.top<readingTop() || r.bottom>innerHeight || r.width<1) return false;
+  const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+  return !!hit && (hit===b || b.contains(hit));
 }
+function closeRequestsMenu() {
+  const menu=document.getElementById("requests-menu"), chip=document.getElementById("requests-chip");
+  const key=reqOpener, y=reqOpenerY;
+  menu.open=false;
+  reqOpener="";
+  if (!key) {(chip.getClientRects().length ? chip : readingControl() || chip).focus({preventScroll:true});return;}
+  // The opening badge itself if it is still there; else the visible badge nearest where it was;
+  // else a visible control where the owner is reading. The page does not scroll.
+  const pill=Array.from(document.querySelectorAll("#feed .req-badge")).find(function(b){return b.dataset.reqKey===key;});
+  if (pill) {pill.focus({preventScroll:reqBadgeVisible(pill)});return;}
+  const near=Array.from(document.querySelectorAll("#feed .req-badge")).filter(reqBadgeVisible).sort(function(a,b){
+    const ya=a.getBoundingClientRect(), yb=b.getBoundingClientRect();
+    return Math.abs(ya.top+ya.height/2+scrollY-y)-Math.abs(yb.top+yb.height/2+scrollY-y);
+  })[0];
+  const to=near || readingControl() || chip;
+  if (to) to.focus({preventScroll:true});
+}
+(function(){
+  const menu=document.getElementById("requests-menu"), chip=document.getElementById("requests-chip");
+  chip.addEventListener("click",function(){reqOpener="";});
+  menu.addEventListener("toggle",function(){if (!menu.open) reqOpener="";});
+})();
 let requestTimer=0;
 function requestsChanged() {
   computeRequests();
