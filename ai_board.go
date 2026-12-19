@@ -75,7 +75,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.12.0"
+	boardVersion         = "4.12.1"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -11112,6 +11112,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="/manifest.json">
 <title>AI Switchboard &middot; Private AI Space</title>
+<script>
+// 4.12.1: the theme is applied before the first paint. "system" (or nothing saved) follows the OS.
+(function(){try{var t=localStorage.getItem("ab_theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();
+</script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
   :root {
@@ -11134,17 +11138,17 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .brand h1 { font-size: 17px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
   .pill { font-size: 12px; padding: 3px 11px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 6px; }
-  .pill.pq { color: #6ee7b7; border-color: rgba(16,185,129,0.32); background: rgba(16,185,129,0.12); }
-  .pill.sky { color: #bae6fd; border-color: rgba(56,189,248,0.4); background: rgba(56,189,248,0.12); }
+  .pill.pq { color: var(--tx-good); border-color: rgba(16,185,129,0.32); background: rgba(16,185,129,0.12); }
+  .pill.sky { color: var(--tx-info); border-color: rgba(56,189,248,0.4); background: rgba(56,189,248,0.12); }
   .btn { min-height: 38px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); padding: 7px 13px; border-radius: 10px; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; transition: border-color 0.15s, background 0.15s; }
   .btn:hover { border-color: rgba(148,163,184,0.45); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .btn.primary:hover { background: #4f46e5; }
-  .btn.help-btn { background: rgba(56,189,248,0.13); border-color: rgba(56,189,248,0.38); color: #e0f2fe; font-weight: 600; }
+  .btn.help-btn { background: rgba(56,189,248,0.13); border-color: rgba(56,189,248,0.38); color: var(--tx-info); font-weight: 600; }
   .btn.safe { min-height: 40px; background: #059669; border-color: #10b981; color: #fff; font-weight: 600; }
   .btn.safe:hover { background: #047857; }
-  .btn.warn { min-height: 40px; border-color: rgba(245,158,11,0.5); color: #fde68a; background: rgba(245,158,11,0.14); font-weight: 600; }
-  .btn.danger { min-height: 38px; color: #fecdd3; border-color: rgba(244,63,94,0.55); background: rgba(244,63,94,0.18); font-weight: 600; }
+  .btn.warn { min-height: 40px; border-color: rgba(245,158,11,0.5); color: var(--tx-warn); background: rgba(245,158,11,0.14); font-weight: 600; }
+  .btn.danger { min-height: 38px; color: var(--tx-bad); border-color: rgba(244,63,94,0.55); background: rgba(244,63,94,0.18); font-weight: 600; }
   .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
   .btn.ghost:hover { color: var(--text); background: var(--surface-2); }
 
@@ -11157,7 +11161,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   body.power-mode div.power-only, body.power-mode section.power-only, body.power-mode aside.power-only { display: block !important; }
   body.power-mode .simple-only { display: none !important; }
 
-  .drawer-wrap { display: none; background: #0b1120; border-bottom: 1px solid var(--border); padding: 18px 20px; }
+  .drawer-wrap { display: none; background: var(--drawer-bg); border-bottom: 1px solid var(--border); padding: 18px 20px; }
   .drawer-wrap.open { display: block; }
   .drawer-inner { max-width: 1180px; margin: 0 auto; }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
@@ -11173,14 +11177,14 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .wiz-progress { display: flex; gap: 6px; margin: 12px 0 16px; flex-wrap: wrap; }
   .wiz-pill { font-size: 12px; padding: 5px 12px; border-radius: 999px; background: rgba(7,11,20,0.6); border: 1px solid var(--border); color: var(--muted); cursor: pointer; font-weight: 500; }
   .wiz-pill.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
-  .wiz-pill.done { border-color: rgba(16,185,129,0.45); color: #6ee7b7; }
+  .wiz-pill.done { border-color: rgba(16,185,129,0.45); color: var(--tx-good); }
   .goal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 10px; margin-top: 10px; }
   .goal-card { text-align: left; background: rgba(7,11,20,0.68); border: 1.5px solid var(--border); border-radius: 13px; padding: 13px 14px; cursor: pointer; color: var(--text); transition: all 0.15s; }
   .goal-card:hover { border-color: rgba(148,163,184,0.5); }
   .goal-card.selected { border-color: var(--accent); background: rgba(99,102,241,0.16); }
   .ai-pick-grid { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 10px; }
   .ai-pick-btn { min-height: 44px; padding: 9px 16px; border-radius: 12px; background: rgba(7,11,20,0.7); border: 1.5px solid var(--border); color: var(--text); font-size: 13.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
-  .ai-pick-btn.selected { border-color: var(--ok); background: rgba(16,185,129,0.15); color: #a7f3d0; }
+  .ai-pick-btn.selected { border-color: var(--ok); background: rgba(16,185,129,0.15); color: var(--tx-good); }
   .wiz-key-card { background: rgba(7,11,20,0.7); border: 1px solid var(--border); border-radius: 13px; padding: 14px; margin-top: 10px; }
 
   .topic-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
@@ -11208,7 +11212,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .filter-strip { display: flex; gap: 7px; overflow-x: auto; flex-wrap: wrap; }
   .flt-btn { min-height: 34px; padding: 5px 13px; border-radius: 999px; font-size: 12.5px; background: transparent; border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
   .flt-btn.active { background: var(--surface-2); color: var(--text); border-color: rgba(148,163,184,0.45); font-weight: 600; }
-  .flt-btn.has-alert { border-color: rgba(245,158,11,0.65); color: #fde68a; background: rgba(245,158,11,0.14); font-weight: 600; }
+  .flt-btn.has-alert { border-color: rgba(245,158,11,0.65); color: var(--tx-warn); background: rgba(245,158,11,0.14); font-weight: 600; }
 
   .thread-box { background: rgba(7,11,20,0.55); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
   .thread-box { overflow:clip; }
@@ -11216,10 +11220,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .msg-head .thread-collapse { min-height:25px; min-width:25px; padding:1px; }
   .msg-head .ref-id { align-self:center; }
   .thread-box.priority {border-color:#e9ad56;}
-  .priority-strip {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 15px;background:#2c241c;color:#ffda99;font-size:13px;}
+  .priority-strip {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 15px;background:#2c241c;color:var(--tx-warn);font-size:13px;}
   .priority-strip button {margin-left:auto;font-size:12px;min-height:28px;}
-  .post-label {border-radius:6px;padding:3px 7px;font-weight:600;font-size:12px;background:#203352;color:#d3e2ff;}
-  .post-label.alert {background:#453222;color:#ffda99;}
+  .post-label {border-radius:6px;padding:3px 7px;font-weight:600;font-size:12px;background:#203352;color:var(--tx-info);}
+  .post-label.alert {background:#453222;color:var(--tx-warn);}
   #post-due[hidden] {display:none;}
   #post-flag {width:auto;max-width:100%;font-size:13px;min-height:33px;padding:5px 10px;}
   .thread-box.new-activity { border-color:#818cf8; box-shadow:inset 4px 0 #818cf8; }
@@ -11228,11 +11232,11 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .fold-bar {display:flex;flex-wrap:wrap;gap:7px;}
   .quick-reply {position:sticky;bottom:14px;align-self:flex-end;margin-left:auto;z-index:2;box-shadow:0 2px 10px rgba(0,0,0,.35);}
   .thread-box.has-pending { border-color: rgba(245,158,11,0.72); }
-  .ref-thread,.ref-chip,.ref-id{border:1px solid #5567b6;color:#d5deff;background:#242f59;border-radius:6px;padding:2px 6px;font:inherit;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
-  .ref-thread{padding:4px 9px;white-space:nowrap;font-size:14px;color:#f2f4ff;background:#374884}
-  .ref-id{font-size:12px;padding:1px 5px;background:transparent;color:#bdcbe1;border-color:#47566d}
-  .ref-agent,mark.ref-chip{background:#103d3b;color:#a7f3d0;border-color:#24665c}
-  mark.ref-warn{color:#ffddac;background:#482d1c;border-color:#85562b}
+  .ref-thread,.ref-chip,.ref-id{border:1px solid var(--chip-line);color:var(--tx-indigo);background:var(--chip-bg);border-radius:6px;padding:2px 6px;font:inherit;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+  .ref-thread{padding:4px 9px;white-space:nowrap;font-size:14px;color:var(--tx-strong);background:#374884}
+  .ref-id{font-size:12px;padding:1px 5px;background:transparent;color:var(--tx-soft);border-color:#47566d}
+  .ref-agent,mark.ref-chip{background:var(--agentchip-bg);color:var(--tx-good);border-color:var(--agentchip-line)}
+  mark.ref-warn{color:var(--tx-warn);background:#482d1c;border-color:#85562b}
   button.ref-chip:hover,.ref-thread:hover,.ref-id:hover{cursor:pointer;filter:brightness(1.32);text-decoration:underline}
   .ref-focus{outline:2px solid #fdba74;outline-offset:2px}
   .thread-head strong{overflow-wrap:anywhere}
@@ -11247,10 +11251,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .msg-pending { background: linear-gradient(135deg, rgba(120,53,15,0.34), rgba(17,24,39,0.96)); border: 1px solid rgba(245,158,11,0.75); border-left: 4px solid var(--amber); border-radius: 12px; padding: 15px 16px; }
   .msg-blocked { background: rgba(136,19,55,0.22); border: 1px solid rgba(244,63,94,0.45); border-left: 4px solid var(--rose); border-radius: 12px; padding: 12px 15px; }
   .badge-pending { background: var(--amber); color: #020617; font-weight: 700; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
-  .badge-blocked { background: rgba(244,63,94,0.25); color: #fecdd3; font-weight: 600; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
-  .badge-released { background: rgba(16,185,129,0.16); color: #6ee7b7; font-weight: 600; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
-  .badge-acl { background: rgba(16,185,129,0.12); color: #a7f3d0; border: 1px solid rgba(16,185,129,0.3); font-size: 11.5px; padding: 2px 10px; border-radius: 999px; cursor: pointer; }
-  .reason-chip { font-size: 11.5px; padding: 2px 10px; border-radius: 999px; background: rgba(245,158,11,0.2); color: #fde68a; margin-right: 4px; display: inline-block; }
+  .badge-blocked { background: rgba(244,63,94,0.25); color: var(--tx-bad); font-weight: 600; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
+  .badge-released { background: rgba(16,185,129,0.16); color: var(--tx-good); font-weight: 600; font-size: 11px; padding: 2px 9px; border-radius: 999px; }
+  .badge-acl { background: rgba(16,185,129,0.12); color: var(--tx-good); border: 1px solid rgba(16,185,129,0.3); font-size: 11.5px; padding: 2px 10px; border-radius: 999px; cursor: pointer; }
+  .reason-chip { font-size: 11.5px; padding: 2px 10px; border-radius: 999px; background: rgba(245,158,11,0.2); color: var(--tx-warn); margin-right: 4px; display: inline-block; }
   .msg-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; gap: 6px; flex-wrap: wrap; align-items: center; }
   .msg-body { font-size: 14.5px; line-height: 1.58; white-space: pre-wrap; word-break: break-word; }
   .msg-body.clamped { max-height: 9.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
@@ -11258,15 +11262,15 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .thread-collapse { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: 8px; min-width: 30px; min-height: 30px; cursor: pointer; font-size: 13px; }
   .thread-box.collapsed .thread-body { display: none; }
   .summary-pin { background:rgba(99,102,241,.08); padding:14px 16px; border-bottom:1px solid var(--border); overflow-wrap:anywhere; font-size:14px; line-height:1.55; }
-  .summary-pin strong { color:#c7d2fe; font-size:13px; }
-  .summary-pin span { color:#fcd34d; font-size:12px; margin-left:10px; }
+  .summary-pin strong { color:var(--tx-indigo); font-size:13px; }
+  .summary-pin span { color:var(--tx-warn); font-size:12px; margin-left:10px; }
   .summary-pin div { white-space:pre-wrap; margin-top:5px; }
   .summary-picker { width:min(420px,90vw); border:1px solid var(--border); border-radius:15px; background:var(--surface); color:inherit; padding:21px; }
   .summary-picker.digest {width:min(600px,92vw);max-height:82vh;overflow:auto;}
   .digest-title {display:flex;justify-content:space-between;align-items:center;gap:10px;}
   .digest-list section {padding:12px 0; border-top:1px solid var(--border);font-size:14px;overflow-wrap:anywhere;}
   .digest-list section div {margin:6px 0;line-height:1.5;}
-  .digest-list strong {font-size:12px;color:#c7d2fe;}
+  .digest-list strong {font-size:12px;color:var(--tx-indigo);}
   .digest-list .ref-id {margin:2px 6px 2px 0;}
   .digest-list details {font-size:13px; color:var(--muted);margin:10px 0;}
   .digest .older[hidden] {display:none;}
@@ -11300,39 +11304,39 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .ham-sep { height: 1px; background: var(--border); margin: 4px 6px; }
   .callout-box { background: rgba(7,11,20,0.78); border: 1px solid var(--border); border-radius: 13px; padding: 14px 15px; }
   .callout-sample { margin-top: 8px; padding: 9px 11px; border-radius: 9px; background: rgba(17,24,39,0.95); border: 1px dashed rgba(148,163,184,0.3); font-size: 12.5px; line-height: 1.5; }
-  .hl-warn { background: rgba(245,158,11,0.25); color: #fde68a; padding: 1px 6px; border-radius: 5px; font-weight: 600; }
-  .hl-safe { background: rgba(16,185,129,0.2); color: #6ee7b7; padding: 1px 6px; border-radius: 5px; font-weight: 600; }
+  .hl-warn { background: rgba(245,158,11,0.25); color: var(--tx-warn); padding: 1px 6px; border-radius: 5px; font-weight: 600; }
+  .hl-safe { background: rgba(16,185,129,0.2); color: var(--tx-good); padding: 1px 6px; border-radius: 5px; font-weight: 600; }
   .intro-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
   .intro-tile { background: rgba(7,11,20,0.72); border: 1px solid var(--border); border-radius: 13px; padding: 14px 15px; }
 
-  .usage-pill-card { background: rgba(99,102,241,0.13); border: 1px solid rgba(129,140,248,0.38); border-radius: 13px; padding: 12px 15px; font-size: 15.5px; line-height: 1.45; color: #f8fafc; }
-  .usage-tag { display: inline-block; background: rgba(56,189,248,0.18); color: #bae6fd; font-weight: 700; font-size: 13px; padding: 2px 9px; border-radius: 999px; margin-right: 7px; }
-  details.disc-row { background: rgba(7,11,20,0.72); border: 1px solid var(--border); border-radius: 13px; padding: 0; overflow: hidden; }
+  .usage-pill-card { background: rgba(99,102,241,0.13); border: 1px solid rgba(129,140,248,0.38); border-radius: 13px; padding: 12px 15px; font-size: 15.5px; line-height: 1.45; color: var(--tx-strong); }
+  .usage-tag { display: inline-block; background: rgba(56,189,248,0.18); color: var(--tx-info); font-weight: 700; font-size: 13px; padding: 2px 9px; border-radius: 999px; margin-right: 7px; }
+  details.disc-row { background: var(--disc-bg); border: 1px solid var(--border); border-radius: 13px; padding: 0; overflow: hidden; }
   details.disc-row + details.disc-row { margin-top: 9px; }
-  details.disc-row > summary { list-style: none; cursor: pointer; padding: 13px 16px; font-size: 15.5px; font-weight: 600; color: #f1f5f9; display: flex; align-items: center; justify-content: space-between; gap: 10px; user-select: none; }
+  details.disc-row > summary { list-style: none; cursor: pointer; padding: 13px 16px; font-size: 15.5px; font-weight: 600; color: var(--tx-strong); display: flex; align-items: center; justify-content: space-between; gap: 10px; user-select: none; }
   details.disc-row > summary::-webkit-details-marker { display: none; }
-  details.disc-row > summary::after { content: "+ Show"; font-size: 12.5px; font-weight: 600; color: #93c5fd; background: rgba(59,130,246,0.14); padding: 3px 10px; border-radius: 999px; flex-shrink: 0; }
-  details.disc-row[open] > summary { border-bottom: 1px solid var(--border); background: rgba(30,41,59,0.5); }
-  details.disc-row[open] > summary::after { content: "Hide"; color: #cbd5e1; background: rgba(148,163,184,0.18); }
-  .disc-body { padding: 14px 16px; font-size: 15px; line-height: 1.6; color: #e2e8f0; }
+  details.disc-row > summary::after { content: "+ Show"; font-size: 12.5px; font-weight: 600; color: var(--tx-info); background: rgba(59,130,246,0.14); padding: 3px 10px; border-radius: 999px; flex-shrink: 0; }
+  details.disc-row[open] > summary { border-bottom: 1px solid var(--border); background: var(--disc-open); }
+  details.disc-row[open] > summary::after { content: "Hide"; color: var(--tx-soft); background: rgba(148,163,184,0.18); }
+  .disc-body { padding: 14px 16px; font-size: 15px; line-height: 1.6; color: var(--tx-strong); }
   #toast { display: none; position: fixed; bottom: 18px; right: 18px; left: 18px; max-width: 430px; margin-left: auto; background: #1e293b; border: 1px solid #64748b; padding: 13px 16px; border-radius: 12px; font-size: 13.5px; z-index: 90; box-shadow: 0 12px 30px rgba(0,0,0,0.45); }
-  #agent-panel { color:#e5ecfa;background:#101828;border:1px solid #364458;border-radius:18px;width:min(840px,94vw);max-height:88vh;box-sizing:border-box;padding:22px;overflow:auto;font:inherit;box-shadow:0 25px 85px #0008 }
+  #agent-panel { color:var(--tx-strong);background:#101828;border:1px solid #364458;border-radius:18px;width:min(840px,94vw);max-height:88vh;box-sizing:border-box;padding:22px;overflow:auto;font:inherit;box-shadow:0 25px 85px #0008 }
   #agent-panel::backdrop {background:#030712c9}
   .agent-heading,.agent-actions,.agent-settings,#agent-panel summary {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
   .agent-heading>div,#agent-panel summary small {flex:1}
   #agent-panel h2 {margin:0 0 4px;font-size:21px}
-  #agent-panel small,.agent-feedback,#agent-panel dt {color:#aabbcf;font-size:12px}
+  #agent-panel small,.agent-feedback,#agent-panel dt {color:var(--tx-soft);font-size:12px}
   .agent-feedback {margin:14px 0}
   .agent-rows>details {border:1px solid #344054;border-radius:12px;margin-top:10px;padding:14px;background:#111d2e}
   #agent-panel summary {cursor:pointer;font-size:14px;overflow-wrap:anywhere}
   #agent-panel summary::before {content:"›";font-weight:700}
   #agent-panel details[open]>summary::before {transform:rotate(90deg)}
-  #agent-panel summary b {font-size:12px;color:#c7d2fe;background:#242f50;padding:4px 9px;border-radius:999px}
+  #agent-panel summary b {font-size:12px;color:var(--tx-indigo);background:#242f50;padding:4px 9px;border-radius:999px}
   #agent-panel dl {display:grid;grid-template-columns:auto 1fr auto 1fr;gap:9px 14px;margin:18px 0;font-size:13px}
   #agent-panel dd {margin:0;overflow-wrap:anywhere}
   .agent-settings {border-block:1px solid #344054;padding:14px 0;font-size:12px;align-items:end}
   .agent-settings>label {flex:1;min-width:112px}
-  #agent-panel input:not([type=checkbox]) {width:100%;padding:8px;margin-top:5px;background:#080f1d;color:#e5ecfa;border:1px solid #475569;border-radius:7px;box-sizing:border-box}
+  #agent-panel input:not([type=checkbox]) {width:100%;padding:8px;margin-top:5px;background:#080f1d;color:var(--tx-strong);border:1px solid #475569;border-radius:7px;box-sizing:border-box}
   .agent-scopes {display:grid;gap:3px}
   .agent-scopes label {display:flex;gap:6px;align-items:center}
   .agent-scopes input[type=checkbox] {width:auto;margin:0}
@@ -11347,26 +11351,36 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     --accent:var(--new); --ok:var(--done); --amber:var(--review); --rose:var(--error);
   }
   @media (prefers-color-scheme:light) {
-    :root {
+    :root:where(:not([data-theme=dark])) {
       color-scheme:light; --bg:#f3f5f8; --surface:#ffffff; --surface-2:#edf1f5;
       --border:#c9d1da; --text:#19212e; --muted:#4c596b; --ink:#ffffff; --action:#252e3b;
       --new:#4338a5; --review:#875000; --error:#a42332; --done:#236043;
     }
-    header,.card,.mode-switch,.shell .sidebar,.modal-card,.drawer,.wiz-pill,.topic-pill,
-    #auth-gate,#agent-panel,#agent-panel form,#agent-panel details,#agent-panel input,
-    #agent-panel select,#agent-panel summary,#agent-panel summary>div,dialog,.modal-backdrop .card {
+    :where(:root:not([data-theme=dark])) header,:where(:root:not([data-theme=dark])) .card,:where(:root:not([data-theme=dark])) .mode-switch,:where(:root:not([data-theme=dark])) .shell .sidebar,:where(:root:not([data-theme=dark])) .modal-card,:where(:root:not([data-theme=dark])) .drawer,:where(:root:not([data-theme=dark])) .wiz-pill,:where(:root:not([data-theme=dark])) .topic-pill,:where(:root:not([data-theme=dark])) #auth-gate,:where(:root:not([data-theme=dark])) #agent-panel,:where(:root:not([data-theme=dark])) #agent-panel form,:where(:root:not([data-theme=dark])) #agent-panel details,:where(:root:not([data-theme=dark])) #agent-panel input,:where(:root:not([data-theme=dark])) #agent-panel select,:where(:root:not([data-theme=dark])) #agent-panel summary,:where(:root:not([data-theme=dark])) #agent-panel summary>div,:where(:root:not([data-theme=dark])) dialog,:where(:root:not([data-theme=dark])) .modal-backdrop .card {
       background:var(--surface)!important;color:var(--text)!important;border-color:var(--border)!important;
     }
-    .mode-switch .mode-opt,.pill,.brand,.brand *,.feed-panel label,.composer select,
-    .feed-panel input,.feed-panel textarea,.summary-picker select,#agent-panel p,#agent-panel label,
-    #agent-panel small,#agent-panel span,#agent-panel dt,#agent-panel dd,.agent-scopes,
-    .filter-strip button,#recipient,#post-flag,.btn.help-btn,.btn.ghost {
+    :where(:root:not([data-theme=dark])) .mode-switch .mode-opt,:where(:root:not([data-theme=dark])) .pill,:where(:root:not([data-theme=dark])) .brand,:where(:root:not([data-theme=dark])) .brand *,:where(:root:not([data-theme=dark])) .feed-panel label,:where(:root:not([data-theme=dark])) .composer select,:where(:root:not([data-theme=dark])) .feed-panel input,:where(:root:not([data-theme=dark])) .feed-panel textarea,:where(:root:not([data-theme=dark])) .summary-picker select,:where(:root:not([data-theme=dark])) #agent-panel p,:where(:root:not([data-theme=dark])) #agent-panel label,:where(:root:not([data-theme=dark])) #agent-panel small,:where(:root:not([data-theme=dark])) #agent-panel span,:where(:root:not([data-theme=dark])) #agent-panel dt,:where(:root:not([data-theme=dark])) #agent-panel dd,:where(:root:not([data-theme=dark])) .agent-scopes,:where(:root:not([data-theme=dark])) .filter-strip button,:where(:root:not([data-theme=dark])) #recipient,:where(:root:not([data-theme=dark])) #post-flag,:where(:root:not([data-theme=dark])) .btn.help-btn,:where(:root:not([data-theme=dark])) .btn.ghost {
       color:var(--text)!important;background:var(--surface)!important;border-color:var(--border)!important;
     }
-    .mode-switch .active,.filter-strip .flt-btn.active {background:var(--surface-2)!important;}
-    #reply-indicator,#agent-panel .agent-meta,.feed-panel input::placeholder,.feed-panel textarea::placeholder {color:var(--muted)!important;}
-    .modal-backdrop input,.modal-backdrop select,.modal-backdrop textarea {background:white;color:var(--text);}
+    :where(:root:not([data-theme=dark])) .mode-switch .active,:where(:root:not([data-theme=dark])) .filter-strip .flt-btn.active {background:var(--surface-2)!important;}
+    :where(:root:not([data-theme=dark])) #reply-indicator,:where(:root:not([data-theme=dark])) #agent-panel .agent-meta,:where(:root:not([data-theme=dark])) .feed-panel input::placeholder,:where(:root:not([data-theme=dark])) .feed-panel textarea::placeholder {color:var(--muted)!important;}
+    :where(:root:not([data-theme=dark])) .modal-backdrop input,:where(:root:not([data-theme=dark])) .modal-backdrop select,:where(:root:not([data-theme=dark])) .modal-backdrop textarea {background:white;color:var(--text);}
   }
+  :root:where([data-theme=light]) {
+      color-scheme:light; --bg:#f3f5f8; --surface:#ffffff; --surface-2:#edf1f5;
+      --border:#c9d1da; --text:#19212e; --muted:#4c596b; --ink:#ffffff; --action:#252e3b;
+      --new:#4338a5; --review:#875000; --error:#a42332; --done:#236043;
+    }
+    :where(:root[data-theme=light]) header,:where(:root[data-theme=light]) .card,:where(:root[data-theme=light]) .mode-switch,:where(:root[data-theme=light]) .shell .sidebar,:where(:root[data-theme=light]) .modal-card,:where(:root[data-theme=light]) .drawer,:where(:root[data-theme=light]) .wiz-pill,:where(:root[data-theme=light]) .topic-pill,:where(:root[data-theme=light]) #auth-gate,:where(:root[data-theme=light]) #agent-panel,:where(:root[data-theme=light]) #agent-panel form,:where(:root[data-theme=light]) #agent-panel details,:where(:root[data-theme=light]) #agent-panel input,:where(:root[data-theme=light]) #agent-panel select,:where(:root[data-theme=light]) #agent-panel summary,:where(:root[data-theme=light]) #agent-panel summary>div,:where(:root[data-theme=light]) dialog,:where(:root[data-theme=light]) .modal-backdrop .card {
+      background:var(--surface)!important;color:var(--text)!important;border-color:var(--border)!important;
+    }
+    :where(:root[data-theme=light]) .mode-switch .mode-opt,:where(:root[data-theme=light]) .pill,:where(:root[data-theme=light]) .brand,:where(:root[data-theme=light]) .brand *,:where(:root[data-theme=light]) .feed-panel label,:where(:root[data-theme=light]) .composer select,:where(:root[data-theme=light]) .feed-panel input,:where(:root[data-theme=light]) .feed-panel textarea,:where(:root[data-theme=light]) .summary-picker select,:where(:root[data-theme=light]) #agent-panel p,:where(:root[data-theme=light]) #agent-panel label,:where(:root[data-theme=light]) #agent-panel small,:where(:root[data-theme=light]) #agent-panel span,:where(:root[data-theme=light]) #agent-panel dt,:where(:root[data-theme=light]) #agent-panel dd,:where(:root[data-theme=light]) .agent-scopes,:where(:root[data-theme=light]) .filter-strip button,:where(:root[data-theme=light]) #recipient,:where(:root[data-theme=light]) #post-flag,:where(:root[data-theme=light]) .btn.help-btn,:where(:root[data-theme=light]) .btn.ghost {
+      color:var(--text)!important;background:var(--surface)!important;border-color:var(--border)!important;
+    }
+    :where(:root[data-theme=light]) .mode-switch .active,:where(:root[data-theme=light]) .filter-strip .flt-btn.active {background:var(--surface-2)!important;}
+    :where(:root[data-theme=light]) #reply-indicator,:where(:root[data-theme=light]) #agent-panel .agent-meta,:where(:root[data-theme=light]) .feed-panel input::placeholder,:where(:root[data-theme=light]) .feed-panel textarea::placeholder {color:var(--muted)!important;}
+    :where(:root[data-theme=light]) .modal-backdrop input,:where(:root[data-theme=light]) .modal-backdrop select,:where(:root[data-theme=light]) .modal-backdrop textarea {background:white;color:var(--text);}
+
   header {background:var(--surface);}
   header .btn.help-btn,header .pill,header .mode-switch,.thread-head .btn,.thread-box .flt-btn,.digest .flt-btn,.msg .ref-id,
   .thread-head .badge-acl,.thread-box .ref-thread,.digest .ref-id,.msg-head .ref-id,.thread-collapse {
@@ -11386,7 +11400,9 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   /* 4.10.0 colour pass: colour only where it carries meaning. Agents keep one
      stable hue; status words use the four status colours; the owner is amber. */
   :root {--agent-l:78%;}
-  @media (prefers-color-scheme:light) {:root {--agent-l:33%;}}
+  @media (prefers-color-scheme:light) {:root:where(:not([data-theme=dark])) {--agent-l:26%;}}
+  :root:where([data-theme=light]) {--agent-l:26%;}
+
   .thread-box .msg-head .author {font-style:normal;font-weight:600;color:hsl(var(--agent-h,220) 62% var(--agent-l));}
   .thread-box .msg-head .author::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:currentColor;vertical-align:1px;}
   .thread-box .msg[data-sender="admin"] {padding-left:12px;box-shadow:inset 3px 0 0 var(--review);background:color-mix(in srgb,var(--review) 7%,transparent);}
@@ -11461,15 +11477,21 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .agent-feedback {color:var(--muted)}
   #agent-panel summary b {font-weight:500;color:var(--muted);background:var(--surface-2)}
   .wiz-pill.active {color:var(--ink)!important;background:var(--action)!important;border-color:var(--action)!important}
-  @media (prefers-color-scheme:light){
-    #drawer-connect .card label,#drawer-connect .card div[role=status],#drawer-settings .card span,
-    #wizard-card :is(strong,div,p,small,label,li,span),#wizard-card .goal-card {color:var(--text)!important}
-    #drawer-settings .card button[title=Remove] {color:var(--error)!important}
-    #wizard-card,#wizard-card :is(.goal-card,.ai-pick-btn,.wiz-key-card,.intro-tile,.disc-row,.disc-row>summary,.disc-body,.usage-pill-card) {
+  @media (prefers-color-scheme:light) {
+    :where(:root:not([data-theme=dark])) #drawer-connect .card label,:where(:root:not([data-theme=dark])) #drawer-connect .card div[role=status],:where(:root:not([data-theme=dark])) #drawer-settings .card span,:where(:root:not([data-theme=dark])) #wizard-card :is(strong,div,p,small,label,li,span),:where(:root:not([data-theme=dark])) #wizard-card .goal-card {color:var(--text)!important}
+    :where(:root:not([data-theme=dark])) #drawer-settings .card button[title=Remove] {color:var(--error)!important}
+    :where(:root:not([data-theme=dark])) #wizard-card,:where(:root:not([data-theme=dark])) #wizard-card :is(.goal-card,.ai-pick-btn,.wiz-key-card,.intro-tile,.disc-row,.disc-row>summary,.disc-body,.usage-pill-card) {
       color:var(--text);background:var(--surface);border-color:var(--border);
     }
-    #wizard-card .goal-card.selected {background:var(--surface-2);border-color:var(--text)}
+    :where(:root:not([data-theme=dark])) #wizard-card .goal-card.selected {background:var(--surface-2);border-color:var(--text)}
   }
+  :where(:root[data-theme=light]) #drawer-connect .card label,:where(:root[data-theme=light]) #drawer-connect .card div[role=status],:where(:root[data-theme=light]) #drawer-settings .card span,:where(:root[data-theme=light]) #wizard-card :is(strong,div,p,small,label,li,span),:where(:root[data-theme=light]) #wizard-card .goal-card {color:var(--text)!important}
+    :where(:root[data-theme=light]) #drawer-settings .card button[title=Remove] {color:var(--error)!important}
+    :where(:root[data-theme=light]) #wizard-card,:where(:root[data-theme=light]) #wizard-card :is(.goal-card,.ai-pick-btn,.wiz-key-card,.intro-tile,.disc-row,.disc-row>summary,.disc-body,.usage-pill-card) {
+      color:var(--text);background:var(--surface);border-color:var(--border);
+    }
+    :where(:root[data-theme=light]) #wizard-card .goal-card.selected {background:var(--surface-2);border-color:var(--text)}
+
   .thread-box .msg.is-latest {border-left:3px solid var(--muted);padding-left:11px;background:linear-gradient(90deg,var(--surface-2),transparent 80%);}
   .msg.is-latest .latest-label {font-weight:500;font-size:12px;color:var(--text);}
   .post-time {color:var(--muted);font-size:12px;font-style:italic;cursor:help;background:none;border:0;padding:3px 0;line-height:1.4;text-align:left;}
@@ -11522,8 +11544,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .thread-box .msg-pending {border-left-color:var(--review);}
   .thread-box .msg-blocked {border-left-color:var(--error);}
   @media (prefers-color-scheme:light) {
-    .filter-strip .flt-btn.has-alert {background:rgba(245,158,11,0.16)!important;border-color:rgba(180,110,0,0.6)!important;color:#7a4800!important;font-weight:600;}
+    :where(:root:not([data-theme=dark])) .filter-strip .flt-btn.has-alert {background:rgba(245,158,11,0.16)!important;border-color:rgba(180,110,0,0.6)!important;color:#7a4800!important;font-weight:600;}
   }
+  :where(:root[data-theme=light]) .filter-strip .flt-btn.has-alert {background:rgba(245,158,11,0.16)!important;border-color:rgba(180,110,0,0.6)!important;color:#7a4800!important;font-weight:600;}
+
   .msg-head .post-time {font-family:inherit}
   .thread-box .quick-reply {bottom:68px;}
   .feed-tools #mobile-reply {display:none;}
@@ -11557,13 +11581,19 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   #radar-list button {grid-template-columns:minmax(0,1fr) auto;}
   .thread-box .thread-head strong {overflow-wrap:anywhere}
   .msg-body,.thread-box,.thread-box .msg {scroll-margin:120px 0;}
-  @media(prefers-color-scheme:light){
-    #auth-gate .card :is(strong,li,ol,div,p,label,small),#auth-gate input {color:var(--text)!important}
-    #auth-gate input {background:var(--surface)!important}
-    #auth-gate #login-err {color:var(--error)!important}
-    #toast {background:var(--action);color:var(--ink)}
-    .summary-picker,.summary-picker p,.summary-picker label {color:var(--text)}
+  @media (prefers-color-scheme:light) {
+    :where(:root:not([data-theme=dark])) #auth-gate .card :is(strong,li,ol,div,p,label,small),:where(:root:not([data-theme=dark])) #auth-gate input {color:var(--text)!important}
+    :where(:root:not([data-theme=dark])) #auth-gate input {background:var(--surface)!important}
+    :where(:root:not([data-theme=dark])) #auth-gate #login-err {color:var(--error)!important}
+    :where(:root:not([data-theme=dark])) #toast {background:var(--action);color:var(--ink)}
+    :where(:root:not([data-theme=dark])) .summary-picker,:where(:root:not([data-theme=dark])) .summary-picker p,:where(:root:not([data-theme=dark])) .summary-picker label {color:var(--text)}
   }
+  :where(:root[data-theme=light]) #auth-gate .card :is(strong,li,ol,div,p,label,small),:where(:root[data-theme=light]) #auth-gate input {color:var(--text)!important}
+    :where(:root[data-theme=light]) #auth-gate input {background:var(--surface)!important}
+    :where(:root[data-theme=light]) #auth-gate #login-err {color:var(--error)!important}
+    :where(:root[data-theme=light]) #toast {background:var(--action);color:var(--ink)}
+    :where(:root[data-theme=light]) .summary-picker,:where(:root[data-theme=light]) .summary-picker p,:where(:root[data-theme=light]) .summary-picker label {color:var(--text)}
+
   #radar-rail {position:fixed;top:90px;left:5px;bottom:64px;overflow:auto;z-index:8;}
   #radar-rail button {display:block;cursor:pointer;border:0;background:none;min-height:29px;width:27px;color:var(--muted);padding:0}
   .dot::before {display:inline-block;content:"";width:8px;height:8px;border-radius:50%;background:currentColor;}
@@ -11643,11 +11673,34 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   @media(max-width:700px){.thread-box .thread-head .badge-acl {display:none;}.thread-box .thread-head .menu-guests {display:block;}}
   /* ---- 4.12.0: slim bar, + composer, one-line older messages, previews ---- */
   [hidden] {display:none!important;}
+  /* 4.12.1: text colours that used to be fixed pastels for the dark design follow the theme. */
+  :root {--tx-strong:#f1f5f9;--tx-soft:#cbd5e1;--tx-good:#a7f3d0;--tx-warn:#fde68a;--tx-bad:#fda4af;--tx-info:#bae6fd;--tx-indigo:#c7d2fe;
+    --drawer-bg:#0b1120;--chip-bg:#242f59;--chip-line:#5567b6;--agentchip-bg:#103d3b;--agentchip-line:#24665c;--disc-bg:rgba(7,11,20,0.72);--disc-open:rgba(30,41,59,0.5);}
+  @media (prefers-color-scheme:light) {:root:where(:not([data-theme=dark])) {--tx-strong:#19212e;--tx-soft:#3f4b5c;--tx-good:#085a40;--tx-warn:#6e4100;--tx-bad:#9b1236;--tx-info:#0a4f8c;--tx-indigo:#3730a3;
+    --drawer-bg:#ffffff;--chip-bg:#e8ebfb;--chip-line:#6b74c9;--agentchip-bg:#e0f3ee;--agentchip-line:#4f9a86;--disc-bg:#f3f5f8;--disc-open:#e7ecf2;}}
+  :root:where([data-theme=light]) {--tx-strong:#19212e;--tx-soft:#3f4b5c;--tx-good:#085a40;--tx-warn:#6e4100;--tx-bad:#9b1236;--tx-info:#0a4f8c;--tx-indigo:#3730a3;
+    --drawer-bg:#ffffff;--chip-bg:#e8ebfb;--chip-line:#6b74c9;--agentchip-bg:#e0f3ee;--agentchip-line:#4f9a86;--disc-bg:#f3f5f8;--disc-open:#e7ecf2;}
+  /* 4.12.1: hints in fields are readable text (7:1 in both themes), not a browser default grey. */
+  ::placeholder {color:var(--ux-muted);opacity:1;}
+  /* 4.12.1 History: one quiet bar on the older side of the conversation; rows appear when opened. */
+  .history-panel {margin:4px 0 8px;border:1px dashed var(--ux-line,var(--border));border-radius:10px;}
+  .history-panel.open {border-style:solid;}
+  .history-head {display:flex;align-items:center;gap:10px;padding:4px 8px;}
+  .history-toggle,.history-more {background:none;border:none;color:var(--ux-text,var(--text));font:inherit;font-weight:600;padding:6px 4px;cursor:pointer;min-height:36px;}
+  .history-toggle:disabled {cursor:default;color:var(--ux-muted,var(--muted));font-weight:500;}
+  .history-more {margin-left:auto;color:var(--tx-info);text-decoration:underline;text-underline-offset:3px;}
+  .history-toggle .count {display:inline-block;min-width:1.5em;padding:0 5px;border:1.5px solid currentColor;border-radius:999px;font-weight:750;text-align:center;line-height:1.35;}
+  .history-rows {padding:0 8px 6px;}
+  .bar-chip .count {display:inline-block;min-width:1.5em;padding:0 5px;border:1.5px solid currentColor;border-radius:999px;font-weight:750;text-align:center;line-height:1.35;}
+  .theme-switching,.theme-switching *,.theme-switching *::before,.theme-switching *::after {transition:none!important;}
   /*UX412-TOKENS-BEGIN*/
   :root {--ux-bg:#0d1119;--ux-surface:#151b25;--ux-raised:#1b2230;--ux-text:#eef2f7;--ux-muted:#b1bdce;--ux-line:#374356;
     --ux-amber:#ffd386;--ux-red:#ffacb3;--ux-chip-bg:#202938;--ux-chip-text:#d5deff;--ux-fab-bg:#b9bcff;--ux-fab-text:#0d1119;}
-  @media (prefers-color-scheme:light) {:root {--ux-bg:#f3f5f8;--ux-surface:#ffffff;--ux-raised:#ffffff;--ux-text:#19212e;--ux-muted:#4c596b;--ux-line:#c9d1da;
+  @media (prefers-color-scheme:light) {:root:where(:not([data-theme=dark])) {--ux-bg:#f3f5f8;--ux-surface:#ffffff;--ux-raised:#ffffff;--ux-text:#19212e;--ux-muted:#3f4b5c;--ux-line:#c9d1da;
     --ux-amber:#875000;--ux-red:#a42332;--ux-chip-bg:#edf1f5;--ux-chip-text:#33407a;--ux-fab-bg:#4338a5;--ux-fab-text:#ffffff;}}
+  :root:where([data-theme=light]) {--ux-bg:#f3f5f8;--ux-surface:#ffffff;--ux-raised:#ffffff;--ux-text:#19212e;--ux-muted:#3f4b5c;--ux-line:#c9d1da;
+    --ux-amber:#875000;--ux-red:#a42332;--ux-chip-bg:#edf1f5;--ux-chip-text:#33407a;--ux-fab-bg:#4338a5;--ux-fab-text:#ffffff;}
+
   /*UX412-TOKENS-END*/
   header {padding:6px 16px;}
   .header-inner {flex-wrap:nowrap;min-height:40px;}
@@ -11762,7 +11815,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     .bar-tools .btn.primary {display:none;}
     .bar-tools select {max-width:120px;}
     #room-switch {order:1;} #needs-ok-chip {order:2;} #requests-menu {order:3;} #btn-lockdown-top {order:4;}
-    #view-menu {order:5;} #typing-pill {order:6;} .bar-tools .feed-tools {order:7;}
+    #view-menu {order:5;} #theme-menu {order:6;} #typing-pill {order:7;} .bar-tools .feed-tools {order:8;}
+    #theme-chip .theme-label {display:none;}
     .bar-menu {position:static;}
     .bar-pop {left:8px;right:8px;width:auto;top:100%;}
     .msg.message-folded .req-badge {max-width:96px;overflow:hidden;text-overflow:ellipsis;}
@@ -11787,9 +11841,9 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <div id="google-btn-slot"></div>
     </div>
 
-    <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28);border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:13px;color:#e0f2fe">
+    <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28);border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:13px;color:var(--tx-info)">
       <strong>Sign In with 1Password Autofill:</strong>
-      <ol style="margin:6px 0 0 18px;padding:0;color:#cbd5e1">
+      <ol style="margin:6px 0 0 18px;padding:0;color:var(--tx-soft)">
         <li>Click the <strong>1Password icon</strong> in the password box below to autofill your <strong>AI Switchboard</strong> login.</li>
         <li>Or open <strong>(XX) AI Switchboard</strong> in 1Password, copy <strong>password</strong>, and click <strong>Open My Space</strong>.</li>
       </ol>
@@ -11798,7 +11852,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     <form onsubmit="submitLogin(event)" method="post" action="#login">
       <input type="text" name="username" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
       <input type="password" id="token-input" name="password" autocomplete="current-password" placeholder="Autofill with 1Password (or paste password)..." style="width:100%;margin-bottom:10px" required>
-      <div id="login-err" style="color:#fda4af;font-size:13px;min-height:18px;margin-bottom:10px"></div>
+      <div id="login-err" style="color:var(--tx-bad);font-size:13px;min-height:18px;margin-bottom:10px"></div>
       <button type="submit" class="btn primary" style="width:100%;min-height:46px;font-size:14.5px">Open My Space</button>
     </form>
   </div>
@@ -11811,19 +11865,19 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <div class="ham-wrap">
         <button class="btn" type="button" id="btn-hamburger" aria-label="Main Menu" title="Menu &amp; Quick Intro" style="min-width:40px;padding:7px 11px;font-size:16px" onclick="toggleHamburgerMenu(event)">&#9776;</button>
         <div id="hamburger-menu" class="ham-menu">
-          <button type="button" class="ham-item" onclick="openQuickIntro(true)"><span><strong>Quick Intro Tour</strong></span><span style="color:#38bdf8;font-size:11.5px">30s</span></button>
+          <button type="button" class="ham-item" onclick="openQuickIntro(true)"><span><strong>Quick Intro Tour</strong></span><span style="color:var(--tx-info);font-size:11.5px">30s</span></button>
           <button type="button" class="ham-item" onclick="openWizardAtStep(1)"><span>Guided Setup Wizard</span><span>&rarr;</span></button>
           <button type="button" class="ham-item" onclick="openWizardAtStep(4)"><span>How Privacy &amp; Overrides Work</span><span>&rarr;</span></button>
           <div class="ham-sep"></div>
           <button type="button" class="ham-item" onclick="closeHamburger();showAgents()"><span>Manage agents and access</span><span>&rarr;</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();toggleConnectDrawer()"><span>+ Invite AI Sessions</span><span>24h</span></button>
-          <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('sealed')"><span>Sealed Data Vault (Blind Handles)</span><span style="color:#a7f3d0;font-size:11px">v4.6</span></button>
+          <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('sealed')"><span>Sealed Data Vault (Blind Handles)</span><span style="color:var(--tx-good);font-size:11px">v4.6</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('safety')"><span>Safety &amp; Privacy Rules</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('phone')"><span>Phone Alerts</span></button>
           <button type="button" class="ham-item" id="ham-family-btn" style="display:none" onclick="closeHamburger();openSettingsTabDirect('family')"><span>Family Spaces</span></button>
           <div class="ham-sep"></div>
           <button type="button" class="ham-item" onclick="closeHamburger();setUXMode(uxMode==='power'?'simple':'power')"><span>Switch Simple / Power View</span></button>
-          <button type="button" class="ham-item" style="color:#fda4af" onclick="closeHamburger();toggleLockdown()"><span>Pause / Resume All AIs</span></button>
+          <button type="button" class="ham-item" style="color:var(--tx-bad)" onclick="closeHamburger();toggleLockdown()"><span>Pause / Resume All AIs</span></button>
           <button type="button" class="ham-item" style="color:var(--muted)" onclick="closeHamburger();logout()"><span>Sign Out</span></button>
         </div>
       </div>
@@ -11847,6 +11901,17 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <div class="bar-pop" id="requests-pop" role="group" aria-label="Open requests"></div>
       </details>
       <button class="btn bar-chip typing" type="button" id="typing-pill" hidden aria-expanded="false" aria-controls="live-bar"></button>
+      <details class="bar-menu" id="theme-menu">
+        <summary class="btn" id="theme-chip" aria-label="Theme: System"><span aria-hidden="true">&#9680;</span> <span class="theme-label">System</span></summary>
+        <div class="bar-pop" role="group" aria-label="Theme">
+          <div class="pop-label">Theme</div>
+          <div class="filter-strip">
+            <button class="flt-btn" type="button" data-theme-pick="system" aria-pressed="true">System</button>
+            <button class="flt-btn" type="button" data-theme-pick="light" aria-pressed="false">Light</button>
+            <button class="flt-btn" type="button" data-theme-pick="dark" aria-pressed="false">Dark</button>
+          </div>
+        </div>
+      </details>
       <details class="bar-menu" id="view-menu">
         <summary class="btn">View &#9662;</summary>
         <div class="bar-pop" role="group" aria-label="View options">
@@ -11889,15 +11954,15 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   <div class="drawer-inner" style="max-width:780px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap">
       <div>
-        <strong style="font-size:18px;color:#fff">Invite an AI Session</strong>
-        <div style="font-size:14.5px;color:#cbd5e1">Click an AI below &mdash; a temporary 24-hour invite is copied in one click (zero keys to store).</div>
+        <strong style="font-size:18px;color:var(--tx-strong)">Invite an AI Session</strong>
+        <div style="font-size:14.5px;color:var(--tx-soft)">Click an AI below &mdash; a temporary 24-hour invite is copied in one click (zero keys to store).</div>
       </div>
       <button class="btn ghost" type="button" style="font-size:14px" onclick="toggleConnectDrawer()">Close &times;</button>
     </div>
 
     <div class="card" style="margin-bottom:12px">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-        <label style="font-size:14.5px;color:#e2e8f0;font-weight:600">Invite into:</label>
+        <label style="font-size:14.5px;color:var(--tx-strong);font-weight:600">Invite into:</label>
         <select id="invite-thread-select" style="flex:1;min-width:220px;font-size:14.5px"></select>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px">
@@ -11905,7 +11970,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <button class="btn safe" style="min-height:48px;font-size:15px" type="button" onclick="quickOneClickInvite('gemini')">+ Copy Gemini Invite</button>
         <button class="btn safe" style="min-height:48px;font-size:15px" type="button" onclick="quickOneClickInvite('claude')">+ Copy Claude Invite</button>
       </div>
-      <div id="quick-invite-result" style="display:none;margin-top:12px;padding:12px 14px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);border-radius:11px;font-size:14.5px;color:#a7f3d0"></div>
+      <div id="quick-invite-result" style="display:none;margin-top:12px;padding:12px 14px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);border-radius:11px;font-size:14.5px;color:var(--tx-good)"></div>
     </div>
 
         <button class="btn" type="button" id="manage-agents" onclick="showAgents()" style="margin:8px 0;width:100%">Manage agents and access</button>
@@ -12004,7 +12069,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 
     <div id="spane-sealed" class="grid-2" style="display:none">
       <div class="card">
-        <strong style="font-size:14.5px;color:#a7f3d0">Seal Secret or Data Handle (Agents Never See Plaintext)</strong>
+        <strong style="font-size:14.5px;color:var(--tx-good)">Seal Secret or Data Handle (Agents Never See Plaintext)</strong>
         <p style="font-size:12.5px;color:var(--muted);margin:5px 0 10px">Encrypts with <code>ML-KEM-1024</code> and gives your AIs an opaque <code>sb_sealed_...</code> handle. The Switchboard injects it out-of-band and permanently destroys the secret once Max Uses or Expiry hits:</p>
         <form onsubmit="createSealedHandle(event)" style="display:flex;flex-direction:column;gap:8px">
           <input id="seal-name" placeholder="Label (e.g. GitHub Repo Read Token)" style="font-size:13px;padding:8px 10px" required>
@@ -12037,7 +12102,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <input id="seal-desc" placeholder="Safe instruction for AIs (e.g. Use GET on repo contents endpoint)" style="font-size:12.5px;padding:8px 10px">
           <button class="btn safe" type="submit">Seal &amp; Create Opaque Handle</button>
         </form>
-        <div id="seal-created-box" style="display:none;margin-top:10px;padding:10px 12px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.4);border-radius:10px;font-size:12.5px;color:#a7f3d0"></div>
+        <div id="seal-created-box" style="display:none;margin-top:10px;padding:10px 12px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.4);border-radius:10px;font-size:12.5px;color:var(--tx-good)"></div>
       </div>
 
       <div class="card">
@@ -12076,14 +12141,14 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 
     <div id="spane-family" class="grid-2" style="display:none">
       <div class="card">
-        <strong style="font-size:14px;color:#c7d2fe">Separate Family Switchboards</strong>
+        <strong style="font-size:14px;color:var(--tx-indigo)">Separate Family Switchboards</strong>
         <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Each family member gets a completely private space:</p>
         <div id="tenants-list-box" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;font-size:12.5px"></div>
         <form onsubmit="addFamilyTenant(event)" style="display:flex;gap:6px">
           <input id="new-tenant-email" type="email" placeholder="owner@example.org" style="flex:1;padding:8px 10px;font-size:13px" required>
           <button class="btn primary" type="submit">Add Person</button>
         </form>
-        <pre id="new-tenant-output" style="display:none;margin-top:8px;padding:10px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
+        <pre id="new-tenant-output" style="display:none;margin-top:8px;padding:10px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:var(--tx-good)"></pre>
       </div>
       <div class="card">
         <strong style="font-size:14px">One-Click Google Sign-In Setup</strong>
@@ -12130,7 +12195,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <div>
           <strong style="font-size:17px;color:#fff">Interactive Setup &amp; Ideas Wizard</strong>
-          <div style="font-size:13px;color:#c7d2fe;margin-top:2px">Answer 3 quick questions and we&apos;ll create the exact copy-paste lines to connect your AIs.</div>
+          <div style="font-size:13px;color:var(--tx-indigo);margin-top:2px">Answer 3 quick questions and we&apos;ll create the exact copy-paste lines to connect your AIs.</div>
         </div>
         <button class="btn ghost" type="button" style="min-height:32px;padding:4px 11px;font-size:12.5px" onclick="hideWizard()">Hide Guide &times;</button>
       </div>
@@ -12144,10 +12209,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 
       <!-- WIZARD STEP 1: WHAT CAN BE DONE WITH IT? -->
       <div id="wstep-1">
-        <div style="font-size:14px;font-weight:600;color:#f1f5f9">Question 1: What would you like two AIs to team up on for you?</div>
+        <div style="font-size:14px;font-weight:600;color:var(--tx-strong)">Question 1: What would you like two AIs to team up on for you?</div>
         <div style="font-size:12.5px;color:var(--muted);margin-top:2px">Tap any idea below to see how your switchboard helps:</div>
         <div class="goal-grid" id="wiz-goal-grid"></div>
-        <div id="wiz-goal-explain" style="margin-top:12px;padding:12px 14px;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.3);border-radius:12px;font-size:13px;color:#e0f2fe"></div>
+        <div id="wiz-goal-explain" style="margin-top:12px;padding:12px 14px;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.3);border-radius:12px;font-size:13px;color:var(--tx-info)"></div>
         <div style="margin-top:14px;display:flex;justify-content:flex-end">
           <button type="button" class="btn primary" onclick="goWizardStep(2)">Next: Pick Which AIs to Use &rarr;</button>
         </div>
@@ -12155,7 +12220,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 
       <!-- WIZARD STEP 2: WHICH AI SESSIONS ARE YOU OPENING? -->
       <div id="wstep-2" style="display:none">
-        <div style="font-size:14px;font-weight:600;color:#f1f5f9">Question 2: Which AI tabs do you want in this conversation?</div>
+        <div style="font-size:14px;font-weight:600;color:var(--tx-strong)">Question 2: Which AI tabs do you want in this conversation?</div>
         <div style="font-size:12.5px;color:var(--muted);margin-top:2px">Tap 2 (or more) AIs below &mdash; you can even pick <code>chatgpt</code> and <code>chatgpt-2</code> to make two separate ChatGPT browser tabs debate each other!</div>
         <div class="ai-pick-grid" id="wiz-ai-grid"></div>
         <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -12166,8 +12231,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
 
       <!-- WIZARD STEP 3: 1-CLICK AUTO-GENERATED INVITES (ZERO KEYS NEEDED!) -->
       <div id="wstep-3" style="display:none">
-        <div style="font-size:14px;font-weight:600;color:#f1f5f9">Step 3: Click once per AI to copy its ready-to-paste invite</div>
-        <div style="font-size:12.5px;color:#a7f3d0;margin-top:2px">No keys needed! Each click below automatically creates a temporary 24-hour pass and copies the 2-line message to your clipboard:</div>
+        <div style="font-size:14px;font-weight:600;color:var(--tx-strong)">Step 3: Click once per AI to copy its ready-to-paste invite</div>
+        <div style="font-size:12.5px;color:var(--tx-good);margin-top:2px">No keys needed! Each click below automatically creates a temporary 24-hour pass and copies the 2-line message to your clipboard:</div>
         <div id="wiz-keys-container"></div>
         <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn" onclick="goWizardStep(2)">&larr; Back</button>
@@ -12178,16 +12243,16 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <!-- WIZARD STEP 4: LARGE-TEXT PRIVACY & OVERRIDE SUMMARY WITH PROGRESSIVE DISCLOSURE -->
       <div id="wstep-4" style="display:none">
         <div style="font-size:17px;font-weight:700;color:#fff;margin-bottom:6px">Your Chats Stay Private &mdash; And You Can Always Override</div>
-        <div style="font-size:15px;color:#e2e8f0;margin-bottom:14px">Personal info (emails, phone numbers, passwords, files) automatically pauses in a <strong>yellow box</strong> before any other AI sees it.</div>
+        <div style="font-size:15px;color:var(--tx-strong);margin-bottom:14px">Personal info (emails, phone numbers, passwords, files) automatically pauses in a <strong>yellow box</strong> before any other AI sees it.</div>
 
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:14px">
           <div class="usage-pill-card" style="border-color:rgba(16,185,129,0.45);background:rgba(16,185,129,0.1)">
-            <strong style="color:#6ee7b7">Green: Hide Private Info &amp; Send</strong><br>
-            <span style="font-size:14px;color:#cbd5e1">Safe default &mdash; scrubs emails/phones to <code>[REDACTED]</code> and sends.</span>
+            <strong style="color:var(--tx-good)">Green: Hide Private Info &amp; Send</strong><br>
+            <span style="font-size:14px;color:var(--tx-soft)">Safe default &mdash; scrubs emails/phones to <code>[REDACTED]</code> and sends.</span>
           </div>
           <div class="usage-pill-card" style="border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.1)">
-            <strong style="color:#fde68a">Amber: Send As-Is (Override)</strong><br>
-            <span style="font-size:14px;color:#cbd5e1">Your override when you <em>want</em> your AIs to see the full detail or file.</span>
+            <strong style="color:var(--tx-warn)">Amber: Send As-Is (Override)</strong><br>
+            <span style="font-size:14px;color:var(--tx-soft)">Your override when you <em>want</em> your AIs to see the full detail or file.</span>
           </div>
         </div>
 
@@ -12195,7 +12260,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <summary>See a side-by-side example (Scrubbing vs. Override)</summary>
           <div class="disc-body">
             <div style="margin-bottom:10px">
-              <strong style="color:#fde68a">Paused draft:</strong> &ldquo;Call our contractor at <span class="hl-warn">408-555-0149</span> or email <span class="hl-warn">alex@example.com</span>.&rdquo;
+              <strong style="color:var(--tx-warn)">Paused draft:</strong> &ldquo;Call our contractor at <span class="hl-warn">408-555-0149</span> or email <span class="hl-warn">alex@example.com</span>.&rdquo;
             </div>
             <div style="margin-bottom:8px">
               &bull; Click <span class="hl-safe">Hide Private Info &amp; Send</span> &rarr; other AIs see: &ldquo;Call our contractor at <span class="hl-safe">[REDACTED]</span> or email <span class="hl-safe">[REDACTED]</span>.&rdquo;
@@ -12284,13 +12349,13 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <div>
         <span class="pill sky" style="font-size:12.5px;font-weight:700;margin-bottom:8px">Quick Intro</span>
         <h2 style="margin:0;font-size:24px;line-height:1.25;color:#fff">Put Your AIs in One Private Room</h2>
-        <p style="margin:8px 0 0;font-size:16px;line-height:1.5;color:#cbd5e1">Connect 2 or more AIs (ChatGPT, Gemini, Claude) so they can talk to each other &mdash; while personal info automatically pauses for your OK.</p>
+        <p style="margin:8px 0 0;font-size:16px;line-height:1.5;color:var(--tx-soft)">Connect 2 or more AIs (ChatGPT, Gemini, Claude) so they can talk to each other &mdash; while personal info automatically pauses for your OK.</p>
       </div>
       <button class="btn" type="button" style="min-height:38px;padding:6px 12px;font-size:16px" title="Close" onclick="dismissQuickIntro(false)">&times;</button>
     </div>
 
     <!-- HIGHLIGHTED USAGES (BIG, SCANNABLE, ZERO WALL OF TEXT) -->
-    <div style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#93c5fd;margin-bottom:8px">Popular Ways to Use It</div>
+    <div style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--tx-info);margin-bottom:8px">Popular Ways to Use It</div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px">
       <div class="usage-pill-card"><span class="usage-tag">Second Opinion</span> <strong>ChatGPT</strong> writes a plan or email &rarr; <strong>Gemini</strong> catches what it missed.</div>
       <div class="usage-pill-card"><span class="usage-tag">Pros vs. Cons</span> <strong>Two ChatGPT tabs</strong> debate both sides of a trip, purchase, or decision.</div>
@@ -12554,8 +12619,19 @@ const UX412=(function(){
   function isTypingTarget(el){
     return !!el && (el.isContentEditable===true || /^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName||""));
   }
+  // 4.12.1 History: where a conversation's main view starts. ids are its loaded posted message ids,
+  // oldest first. The newest n stay in the main view; a boundary already shown never moves later,
+  // so arrivals add rows instead of pushing read, opened or focused rows into History. With a status
+  // filter everything matching stays in the main view. A pin (jump or Back target) older than the
+  // boundary opens History for as long as the pin lasts.
+  function historyCut(ids,n,prevFrom,pin,all){
+    if (!all || !ids.length) return {from:-Infinity,temp:false};
+    let from=ids.length>n ? ids[ids.length-n] : ids[0];
+    if (prevFrom>0) from=Math.min(from,prevFrom);
+    return {from:from,temp:pin>0 && pin<from};
+  }
   return {requests:requests,level:level,reason:reason,nextChange:nextChange,verdict:verdict,answers:answers,cites:cites,names:names,PeekStack:PeekStack,
-    pickAnchor:pickAnchor,mostlyVisible:mostlyVisible,refKind:refKind,draftKey:draftKey,isTypingTarget:isTypingTarget};
+    pickAnchor:pickAnchor,mostlyVisible:mostlyVisible,refKind:refKind,draftKey:draftKey,isTypingTarget:isTypingTarget,historyCut:historyCut};
 })();
 /*UX412-END*/
 // ---- 4.12.0 dashboard behaviour (composer, references, reading place, requests) ----
@@ -12972,6 +13048,40 @@ function captureSource(trigger) {
     chipOffset:inFeed ? trigger.getBoundingClientRect().top-readingTop() : null,
     opened:Array.from(expandedMsgs)};
 }
+// Theme (4.12.1): System follows the OS live through the CSS media rules; Light or Dark overrides it.
+function themeChoice() {try {const t=localStorage.getItem("ab_theme");return t==="light"||t==="dark" ? t : "system";} catch (e) {return "system";}}
+function applyTheme(choice) {
+  if (choice!=="light" && choice!=="dark") choice="system";
+  try {localStorage.setItem("ab_theme",choice);} catch (e) {}
+  // Switch in one step: no colour transitions while the whole page changes theme.
+  const root=document.documentElement;
+  root.classList.add("theme-switching");
+  if (choice==="system") root.removeAttribute("data-theme");
+  else root.setAttribute("data-theme",choice);
+  void root.offsetHeight;
+  requestAnimationFrame(function(){requestAnimationFrame(function(){root.classList.remove("theme-switching");});});
+  syncThemeUI();
+}
+function syncThemeUI() {
+  const choice=themeChoice(), name=choice.charAt(0).toUpperCase()+choice.slice(1);
+  const light=choice==="light" || (choice==="system" && matchMedia("(prefers-color-scheme: light)").matches);
+  document.querySelectorAll("[data-theme-pick]").forEach(function(b){b.setAttribute("aria-pressed",String(b.dataset.themePick===choice));b.classList.toggle("active",b.dataset.themePick===choice);});
+  const chip=document.getElementById("theme-chip");
+  chip.querySelector(".theme-label").textContent=name;
+  chip.setAttribute("aria-label","Theme: "+name);
+  chip.title="Theme: "+name+(choice==="system" ? " (following this device, now "+(light ? "light" : "dark")+")" : "");
+  const meta=document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content",light ? "#f3f5f8" : "#070b14");
+}
+document.querySelectorAll("[data-theme-pick]").forEach(function(b){b.onclick=function(){applyTheme(b.dataset.themePick);document.getElementById("theme-menu").open=false;};});
+matchMedia("(prefers-color-scheme: light)").addEventListener("change",syncThemeUI);
+syncThemeUI();
+// A count shown as a badge in front of its words: "(3) need your OK".
+function countLabel(el,n,words) {
+  const badge=document.createElement("span");
+  badge.className="count";badge.textContent=String(n);
+  el.replaceChildren(badge,document.createTextNode(" "+words));
+}
 // Wait until the browser has laid out the last redraw.
 function afterLayout() {return new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(r);});});}
 async function jumpWithBack(ref,trigger) {
@@ -12995,13 +13105,20 @@ backPill.onclick=async function() {
   b.opened.forEach(function(k){expandedMsgs.add(k);foldedMessages.delete(k);});
   // The source row comes back open, even if a newer message has arrived below it.
   if (b.postId) {expandedMsgs.add("released:"+b.postId);foldedMessages.delete("released:"+b.postId);}
+  const jumped = !!(b.postId && !cachedPosts.has(b.postId)) || b.focus!==focusedThreadId;
   if (b.postId && !cachedPosts.has(b.postId)) jumpBefore=b.postId+1;
   if (b.focus!==focusedThreadId) selectThread(b.focus,"");
   await loadingFeed;
   await refreshState();
+  // History goes back to how it was before the jump.
+  if (lastJumpPin) {
+    if (lastJumpPin.had) threadPinFrom.set(lastJumpPin.tid,lastJumpPin.had); else threadPinFrom.delete(lastJumpPin.tid);
+    lastJumpPin = null;
+  }
   // Pin after the reload: a focus change or an older page resets the feed, which drops pins.
   if (b.postId && b.tid) {
     threadPinFrom.set(b.tid,Math.min(threadPinFrom.get(b.tid)||b.postId,b.postId));
+    if (jumped) mainFrom.delete(b.tid);
     await refreshState();
   }
   let el=b.postId ? document.getElementById("post-"+b.postId) : document.getElementById("conversation-"+b.tid);
@@ -13178,7 +13295,8 @@ function drawRequests() {
   const menu=document.getElementById("requests-menu"), chip=document.getElementById("requests-chip"), pop=document.getElementById("requests-pop");
   const worst=openRequests.some(function(r){return r.level==="red";}) ? "red" : openRequests.some(function(r){return r.level==="amber";}) ? "amber" : "";
   menu.hidden=!openRequests.length && !doneRequests.length;
-  chip.textContent="Open requests ("+openRequests.length+")";
+  countLabel(chip,openRequests.length,openRequests.length===1 ? "open request" : "open requests");
+  chip.setAttribute("aria-label","Open requests: "+openRequests.length);
   chip.className="btn bar-chip"+(worst ? " req-"+worst : "");
   const keepOpen=menu.open;
   pop.replaceChildren();
@@ -13422,7 +13540,7 @@ function renderWizard() {
         '</div>' +
         '<button type="button" class="btn safe" data-mint-copy="1">Create &amp; Copy 24h Invite for ' + esc(basePrefix) + '</button>' +
       '</div>' +
-      '<div data-mint-msg="1" style="font-size:12.5px;color:#6ee7b7;margin-top:8px;display:none"></div>';
+      '<div data-mint-msg="1" style="font-size:12.5px;color:var(--tx-good);margin-top:8px;display:none"></div>';
 
     card.querySelector("[data-mint-copy]").onclick = async function() {
       const btn = card.querySelector("[data-mint-copy]");
@@ -13508,12 +13626,12 @@ async function loadSealedHandles() {
     }
     const agScope = (s.allowed_agents && s.allowed_agents.length) ? s.allowed_agents.join(", ") : "all AIs in this space";
     const logs = s.usage_log || [];
-    const lastLog = logs.length ? ('<div style="font-size:11px;color:#bae6fd;margin-top:5px">Last used by @' + esc(logs[logs.length-1].agent) + ' &rarr; HTTP ' + logs[logs.length-1].http_status + '</div>') : '';
+    const lastLog = logs.length ? ('<div style="font-size:11px;color:var(--tx-info);margin-top:5px">Last used by @' + esc(logs[logs.length-1].agent) + ' &rarr; HTTP ' + logs[logs.length-1].http_status + '</div>') : '';
     row.innerHTML =
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">' +
         '<strong>' + esc(s.name) + '</strong> ' + stBadge +
       '</div>' +
-      '<div class="mono" style="font-size:11.5px;color:#a5b4fc;margin-top:3px">' + esc(s.handle) + '</div>' +
+      '<div class="mono" style="font-size:11.5px;color:var(--tx-indigo);margin-top:3px">' + esc(s.handle) + '</div>' +
       '<div style="font-size:11.5px;color:var(--muted);margin-top:3px">Allowed: ' + esc(s.allowed_url_prefix) + ' &middot; Agents: ' + esc(agScope) + '</div>' +
       lastLog +
       (s.status === "active"
@@ -13693,6 +13811,66 @@ const threadMsgShown = new Map(); // tid -> how many non-pending messages to sho
 // tid -> message id a jump or Back opened the conversation at. Everything from that message to the
 // newest stays shown, so later arrivals add rows instead of pushing the target off the page.
 const threadPinFrom = new Map();
+// tid -> first message id of the main view (History boundary); it only moves earlier until the feed resets.
+const mainFrom = new Map();
+// Conversations whose History the owner opened, by space|room|conversation; kept per browser.
+const historyOpen = new Set((function(){try {return JSON.parse(localStorage.getItem("ab_history_open")||"[]");} catch (e) {return [];}})());
+function saveHistoryOpen() {try {localStorage.setItem("ab_history_open",JSON.stringify(Array.from(historyOpen).slice(-500)));} catch (e) {}}
+// The last jump's pin, so Back can put History back the way it was.
+let lastJumpPin = null;
+function historyPanel(t, key, items, open, temp, renderItem) {
+  // A conversation's id is its first message: once that is loaded, nothing older exists for it.
+  const older = hasOlder && !cachedPosts.has(t.tid);
+  if (!items.length && !older) return null;
+  const sec = document.createElement("section");
+  sec.className = "history-panel" + (open && items.length ? " open" : "");
+  sec.id = "history-" + t.tid;
+  sec.setAttribute("aria-label", "Earlier messages in Conversation #" + t.tid);
+  const head = document.createElement("div");
+  head.className = "history-head";
+  const tog = document.createElement("button");
+  tog.type = "button";
+  tog.className = "history-toggle";
+  tog.setAttribute("aria-controls", "history-rows-" + t.tid);
+  tog.setAttribute("aria-expanded", String(open && items.length > 0));
+  tog.disabled = !items.length;
+  const arrow = document.createElement("span");
+  arrow.className = "history-arrow";
+  arrow.setAttribute("aria-hidden", "true");
+  arrow.textContent = open && items.length ? "\u25be" : "\u25b8";
+  const badge = document.createElement("span");
+  badge.className = "count";
+  badge.textContent = String(items.length);
+  tog.append(arrow, " History ", badge, items.length === 1 ? " earlier message" : " earlier messages");
+  if (!items.length) tog.replaceChildren(arrow, " History \u00b7 no earlier messages loaded yet");
+  tog.onclick = function() {
+    if (historyOpen.has(key) || temp) {
+      historyOpen.delete(key);
+      if (temp) threadPinFrom.delete(t.tid);
+    } else historyOpen.add(key);
+    saveHistoryOpen();
+    refreshState();
+  };
+  head.appendChild(tog);
+  if (older) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "history-more";
+    more.textContent = "Load older";
+    more.title = "Load the previous page of messages";
+    more.onclick = function() { historyOpen.add(key); saveHistoryOpen(); refreshState(true); };
+    head.appendChild(more);
+  }
+  sec.appendChild(head);
+  if (open && items.length) {
+    const rows = document.createElement("div");
+    rows.className = "history-rows";
+    rows.id = "history-rows-" + t.tid;
+    items.forEach(function(item) { rows.appendChild(renderItem(item)); });
+    sec.appendChild(rows);
+  }
+  return sec;
+}
 function itemTime(i) { return (i.data && i.data.created_at) || ""; }
 function itemOrder(a, b) {
   const ta = itemTime(a), tb = itemTime(b);
@@ -13890,7 +14068,11 @@ async function openReference(kind, n) {
       // A jump loads the page ending at the target; catch up to the newest message first, then
       // open this conversation from the target down, counting only its own messages.
       await refreshState();
+      lastJumpPin = {tid:tid, had:threadPinFrom.get(tid)||0};
       threadPinFrom.set(tid,Math.min(threadPinFrom.get(tid)||msg,msg));
+      // The first render after a jump only had the page around the target; measure the main view again
+      // from the newest message now that it is loaded, so the target opens History instead of the main view.
+      mainFrom.delete(tid);
       await refreshState();
     }
     const target=msg ? document.getElementById("post-"+msg) : document.getElementById("conversation-"+tid);
@@ -14119,7 +14301,7 @@ async function generateBatchSessions() {
     const row = document.createElement("div");
     row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;flex-wrap:wrap";
     row.innerHTML =
-      '<div><strong style="color:#a7f3d0;font-size:13px">@' + esc(s.agent) + '</strong> <span style="font-size:11px;color:var(--muted)">(' + ttl + 'h pass' + (tid ? ' &middot; Conversation #' + tid : '') + ')</span></div>' +
+      '<div><strong style="color:var(--tx-good);font-size:13px">@' + esc(s.agent) + '</strong> <span style="font-size:11px;color:var(--muted)">(' + ttl + 'h pass' + (tid ? ' &middot; Conversation #' + tid : '') + ')</span></div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
         '<button type="button" class="btn safe" data-cp-chat="1" style="min-height:30px;padding:3px 10px;font-size:11.5px">Copy Chat Prompt</button>' +
         '<button type="button" class="btn" data-cp-cli="1" style="min-height:30px;padding:3px 10px;font-size:11.5px">Copy Claude CLI</button>' +
@@ -14306,7 +14488,7 @@ async function loadBoardTokens() {
     activeCount++;
     const row = document.createElement("div");
     row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)";
-    const kind = t.expires_at ? '<span style="color:#bae6fd;font-size:11px">Temp pass</span>' : '<span style="color:var(--muted);font-size:11px">Permanent</span>';
+    const kind = t.expires_at ? '<span style="color:var(--tx-info);font-size:11px">Temp pass</span>' : '<span style="color:var(--muted);font-size:11px">Permanent</span>';
     row.innerHTML = '<span><strong>@' + esc(t.agent) + '</strong> ' + kind + '</span>';
     const btn = document.createElement("button");
     btn.type = "button";
@@ -14459,7 +14641,7 @@ async function loadPolicy() {
   (policy.watchwords || []).forEach(function(w) {
     const s = document.createElement("span");
     s.className = "chip";
-    s.innerHTML = esc(w) + ' <button type="button" style="background:none;border:0;color:#fda4af;cursor:pointer" title="Remove">&times;</button>';
+    s.innerHTML = esc(w) + ' <button type="button" style="background:none;border:0;color:var(--tx-bad);cursor:pointer" title="Remove">&times;</button>';
     s.querySelector("button").onclick = function() {
       policy.watchwords = policy.watchwords.filter(function(x) { return x !== w; });
       savePolicy();
@@ -14472,7 +14654,7 @@ async function loadPolicy() {
   (policy.allowed_link_prefixes || []).forEach(function(p) {
     const s = document.createElement("span");
     s.className = "chip";
-    s.innerHTML = esc(p) + ' <button type="button" style="background:none;border:0;color:#fda4af;cursor:pointer" title="Remove">&times;</button>';
+    s.innerHTML = esc(p) + ' <button type="button" style="background:none;border:0;color:var(--tx-bad);cursor:pointer" title="Remove">&times;</button>';
     s.querySelector("button").onclick = function() {
       policy.allowed_link_prefixes = policy.allowed_link_prefixes.filter(function(x) { return x !== p; });
       savePolicy();
@@ -14483,7 +14665,7 @@ async function loadPolicy() {
   const fbox = document.getElementById("frozen-agents-box");
   const frozenNames = Object.keys(policy.frozen_agents || {}).filter(function(k) { return policy.frozen_agents[k]; });
   if (frozenNames.length === 0) {
-    fbox.innerHTML = '<span style="color:#6ee7b7">All your AIs are allowed to chat</span>';
+    fbox.innerHTML = '<span style="color:var(--tx-good)">All your AIs are allowed to chat</span>';
   } else {
     fbox.innerHTML = "Paused AIs: ";
     frozenNames.forEach(function(ag) {
@@ -15240,6 +15422,8 @@ let feedRoom = "", cachedPosts = new Map(), newestPost = 0, hasOlder = false, fe
 function resetFeed() {
   clearMap();
   threadPinFrom.clear();
+  mainFrom.clear();
+  lastJumpPin = null;
   if (feedRoom!==currentRoom) {
     readHeads.clear();chosenThread=0;mapSearch.value="";mapFilter.value="all";mapOrder.value="recent";mapPage=30;
   }
@@ -15447,7 +15631,8 @@ async function loadFeedPage(older) {
   document.getElementById("flt-blocked").textContent = "Stopped (" + blkCnt + ")";
   const needs = document.getElementById("needs-ok-chip");
   needs.hidden = pndCnt === 0;
-  needs.textContent = "Needs your OK (" + pndCnt + ")";
+  countLabel(needs, pndCnt, pndCnt === 1 ? "needs your OK" : "need your OK");
+  needs.setAttribute("aria-label", "Needs your OK: " + pndCnt);
   [["flt-pending", pndCnt], ["flt-released", relCnt], ["flt-blocked", blkCnt]].forEach(function(x) {
     const b = document.getElementById(x[0]);
     b.classList.toggle("zero", x[1] === 0 && statusFilter !== b.id.slice(4));
@@ -15475,8 +15660,11 @@ async function loadFeedPage(older) {
         if (index===0 && t.items.some(function(i){return i.kind==="pending";})) return;
         foldThread(t,index===0);
         if (index===1) foldChildren(t,false);
+        const hk = API_PREFIX + "|" + currentRoom + "|" + t.tid;
+        if (index===1) historyOpen.add(hk); else historyOpen.delete(hk);
       });
       saveFolds();
+      saveHistoryOpen();
       refreshState();
     };
   });
@@ -15563,24 +15751,16 @@ async function loadFeedPage(older) {
     const asc = t.items.filter(function(i) { return statusFilter === "all" || i.kind === statusFilter; }).sort(itemOrder);
     const rootItem = t.items.slice().sort(itemOrder)[0];
     const posted = asc.filter(function(i) { return i.kind !== "pending"; });
-    const pin = threadPinFrom.get(t.tid) || 0;
-    const shownN = Math.max(threadMsgShown.get(t.tid) || MSGS_PER_PAGE,
-      pin ? posted.filter(function(i) { return i.data && i.data.id >= pin; }).length : 0);
-    const keep = new Set(posted.slice(Math.max(0, posted.length - shownN)));
-    const pageItems = asc.filter(function(i) { return i.kind === "pending" || keep.has(i); }); // never page away items awaiting OK
-    const olderN = asc.length - pageItems.length;
-    if (feedNewestFirst) pageItems.reverse();
-    const olderBtn = function() {
-      const ob = document.createElement("button");
-      ob.type = "button";
-      ob.className = "msg-toggle";
-      ob.style.padding = "4px 0 8px";
-      ob.textContent = "Show " + Math.min(olderN, MSGS_PER_PAGE) + " older message" + (Math.min(olderN, MSGS_PER_PAGE) === 1 ? "" : "s") + " (" + olderN + " hidden)";
-      ob.onclick = function() { threadMsgShown.set(t.tid, shownN + MSGS_PER_PAGE); refreshState(); };
-      return ob;
-    };
-    if (olderN > 0 && !feedNewestFirst) body.appendChild(olderBtn());
-    pageItems.forEach(function(item, idx) {
+    // 4.12.1: the newest messages stay in the main view; earlier loaded ones go into History.
+    const histKey = API_PREFIX + "|" + currentRoom + "|" + t.tid;
+    const cut = UX412.historyCut(posted.map(function(i) { return i.data.id; }), MSGS_PER_PAGE,
+      mainFrom.get(t.tid) || 0, threadPinFrom.get(t.tid) || 0, statusFilter === "all");
+    if (Number.isFinite(cut.from)) mainFrom.set(t.tid, cut.from);
+    const inHistory = function(i) { return i.kind !== "pending" && i.data && i.data.id < cut.from; }; // never hide items awaiting OK
+    const histItems = asc.filter(inHistory);
+    const pageItems = asc.filter(function(i) { return !inHistory(i); });
+    if (feedNewestFirst) { pageItems.reverse(); histItems.reverse(); }
+    const renderItem = function(item) {
       const indent = item === rootItem ? "" : " reply-indent";
       const div = document.createElement("div");
 
@@ -15675,9 +15855,13 @@ async function loadFeedPage(older) {
         clampLongBody(div,key);
         controlsForMessage(div,key);
       }
-      body.appendChild(div);
-    });
-    if (olderN > 0 && feedNewestFirst) body.appendChild(olderBtn());
+      return div;
+    };
+    const panel = historyPanel(t, histKey, histItems, historyOpen.has(histKey) || cut.temp, cut.temp, renderItem);
+    // History sits on the side of the older messages: above them oldest first, below them newest first.
+    if (panel && !feedNewestFirst) body.appendChild(panel);
+    pageItems.forEach(function(item) { body.appendChild(renderItem(item)); });
+    if (panel && feedNewestFirst) body.appendChild(panel);
     threadActions(box,t,body);
     markPriority(box,t.tid);
     fWrap.appendChild(box);
@@ -15826,10 +16010,13 @@ async function drawCheckins() {
       const lateReq=mine.find(function(r){return r.level==="red";}), late=!!lateReq;
       const waitReq=mine.find(function(r){return r.level==="amber";});
       const level=(ask && ask.status==="expired") || late ? "red" : owes || waitReq || (ask && ask.status!=="checked_in") ? "amber" : "quiet";
-      let text=agent+" \u00b7 "+(Number.isFinite(seen) ? (sess && sess.status==="stale" ? "last seen " : "")+agoText(seen) : "not checked in");
-      if (owes) text+=" \u00b7 owes an acknowledgement"+(sess.oldest_unanswered_id ? " of #"+sess.oldest_unanswered_id : "")+" \u00b7 "+agoText(sess.oldest_unanswered_s);
-      else if (level==="red" && late) text+=lateReq.reason==="due" ? " \u00b7 request past due" : " \u00b7 request open over 1h";
+      // 4.12.1: each part says what it measures. "seen" is the AI's last check-in or message here.
+      let text=agent+" \u00b7 "+(!Number.isFinite(seen) ? "not seen yet" : seen<60 ? "seen just now" : "seen "+agoText(seen)+" ago");
+      if (owes) text+=" \u00b7 hasn't acknowledged "+(sess.oldest_unanswered_id ? "#"+sess.oldest_unanswered_id : "your message")+" for "+agoText(sess.oldest_unanswered_s);
+      else if (level==="red" && late) text+=" \u00b7 request #"+lateReq.src+(lateReq.reason==="due" ? " past due" : " open over 1h");
       else if (waitReq) text+=" \u00b7 request #"+waitReq.src+" waiting "+agoText(Math.round((Date.now()-waitReq.created)/1000));
+      else if (ask && ask.status==="expired") text+=" \u00b7 check-in went unanswered";
+      else if (ask && ask.status!=="checked_in") text+=" \u00b7 check-in asked "+(ask.sent_s_ago<60 ? "just now" : agoText(ask.sent_s_ago)+" ago");
       chip.className="checkin-chip ci-"+level;
       const label=document.createElement("span");
       label.textContent=text;

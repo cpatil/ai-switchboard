@@ -270,6 +270,15 @@ out.mixed=who(req([ask10,m(11,"gemini-1","No CHANGE needed, SIGN-OFF on #10.",1)
 // Review #250: conversation references and links are not message citations.
 out.notMessage=["DONE with Conversation #10.","DONE in thread #10.","DONE, notes at https://example.test/log#10","DONE, see [the log](https://example.test/#10).","AGREE on conv:10."].map(function(t){return who(req([ask10,m(11,"gemini-1",t,1)],2));});
 out.stillMessage=who(req([ask10,m(11,"gemini-1","DONE with #10 (Conversation #10 stays open).",1)],2));
+// 4.12.1 History (#259): newest 10 in the main view; the boundary never moves later; filters show all;
+// a pin older than the boundary opens History temporarily.
+const ids=Array.from({length:30},(_,k)=>k+1);
+out.histFresh=UX412.historyCut(ids,10,0,0,true);
+out.histArrival=UX412.historyCut(ids.concat([31,32]),10,21,0,true);
+out.histShort=UX412.historyCut([5,6,7],10,0,0,true);
+out.histFilter=UX412.historyCut(ids,10,0,0,false).from===-Infinity;
+out.histPin=[UX412.historyCut(ids,10,21,4,true).temp,UX412.historyCut(ids,10,21,25,true).temp];
+out.histEarlier=UX412.historyCut(ids,10,12,0,true).from;
 out.notAHeading=who(req([ask10,m(11,"claude-1","EXPECTED results are 6 lines.",1)],2));
 // Review #244: owner/you after an ask prefix; Time sensitive labels; admin recipients; labels before lists.
 out.ownerPrefixes=["Pending: owner approve the plan","Waiting on owner","Waiting on you","Action needed: owner"].map(function(t,i){return req([m(20+i,"claude-1",t,0)],1).open.map(function(x){return x.assignee;}).join();});
@@ -322,6 +331,12 @@ console.log(JSON.stringify(out));`
 		"mixed":             "",
 		"notMessage":        []any{"10:gemini-1:neutral", "10:gemini-1:neutral", "10:gemini-1:neutral", "10:gemini-1:neutral", "10:gemini-1:neutral"},
 		"stillMessage":      "",
+		"histFresh":         map[string]any{"from": 21.0, "temp": false},
+		"histArrival":       map[string]any{"from": 21.0, "temp": false},
+		"histShort":         map[string]any{"from": 5.0, "temp": false},
+		"histFilter":        true,
+		"histPin":           []any{true, false},
+		"histEarlier":       12.0,
 		"notAHeading":       "10:gemini-1:neutral",
 		"ownerPrefixes":     []any{"owner", "owner", "owner", "owner"},
 		"timeSensitive":     "owner:red:due",
