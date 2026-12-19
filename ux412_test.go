@@ -77,7 +77,7 @@ func TestUX412PageShape(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"compose-fab", "compose-panel", "room-switch", "view-menu", "requests-menu", "needs-ok-chip",
-		"typing-pill", "back-pill", "new-pill", "cp-gone", "cp-more", "wire-tape-box", "wire-more", "room-pills", "flt-all"} {
+		"typing-pill", "back-pill", "new-pill", "cp-gone", "cp-more", "wire-tape-box", "room-pills", "flt-all"} {
 		if !strings.Contains(markup, `id="`+id+`"`) {
 			t.Errorf("%s missing", id)
 		}

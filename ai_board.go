@@ -11751,12 +11751,13 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .req-badge.req-amber {color:var(--ux-amber);border-color:var(--ux-amber);}
   .req-badge.req-red {color:var(--ux-red);border-color:var(--ux-red);}
   /* 4.12.2: "Happening right now" is back at the top: typing cards, then the newest messages. */
-  .live-bar {display:block;margin:0 0 12px;padding:10px 14px;}
+  .live-bar {display:block;margin:0 0 12px;padding:8px 14px;}
   .live-head {display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
   .live-title {display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--tx-strong);}
   .live-count {font-size:13px;color:var(--ux-muted);}
-  .wire-more {margin-left:auto;min-height:30px;padding:3px 11px;font-size:12.5px;}
-  .live-bar.live-folded .wire-row:nth-child(n+2) {display:none;}
+  .wire-row.wire-new {animation:wire-in .35s ease-out;}
+  @keyframes wire-in {from {opacity:0;transform:translateY(-4px);} to {opacity:1;transform:none;}}
+  @media (prefers-reduced-motion:reduce) {.wire-row.wire-new {animation:none;}}
   .wire-tape {display:flex;flex-direction:column;gap:4px;max-height:none;overflow:visible;margin-top:8px;}
   .wire-row {all:unset;box-sizing:border-box;display:flex;align-items:center;gap:9px;width:100%;padding:6px 10px;border-radius:8px;border:1px solid var(--ux-line);border-left:3px solid hsl(var(--agent-h,220) 55% var(--agent-l));background:var(--surface-2);font-size:13px;color:var(--tx-soft);cursor:pointer;}
   .wire-row:hover {border-color:var(--tx-info);}
@@ -11770,7 +11771,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .w-badge.w-sent {color:var(--tx-good);}
   .w-badge.w-ok {color:var(--tx-warn);}
   .w-badge.w-stop {color:var(--tx-bad);}
-  @media (max-width:640px){ .wire-row .w-to,.wire-row .w-age,.live-count {display:none;} .live-head {flex-wrap:nowrap;} .wire-more {min-height:28px;padding:2px 9px;} .live-bar {padding:8px 10px;} }
+  @media (max-width:640px){ .wire-row .w-to,.wire-row .w-age,.live-count {display:none;} .live-head {flex-wrap:nowrap;} .live-bar {padding:8px 10px;} }
   /* Removed bands */
   .shell .sidebar,#power-sidebar,.topic-bar,.power-active-card {display:none!important;}
   .shell {grid-template-columns:minmax(0,1fr)!important;}
@@ -12315,11 +12316,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       </div>    </section>
 
     <!-- LIVE STREAMING BAR (SLIM IN SIMPLE MODE; FULL WIRE-TAPE RADAR IN POWER MODE) -->
-    <section id="live-bar" class="live-bar" aria-label="Happening right now">
+    <section id="live-bar" class="live-bar" aria-label="Happening right now" hidden>
       <div class="live-head">
         <span class="live-title"><span id="live-dot" class="pulse"></span> <strong>Happening right now</strong></span>
         <span id="live-stream-count" class="live-count"></span>
-        <button type="button" id="wire-more" class="btn wire-more" aria-expanded="false" aria-controls="wire-tape-box"></button>
       </div>
       <div id="active-streams-box"></div>
       <div id="wire-tape-box" class="wire-tape" role="list" aria-label="Newest messages"></div>
@@ -13164,30 +13164,27 @@ function restoreFocus() {
   const el=same.find(function(x){return x.textContent===f.text;}) || same[0];
   if (el && !el.disabled) el.focus({preventScroll:true});
 }
-// 4.12.2 incoming strip: items needing the owner's OK first, then this room's newest messages.
-// Every row is keyed by room, type and its own id (a held item's id is not a message id). A row
-// opens its conversation at that exact item, unfolding it and opening History when needed, with Back.
-let wireRoomCache={room:"",at:0,rows:[]};
-function wireIsFolded(){try{return localStorage.getItem("ab_wire_folded")!=="0";}catch(e){return true;}}
+// 4.12.2 incoming strip: only what just happened. At most two items that arrived in the last
+// two minutes (held for the owner's OK, sent or stopped); each leaves on its own, and the whole
+// bar disappears when nothing is happening. Rows are keyed by room, type and their own id (a held
+// item's id is not a message id). A row opens its conversation at that exact item, with Back.
+const WIRE_SHOW_MS=120000, WIRE_MAX=2;
+let wireRoomCache={room:"",at:0,rows:[]}, wireLast=null, wireTimer=0;
 function wireItems(d,posts) {
   const held=(d.quarantine||[]).map(function(q){return {kind:"ok",tid:q.thread_id||0,id:q.qid,sender:q.sender,recipient:q.recipient,text:q.content||(q.blob_id ? "A file" : ""),at:Date.parse(q.created_at)||0};});
-  const sent=posts.map(function(m){return {kind:m.status==="blocked" ? "stop" : "sent",tid:m.thread_id||m.id,id:m.id,sender:m.sender,recipient:m.recipient,text:m.content||(m.blob_id ? "A file" : ""),at:Date.parse(m.created_at)||0};})
-    .sort(function(a,b){return b.id-a.id;});
-  return held.concat(sent).slice(0,8);
-}
-function syncWireFold(n) {
-  const folded=wireIsFolded(), more=document.getElementById("wire-more");
-  document.getElementById("live-bar").classList.toggle("live-folded",folded);
-  more.hidden=n<2;
-  more.textContent=folded ? "Show all "+n : "Show newest only";
-  more.setAttribute("aria-expanded",String(!folded));
+  const sent=posts.map(function(m){return {kind:m.status==="blocked" ? "stop" : "sent",tid:m.thread_id||m.id,id:m.id,sender:m.sender,recipient:m.recipient,text:m.content||(m.blob_id ? "A file" : ""),at:Date.parse(m.created_at)||0};});
+  const now=Date.now();
+  return held.concat(sent).filter(function(i){return i.at && now-i.at<WIRE_SHOW_MS && now-i.at>-60000;})
+    // Times have one-second resolution: within the same second the higher id is newer.
+    .sort(function(a,b){return (b.at-a.at) || (a.kind===b.kind ? b.id-a.id : 0);}).slice(0,WIRE_MAX);
 }
 async function drawWire(d) {
-  const box=document.getElementById("wire-tape-box");
+  const box=document.getElementById("wire-tape-box"), bar=document.getElementById("live-bar");
   if (!box) return;
+  wireLast=d;
   const room=currentRoom;
   let posts=Array.from(cachedPosts.values());
-  // A focused conversation loads only its own messages; the strip still shows the whole room.
+  // A focused conversation loads only its own messages; the strip still covers the whole room.
   if (feedThread) {
     if (wireRoomCache.room!==room || Date.now()-wireRoomCache.at>4000) {
       try {
@@ -13199,28 +13196,34 @@ async function drawWire(d) {
     if (wireRoomCache.room===room) posts=wireRoomCache.rows;
   }
   const items=wireItems(d,posts);
-  const label={ok:"Needs OK",sent:"Sent",stop:"Stopped"};
+  const label={ok:"Needs OK",sent:"New",stop:"Stopped"};
+  const had=document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.key : "";
+  const old=new Set(Array.from(box.children).map(function(r){return r.dataset.key;}));
   const rows=items.map(function(i) {
     const row=document.createElement("button");
     row.type="button";row.className="wire-row";row.setAttribute("role","listitem");
     row.dataset.key=room+"|"+i.kind+"|"+i.id;
+    if (!old.has(row.dataset.key)) row.classList.add("wire-new");
     row.style.setProperty("--agent-h",agentHue(i.sender));
     const add=function(cls,txt){const s=document.createElement("span");s.className=cls;s.textContent=txt;row.appendChild(s);return s;};
     add("w-badge w-"+i.kind,label[i.kind]);
     add("w-who",i.sender);
-    add("w-to","\u2192 @"+i.recipient);
     add("w-text",String(i.text).replace(/\s+/g," ").slice(0,160));
-    if (i.at) add("w-age",(Date.now()-i.at<60000 ? "just now" : agoText(Math.max(0,(Date.now()-i.at)/1000))+" ago"));
-    add("w-where",(i.kind==="ok" ? "Held " : "#"+i.id+" in ")+"Conversation #"+i.tid);
+    add("w-where",(i.kind==="ok" ? "" : "#"+i.id+" \u00b7 ")+"Conversation #"+i.tid);
     row.setAttribute("aria-label",label[i.kind]+": "+i.sender+" to "+i.recipient+(i.kind==="ok" ? ", held for your OK" : ", message "+i.id)+" in conversation "+i.tid+". Open it.");
     row.onclick=function(){ openWireItem(i,row); };
     return row;
   });
-  const had=document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.key : "";
   box.replaceChildren.apply(box,rows);
-  if (!rows.length) { const q=document.createElement("div");q.className="live-count";q.textContent="No messages in this room yet.";box.appendChild(q); }
-  if (had) { const same=rows.find(function(r){return r.dataset.key===had;}); (same||document.getElementById("wire-more")).focus({preventScroll:true}); }
-  syncWireFold(rows.length);
+  if (had) { const same=rows.find(function(r){return r.dataset.key===had;}); if (same) same.focus({preventScroll:true}); }
+  // Nothing new and nobody typing: no bar at all.
+  bar.hidden=!rows.length && !(d.active_streams||[]).length;
+  // Redraw when the oldest shown item is due to leave.
+  clearTimeout(wireTimer);
+  if (items.length) {
+    const next=Math.min.apply(null,items.map(function(i){return i.at+WIRE_SHOW_MS-Date.now();}));
+    wireTimer=setTimeout(function(){ if (wireLast) drawWire(wireLast); },Math.max(1000,next+250));
+  }
 }
 async function openWireItem(i,row) {
   if (i.kind!=="ok") { await jumpWithBack({kind:"msg",n:i.id},row); return; }
@@ -13232,13 +13235,6 @@ async function openWireItem(i,row) {
   const b=el.querySelector("button");
   if (b) b.focus({preventScroll:true});
 }
-document.addEventListener("DOMContentLoaded",function(){
-  const more=document.getElementById("wire-more");
-  if (more) more.onclick=function(){
-    try{localStorage.setItem("ab_wire_folded",wireIsFolded() ? "0" : "1");}catch(e){}
-    syncWireFold(document.querySelectorAll("#wire-tape-box .wire-row").length);
-  };
-});
 // Wait until the browser has laid out the last redraw.
 function afterLayout() {return new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(r);});});}
 async function jumpWithBack(ref,trigger) {
@@ -13291,9 +13287,9 @@ backPill.onclick=async function() {
     if (!(b.postId && b.tid)) await refreshState(); // History back to how it was before the jump
     if (backKeep) backKeep.armed=true;
     const w=Array.from(document.querySelectorAll("#wire-tape-box .wire-row")).find(function(r){return r.dataset.key===b.wireKey;});
-    const to=(w && w.getClientRects().length) ? w : document.getElementById("live-bar");
+    const to=(w && w.getClientRects().length) ? w : document.getElementById("live-bar").hidden ? document.getElementById("feed") : document.getElementById("live-bar");
     scrollBy(0,to.getBoundingClientRect().top-b.wireTop);
-    (w && w.getClientRects().length ? w : document.getElementById("wire-more")).focus({preventScroll:true});
+    (w && w.getClientRects().length ? w : document.getElementById("live-bar").hidden ? document.getElementById("feed") : document.getElementById("live-bar")).focus({preventScroll:true});
     return;
   }
   let el=b.postId ? document.getElementById("post-"+b.postId) : document.getElementById("conversation-"+b.tid);
@@ -15745,7 +15741,7 @@ async function loadFeedPage(older) {
   if (streams.length === 0) {
     liveBar.classList.remove("streaming", "open");
     liveDot.classList.remove("active");
-    liveCnt.textContent = "Quiet right now";
+    liveCnt.textContent = "";
   } else {
     liveBar.classList.add("streaming");
     liveDot.classList.add("active");
