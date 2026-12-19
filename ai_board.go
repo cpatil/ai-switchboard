@@ -10031,6 +10031,11 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .msg-head:has(.overdue) .latest-label {color:var(--muted)}
   .msg-head .post-time {font-family:inherit}
   .thread-box .quick-reply {bottom:68px;}
+  .feed-tools #mobile-reply {display:none;}
+  .thread-box .due-inline {display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;}
+  .thread-box .due-inline .post-label {font-style:normal;}
+  .thread-box .due-inline .overdue {color:var(--error);}
+  .thread-box .due-inline button {color:var(--muted);background:transparent;border:0;text-decoration:underline;font-size:12px;min-height:26px;cursor:pointer;}
   #radar [hidden] {display:none!important;}
   #radar-list button span {min-width:0;}
   #radar-list button {grid-template-columns:minmax(0,1fr) auto;}
@@ -10089,7 +10094,12 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     .thread-box .thread-head .badge-acl {padding:1px 0;}
     .thread-box .thread-head strong {font-size:15px;}
     .feed-tools button {min-height:42px;min-width:42px}
-    .thread-box .quick-reply {bottom:calc(62px + env(safe-area-inset-bottom));}
+    .thread-box .quick-reply {display:none;}
+    .feed-tools:not([hidden]) {margin:0;width:100%;bottom:0;align-items:center;justify-content:flex-end;
+      padding:7px 0 max(7px,env(safe-area-inset-bottom));border:0;border-radius:0;
+      border-top:1px solid var(--border);box-shadow:0 -6px 10px var(--surface);}
+    .feed-tools #mobile-reply:not([hidden]) {display:inline-flex;background:var(--action);color:var(--ink);margin-right:auto;min-width:0;}
+    .feed-tools #mobile-reply+button {border-left:none;}
     .thread-box .msg-head {gap:4px 7px;}
     .thread-box .msg-head .author {max-width:100%;overflow-wrap:anywhere;}
   }
@@ -10549,6 +10559,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <div id="feed" style="display:flex;flex-direction:column;gap:14px"></div>
 
 <div class="feed-tools" id="feed-tools" hidden>
+  <button type="button" id="mobile-reply" hidden></button>
   <button id="radar-toggle" aria-controls="radar" aria-expanded="false" aria-label="Conversation map" title="Conversation map" type="button">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16M6 9h1m-1 3h1m-1 3h1"/></svg>
     <span>Threads</span>
@@ -12103,8 +12114,17 @@ function markPriority(box,tid) {
       await refreshState();
     } finally {clear.disabled=false;}
   };
-  bar.appendChild(clear);
-  box.querySelector(".thread-head").after(bar);
+  const head=mark.flag==="time_sensitive" && !box.classList.contains("collapsed") &&
+    box.querySelector("#post-"+mark.id+" .msg-head");
+  if (head) {
+    bar.className="due-inline";
+    flag.classList.add("post-label");
+    bar.replaceChildren(flag,clear);
+    head.querySelector(".author").after(bar);
+  } else {
+    bar.appendChild(clear);
+    (box.querySelector(".summary-pin") || box.querySelector(".thread-head")).after(bar);
+  }
 }
 async function chooseSummaryWriter(tid) {
   const room = currentRoom;
@@ -12316,7 +12336,7 @@ function showSummary(box,tid) {
 
 function compactLabels(container) {
   const labels=Array.from(container.querySelectorAll(".post-label,.reason-chip"));
-  const limit=container.querySelector(".badge-blocked,.badge-pending")?1:2;
+  const limit=container.querySelector(".badge-blocked,.badge-pending,[data-due-reserved]")?1:2;
   if (labels.length<=limit) return;
   const extra=document.createElement("details");
   extra.className="extra-labels";
@@ -12505,6 +12525,28 @@ async function jumpToThread(tid) {
   box.querySelector('[data-act="collapse"]').focus({preventScroll:true});
 }
 let revealThread=0;
+// On phones there is one reply target in the footer. Delegate to the same
+// per-thread handler as desktop, and never act on a stale or detached row.
+const mobileReply=document.getElementById("mobile-reply");
+const phoneWidth=matchMedia("(max-width:700px)");
+let replyFrame=0;
+function updateMobileTarget(){
+  if (!phoneWidth.matches || replyFrame) return;
+  replyFrame=requestAnimationFrame(function(){
+    replyFrame=0;
+    const top=document.querySelector("header").getBoundingClientRect().bottom;
+    const end=Math.min(innerHeight,toolsBar.getBoundingClientRect().top);
+    const row=end>top && !toolsBar.hidden && document.elementFromPoint(innerWidth/2,(top+end)/2);
+    const box=row && row.closest(".thread-box:not(.collapsed)");
+    const reply=box && box.querySelector(".quick-reply");
+    mobileReply.hidden=!reply;
+    mobileReply.textContent=reply ? reply.textContent : "";
+    mobileReply.onclick=reply ? function(){if (reply.isConnected) reply.click();} : null;
+  });
+}
+window.addEventListener("scroll",updateMobileTarget,{passive:true});
+window.addEventListener("resize",updateMobileTarget);
+document.addEventListener("close",updateMobileTarget,true);
 const refreshNow=document.getElementById("refresh-now");
 refreshNow.onclick=async function(){
   const seq=feedRevision,room=currentRoom,scope=focusedThreadId;
@@ -12814,6 +12856,7 @@ async function loadFeedPage(older) {
   mapRows=Array.from(threadsMap.values(),activityRow);
   feedRevision++;
   drawMap();
+  updateMobileTarget();
 
   document.getElementById("flt-all").textContent = "All (" + (relCnt + blkCnt + pndCnt) + ")";
   const pBtn = document.getElementById("flt-pending");
@@ -12911,8 +12954,6 @@ async function loadFeedPage(older) {
     box.querySelector('[data-act="digest"]').onclick=function(){openDigest(t.tid,t.topic);};
     threadMenu(box);
     showSummary(box,t.tid);
-    markPriority(box,t.tid);
-    const pin=box.querySelector(".summary-pin");if(pin)box.querySelector(".thread-head").after(pin);
     box.querySelector("[data-cite]").onclick=function(){citeReference("thread:"+t.tid);};
     box.querySelector('[data-act="delete"]').onclick = function() { deleteConversation(t.tid); };
     box.querySelector("[data-edit-acl]").onclick = function() { openACLModal(t.tid, t.allowed); };
@@ -13003,7 +13044,10 @@ async function loadFeedPage(older) {
         latestPost(div,m,t);
         (m.flags || []).forEach(function(f){
           const mark=priorities.get(t.tid);
-          if (mark && mark.id===m.id && mark.flag===f) return;
+          if (mark && mark.id===m.id && mark.flag===f) {
+            if (f==="time_sensitive") div.querySelector(".author").dataset.dueReserved="1";
+            return;
+          }
           const badge=document.createElement("span");
           badge.className="post-label"+(f==="important" || f==="time_sensitive" || f==="action_needed" ? " alert" : "");
           if (f==="resolved") {badge.classList.add("resolved");div.classList.add("is-resolved");}
@@ -13031,6 +13075,7 @@ async function loadFeedPage(older) {
     });
     if (olderN > 0 && feedNewestFirst) body.appendChild(olderBtn());
     threadActions(box,t,body);
+    markPriority(box,t.tid);
     fWrap.appendChild(box);
   });
   if (hiddenThreads > 0) {
