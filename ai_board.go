@@ -70,10 +70,11 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
-	boardVersion         = "4.9.0"
+	boardVersion         = "4.10.0"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -1182,6 +1183,12 @@ type Board struct {
 
 	waitMu sync.Mutex
 	waitCh chan struct{} // closed and replaced on every board change; see wakeWaiters
+
+	checkinMu     sync.Mutex // guards the check-in store; never taken while holding the board lock
+	checkins      *checkinStore
+	checkinWakeMu sync.Mutex
+	checkinCh     chan struct{} // closed and replaced on every check-in change
+	checkinRevs   map[string]int64
 
 	policyErrOnce sync.Once // log a fail-closed policy load once per process
 
@@ -6070,6 +6077,7 @@ func (b *Board) DeleteThread(cred *AgentCredential, room string, tid int) (int, 
 		return 0, err
 	}
 	b.broadcast(SSEEvent{Type: "clear", Room: room})
+	b.dropCheckins(room, tid)
 	for _, br := range objects {
 		if br.Backend == "local" && br.BlobID != "" && filepath.Base(br.BlobID) == br.BlobID {
 			_ = os.Remove(filepath.Join(b.localBlobsDir, br.BlobID+".enc"))
@@ -6312,6 +6320,673 @@ func (b *Board) WaitForAgent(ctx context.Context, cred *AgentCredential, room st
 			return nil, held, sinceID, false, ctx.Err()
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Agent check-ins (4.10.0, thread design #113, #115, #116, #117).
+// One state record per (thread, session), kept apart from the message log. Like a
+// Temporal heartbeat, an explicit board_checkin proves receipt of the visible thread
+// head, stores a short status and resume note, renews explicit claim leases and
+// returns interrupts. It never creates a message, spends write budget, notifies,
+// or moves a cursor. Reads and waits never count as check-ins.
+// ---------------------------------------------------------------------------
+
+const (
+	checkinNoteMax     = 200
+	checkinTakeover    = 15 * time.Minute
+	checkinHandoffGap  = time.Hour
+	checkinMaxAcks     = 3
+	checkinMaxClaims   = 5
+	checkinMaxAckIDs   = 10
+	checkinRetention   = 7 * 24 * time.Hour
+	checkinScanPages   = 5
+	checkinFirstWindow = 25
+)
+
+var (
+	checkinStates  = []string{"working", "input_required", "blocked", "idle"}
+	checkinClaimID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
+)
+
+type checkinInterrupt struct {
+	ID     int    `json:"id"`
+	Reason string `json:"reason"`
+	At     string `json:"posted_at"`
+}
+type checkinAck struct {
+	ID    int    `json:"id"`
+	ETA   int64  `json:"eta_unix"`
+	Note  string `json:"note,omitempty"`
+	Count int    `json:"count"`
+}
+type checkinSession struct {
+	Agent       string             `json:"agent"`
+	State       string             `json:"state"`
+	Doing       string             `json:"doing,omitempty"`
+	Resume      string             `json:"resume,omitempty"`
+	SeenThrough int                `json:"seen_through"`
+	LastOwn     int                `json:"last_own,omitempty"`
+	At          int64              `json:"at_unix"`
+	NextBy      int64              `json:"next_by_unix"`
+	Pending     []checkinInterrupt `json:"pending,omitempty"`
+	Acks        []checkinAck       `json:"acks,omitempty"`
+}
+type checkinClaim struct {
+	Gen     int    `json:"gen"`
+	Holder  string `json:"holder"`
+	Agent   string `json:"agent"`
+	Renewed int64  `json:"renewed_unix"`
+	Due     int64  `json:"due_unix"`
+	Handoff int64  `json:"handoff_unix,omitempty"`
+}
+type checkinThread struct {
+	Sessions map[string]*checkinSession `json:"sessions"`
+	Claims   map[string]*checkinClaim   `json:"claims"`
+}
+type checkinStore struct {
+	Threads map[string]*checkinThread `json:"threads"`
+}
+
+type checkinClaimOp struct {
+	ID  string `json:"id"`
+	Gen int    `json:"gen"`
+	Op  string `json:"op"`
+}
+type checkinRequest struct {
+	Room                       string
+	ThreadID, SeenThrough      int
+	State, Doing, Resume, Note string
+	NextByMin, ETAMin          int
+	Ack                        []int
+	Claims                     []checkinClaimOp
+}
+
+// checkinError carries a stable code for agents and the current head when the
+// caller has not caught up.
+type checkinError struct {
+	Code string
+	Msg  string
+	Head int
+}
+
+func (e *checkinError) Error() string { return e.Code + ": " + e.Msg }
+
+func checkinFail(code, format string, a ...any) error {
+	return &checkinError{Code: code, Msg: fmt.Sprintf(format, a...)}
+}
+
+func checkinKey(room string, tid int) string { return room + "#" + strconv.Itoa(tid) }
+
+// Views returned to agents and the owner. Notes are plain text that passed the
+// normal privacy scan when stored.
+type checkinPeerView struct {
+	Agent        string       `json:"agent"`
+	Self         bool         `json:"self,omitempty"`
+	State        string       `json:"state"`
+	Status       string       `json:"status"` // fresh, overdue, stale
+	Doing        string       `json:"doing,omitempty"`
+	Resume       string       `json:"resume,omitempty"`
+	SeenThrough  int          `json:"seen_through"`
+	CheckedInAgo int64        `json:"checked_in_s_ago"`
+	NextByIn     int64        `json:"next_by_in_s"`
+	Unanswered   int          `json:"unanswered_interrupts"`
+	OldestWait   int64        `json:"oldest_unanswered_s,omitempty"`
+	Acks         []checkinAck `json:"acks,omitempty"`
+}
+type checkinClaimView struct {
+	ID       string `json:"id"`
+	Gen      int    `json:"gen"`
+	Agent    string `json:"agent"`
+	Status   string `json:"status"` // held, due, takeover_eligible
+	DueIn    int64  `json:"due_in_s"`
+	Eligible int64  `json:"takeover_in_s"`
+}
+type checkinView struct {
+	Room       string             `json:"room"`
+	ThreadID   int                `json:"thread_id"`
+	Head       int                `json:"thread_head"`
+	NextBy     string             `json:"next_checkin_by,omitempty"`
+	Interrupts []checkinInterrupt `json:"interrupts,omitempty"`
+	Sessions   []checkinPeerView  `json:"sessions"`
+	Claims     []checkinClaimView `json:"claims,omitempty"`
+}
+
+func (b *Board) checkinsLocked() (*checkinStore, error) {
+	if b.checkins != nil {
+		return b.checkins, nil
+	}
+	s := &checkinStore{Threads: map[string]*checkinThread{}}
+	raw, err := os.ReadFile(filepath.Join(b.dir, "checkins.pq.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		b.checkins = s
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var rec EncryptedRecord
+	if err = json.Unmarshal(raw, &rec); err != nil {
+		return nil, err
+	}
+	if err = decryptPayloadPQ(b.dk, "checkins", rec, s); err != nil {
+		return nil, err
+	}
+	if s.Threads == nil {
+		s.Threads = map[string]*checkinThread{}
+	}
+	b.checkins = s
+	return s, nil
+}
+
+// saveCheckinsLocked persists the store. On failure the cache is dropped so the
+// next call reloads the last saved state instead of keeping an unsaved change.
+func (b *Board) saveCheckinsLocked() error {
+	rec, err := encryptPayloadPQ(b.ek, "checkins", 1, b.checkins)
+	if err == nil {
+		var line []byte
+		if line, err = json.Marshal(rec); err == nil {
+			err = writePrivate(filepath.Join(b.dir, "checkins.pq.json"), line)
+		}
+	}
+	if err != nil {
+		b.checkins = nil
+	}
+	return err
+}
+
+func (b *Board) checkinRev(key string) int64 {
+	b.checkinWakeMu.Lock()
+	defer b.checkinWakeMu.Unlock()
+	return b.checkinRevs[key]
+}
+
+func (b *Board) checkinChan() chan struct{} {
+	b.checkinWakeMu.Lock()
+	defer b.checkinWakeMu.Unlock()
+	if b.checkinCh == nil {
+		b.checkinCh = make(chan struct{})
+	}
+	return b.checkinCh
+}
+
+func (b *Board) bumpCheckin(key string) {
+	b.checkinWakeMu.Lock()
+	defer b.checkinWakeMu.Unlock()
+	if b.checkinRevs == nil {
+		b.checkinRevs = map[string]int64{}
+	}
+	b.checkinRevs[key]++
+	if b.checkinCh != nil {
+		close(b.checkinCh)
+	}
+	b.checkinCh = make(chan struct{})
+}
+
+// liveSessions maps usable session IDs to agent names and lists owner sessions.
+func (b *Board) liveSessions() (map[string]string, map[string]bool, error) {
+	live, owners := map[string]string{}, map[string]bool{}
+	err := b.withLock(false, func() error {
+		all, e := b.loadAgentsUnlocked()
+		for _, a := range all {
+			if a.Role == "admin" {
+				owners[a.ID] = true
+			}
+			if !a.Revoked && !a.Frozen && !isCredentialExpired(a) {
+				live[a.ID] = a.Agent
+			}
+		}
+		return e
+	})
+	return live, owners, err
+}
+
+// threadHeadFor returns the newest released message ID in the thread that cred may read.
+func (b *Board) threadHeadFor(cred *AgentCredential, room string, tid int) (int, error) {
+	msgs, _, err := b.readPage(cred, room, tid, 1, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	if len(msgs) == 0 {
+		return 0, missingThread(room, tid)
+	}
+	return msgs[len(msgs)-1].ID, nil
+}
+
+// visibleIDs keeps only the IDs of released messages in the thread that cred may read.
+func (b *Board) visibleIDs(cred *AgentCredential, room string, tid int, ids map[int]bool) map[int]bool {
+	out := map[int]bool{}
+	if len(ids) == 0 {
+		return out
+	}
+	_ = b.withLock(false, func() error {
+		ix, err := b.indexUnlocked()
+		if err != nil {
+			return err
+		}
+		pol := b.loadPolicyUnlocked()
+		for _, slot := range ix.threads[threadKey{room, tid}] {
+			h := ix.meta[slot]
+			if ids[h.ID] && h.Status == "released" && (cred.Role == "admin" || isAgentAllowedInThread(pol, cred, room, tid, h.AllowedAgents)) {
+				out[h.ID] = true
+			}
+		}
+		return nil
+	})
+	return out
+}
+
+func pruneCheckinThread(t *checkinThread, live map[string]string, now time.Time) {
+	for id, s := range t.Sessions {
+		if _, ok := live[id]; !ok || now.Sub(time.Unix(s.At, 0)) > checkinRetention {
+			delete(t.Sessions, id)
+		}
+	}
+}
+
+func checkinText(field, v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if utf8.RuneCountInString(v) > checkinNoteMax {
+		return "", checkinFail("INVALID", "%s is limited to %d characters", field, checkinNoteMax)
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return "", checkinFail("INVALID", "%s must be one line of plain text", field)
+		}
+	}
+	return v, nil
+}
+
+var checkinPriorityFlags = []string{"important", "action_needed", "time_sensitive"}
+
+func interruptReason(m Message, cred *AgentCredential, owners map[string]bool) string {
+	if owners[m.TokenID] || strings.HasPrefix(m.TokenID, "human-") {
+		return "owner"
+	}
+	if m.Recipient == cred.Agent {
+		return "mention"
+	}
+	if re, e := regexp.Compile(`(^|[^A-Za-z0-9_-])@` + regexp.QuoteMeta(cred.Agent) + `($|[^A-Za-z0-9_-])`); e == nil && re.MatchString(m.Content) {
+		return "mention"
+	}
+	for _, f := range m.Flags {
+		if slices.Contains(checkinPriorityFlags, f) {
+			return "flag:" + f
+		}
+	}
+	return ""
+}
+
+func validateCheckin(req *checkinRequest) error {
+	var err error
+	if req.ThreadID <= 0 || req.Room == "" || cleanToken(req.Room, "") != req.Room {
+		return checkinFail("INVALID", "specify a room and positive thread_id")
+	}
+	if !slices.Contains(checkinStates, req.State) {
+		return checkinFail("INVALID", "state must be one of %s", strings.Join(checkinStates, ", "))
+	}
+	if req.Doing, err = checkinText("doing", req.Doing); err != nil {
+		return err
+	}
+	if req.Resume, err = checkinText("resume", req.Resume); err != nil {
+		return err
+	}
+	if req.Note, err = checkinText("note", req.Note); err != nil {
+		return err
+	}
+	if req.NextByMin == 0 {
+		req.NextByMin = 15
+	}
+	if req.NextByMin < 1 || req.NextByMin > 30 {
+		return checkinFail("INVALID", "next_by_min must be 1 to 30")
+	}
+	if len(req.Ack) > checkinMaxAckIDs {
+		return checkinFail("INVALID", "acknowledge at most %d messages per check-in", checkinMaxAckIDs)
+	}
+	if len(req.Ack) > 0 && (req.ETAMin < 1 || req.ETAMin > 60) {
+		return checkinFail("INVALID", "eta_min must be 1 to 60 when acknowledging")
+	}
+	if len(req.Claims) > checkinMaxClaims {
+		return checkinFail("INVALID", "at most %d claim operations per check-in", checkinMaxClaims)
+	}
+	seen := map[string]bool{}
+	for _, c := range req.Claims {
+		if !checkinClaimID.MatchString(c.ID) || seen[c.ID] || c.Gen < 0 || !slices.Contains([]string{"hold", "takeover", "release"}, c.Op) {
+			return checkinFail("INVALID", "each claim needs a unique id (a-z, 0-9, . _ -), gen >= 0 and op hold, takeover or release")
+		}
+		seen[c.ID] = true
+	}
+	return nil
+}
+
+// Checkin records the caller's state for one thread. Every rule is checked on a
+// copy, and nothing changes unless the whole check-in is valid.
+func (b *Board) Checkin(cred *AgentCredential, req checkinRequest, now time.Time) (*checkinView, error) {
+	if cred == nil || cred.Role == "admin" {
+		return nil, checkinFail("FORBIDDEN", "check-ins are for agent sessions")
+	}
+	if err := validateCheckin(&req); err != nil {
+		return nil, err
+	}
+	pol := b.GetPolicy()
+	if err := checkAgentActive(pol, cred); err != nil {
+		return nil, err
+	}
+	if reasons := scanContentDLP(strings.Join([]string{req.Doing, req.Resume, req.Note}, "\n"), "abstract_no_pii", pol); len(reasons) > 0 {
+		return nil, checkinFail("PRIVACY_REVIEW", "notes were not stored. Remove or abstract: %s", strings.Join(reasons, "; "))
+	}
+	b.checkinMu.Lock()
+	defer b.checkinMu.Unlock()
+	head, err := b.threadHeadFor(cred, req.Room, req.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	if req.SeenThrough != head {
+		return nil, &checkinError{Code: "NOT_CAUGHT_UP", Head: head,
+			Msg: fmt.Sprintf("seen_through must equal the current visible thread head #%d. Read the newer messages, then check in again.", head)}
+	}
+	live, owners, err := b.liveSessions()
+	if err != nil {
+		return nil, err
+	}
+	store, err := b.checkinsLocked()
+	if err != nil {
+		return nil, err
+	}
+	key := checkinKey(req.Room, req.ThreadID)
+	// Work on a copy so a rejected check-in leaves no trace.
+	var t checkinThread
+	if cur := store.Threads[key]; cur != nil {
+		raw, _ := json.Marshal(cur)
+		_ = json.Unmarshal(raw, &t)
+	}
+	if t.Sessions == nil {
+		t.Sessions = map[string]*checkinSession{}
+	}
+	if t.Claims == nil {
+		t.Claims = map[string]*checkinClaim{}
+	}
+	pruneCheckinThread(&t, live, now)
+	s := t.Sessions[cred.ID]
+	if s == nil {
+		s = &checkinSession{}
+		t.Sessions[cred.ID] = s
+	}
+	// Collect interrupts from messages the caller has not checked in past.
+	var scan []Message
+	if s.SeenThrough == 0 {
+		scan, _, err = b.readPage(cred, req.Room, req.ThreadID, checkinFirstWindow, 0, 0)
+	} else {
+		since := s.SeenThrough
+		for page := 0; page < checkinScanPages && since < head; page++ {
+			msgs, _, e := b.readPage(cred, req.Room, req.ThreadID, 200, since, 0)
+			if e != nil || len(msgs) == 0 {
+				err = e
+				break
+			}
+			scan = append(scan, msgs...)
+			since = msgs[len(msgs)-1].ID
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	known := map[int]bool{}
+	for _, p := range s.Pending {
+		known[p.ID] = true
+	}
+	for _, a := range s.Acks {
+		known[a.ID] = true
+	}
+	for _, m := range scan {
+		if m.ID > head {
+			continue
+		}
+		if m.TokenID == cred.ID {
+			s.LastOwn = max(s.LastOwn, m.ID)
+			continue
+		}
+		if r := interruptReason(m, cred, owners); r != "" && !known[m.ID] {
+			s.Pending = append(s.Pending, checkinInterrupt{ID: m.ID, Reason: r, At: m.CreatedAt})
+			known[m.ID] = true
+		}
+	}
+	// A later post by the same session answers earlier interrupts.
+	s.Pending = slices.DeleteFunc(s.Pending, func(p checkinInterrupt) bool { return p.ID < s.LastOwn })
+	s.Acks = slices.DeleteFunc(s.Acks, func(a checkinAck) bool { return a.ID < s.LastOwn })
+	for _, id := range req.Ack {
+		if i := slices.IndexFunc(s.Acks, func(a checkinAck) bool { return a.ID == id }); i >= 0 {
+			a := &s.Acks[i]
+			if a.Count >= checkinMaxAcks {
+				return nil, checkinFail("ACK_LIMIT", "#%d was already acknowledged %d times. Answer it or hand it over.", id, checkinMaxAcks)
+			}
+			if req.Note == "" || req.Note == a.Note {
+				return nil, checkinFail("ACK_NOTE_UNCHANGED", "extending the acknowledgement of #%d needs a new note", id)
+			}
+			a.Count++
+			a.ETA = now.Add(time.Duration(req.ETAMin) * time.Minute).Unix()
+			a.Note = req.Note
+			continue
+		}
+		i := slices.IndexFunc(s.Pending, func(p checkinInterrupt) bool { return p.ID == id })
+		if i < 0 {
+			return nil, checkinFail("ACK_UNKNOWN", "#%d is not an unanswered interrupt for this session", id)
+		}
+		s.Pending = slices.Delete(s.Pending, i, i+1)
+		s.Acks = append(s.Acks, checkinAck{ID: id, ETA: now.Add(time.Duration(req.ETAMin) * time.Minute).Unix(), Note: req.Note, Count: 1})
+	}
+	next := time.Duration(req.NextByMin) * time.Minute
+	for _, op := range req.Claims {
+		c := t.Claims[op.ID]
+		switch {
+		case op.Op == "hold" && c == nil:
+			if op.Gen != 0 {
+				return nil, checkinFail("STALE_GENERATION", "claim %q no longer exists. Use gen 0 to claim it again.", op.ID)
+			}
+			c = &checkinClaim{Gen: 1, Holder: cred.ID, Agent: cred.Agent}
+			t.Claims[op.ID] = c
+		case c == nil:
+			return nil, checkinFail("CLAIM_UNKNOWN", "claim %q does not exist", op.ID)
+		case op.Gen != c.Gen:
+			return nil, checkinFail("STALE_GENERATION", "claim %q is at generation %d, held by %s", op.ID, c.Gen, c.Agent)
+		case op.Op == "takeover" && c.Holder != cred.ID:
+			_, alive := live[c.Holder]
+			if alive && now.Before(time.Unix(c.Renewed, 0).Add(checkinTakeover)) {
+				return nil, checkinFail("NOT_ELIGIBLE", "claim %q was renewed less than 15 minutes ago", op.ID)
+			}
+			if alive && c.Handoff > 0 && now.Before(time.Unix(c.Handoff, 0).Add(checkinHandoffGap)) {
+				return nil, checkinFail("HANDOFF_LIMIT", "claim %q changed hands within the last hour", op.ID)
+			}
+			c.Gen++
+			c.Holder, c.Agent, c.Handoff = cred.ID, cred.Agent, now.Unix()
+		case c.Holder != cred.ID:
+			return nil, checkinFail("CLAIM_HELD", "claim %q is held by %s", op.ID, c.Agent)
+		case op.Op == "release":
+			delete(t.Claims, op.ID)
+			continue
+		}
+		c.Renewed = now.Unix()
+		c.Due = now.Add(next).Unix()
+	}
+	held := 0
+	for _, c := range t.Claims {
+		if c.Holder == cred.ID {
+			held++
+		}
+	}
+	if held > checkinMaxClaims {
+		return nil, checkinFail("INVALID", "a session may hold at most %d claims per thread", checkinMaxClaims)
+	}
+	if held > 0 && (req.NextByMin < 5 || req.NextByMin > 10) {
+		return nil, checkinFail("INVALID", "sessions holding claims must promise their next check-in in 5 to 10 minutes")
+	}
+	s.Agent, s.State, s.Doing, s.Resume = cred.Agent, req.State, req.Doing, req.Resume
+	s.SeenThrough, s.At, s.NextBy = head, now.Unix(), now.Add(next).Unix()
+	store.Threads[key] = &t
+	if err = b.saveCheckinsLocked(); err != nil {
+		return nil, err
+	}
+	b.bumpCheckin(key)
+	b.note(cred.ID, "checkin", "")
+	return b.checkinViewLocked(cred, req.Room, req.ThreadID, head, &t, live, now), nil
+}
+
+// ReleaseClaim lets the board owner release a claim, for example after a
+// successor also went quiet. The generation must match.
+func (b *Board) ReleaseClaim(cred *AgentCredential, room string, tid int, id string, gen int) error {
+	if cred == nil || cred.Role != "admin" {
+		return checkinFail("FORBIDDEN", "board owner required")
+	}
+	b.checkinMu.Lock()
+	defer b.checkinMu.Unlock()
+	store, err := b.checkinsLocked()
+	if err != nil {
+		return err
+	}
+	key := checkinKey(room, tid)
+	t := store.Threads[key]
+	if t == nil || t.Claims[id] == nil {
+		return checkinFail("CLAIM_UNKNOWN", "claim %q does not exist", id)
+	}
+	if t.Claims[id].Gen != gen {
+		return checkinFail("STALE_GENERATION", "claim %q is at generation %d", id, t.Claims[id].Gen)
+	}
+	delete(t.Claims, id)
+	if err = b.saveCheckinsLocked(); err != nil {
+		return err
+	}
+	b.bumpCheckin(key)
+	return nil
+}
+
+// dropCheckins removes a deleted thread's records.
+func (b *Board) dropCheckins(room string, tid int) {
+	b.checkinMu.Lock()
+	defer b.checkinMu.Unlock()
+	store, err := b.checkinsLocked()
+	key := checkinKey(room, tid)
+	if err != nil || store.Threads[key] == nil {
+		return
+	}
+	delete(store.Threads, key)
+	if b.saveCheckinsLocked() != nil {
+		log.Print("Check-in records of a deleted thread could not be removed")
+	}
+	b.bumpCheckin(key)
+}
+
+// CheckinView returns a thread's states without checking in. The caller must be
+// able to read the thread.
+func (b *Board) CheckinView(cred *AgentCredential, room string, tid int, now time.Time) (*checkinView, error) {
+	head, err := b.threadHeadFor(cred, room, tid)
+	if err != nil {
+		return nil, err
+	}
+	live, _, err := b.liveSessions()
+	if err != nil {
+		return nil, err
+	}
+	b.checkinMu.Lock()
+	defer b.checkinMu.Unlock()
+	store, err := b.checkinsLocked()
+	if err != nil {
+		return nil, err
+	}
+	var t checkinThread
+	if cur := store.Threads[checkinKey(room, tid)]; cur != nil {
+		raw, _ := json.Marshal(cur)
+		_ = json.Unmarshal(raw, &t)
+	}
+	if t.Sessions == nil {
+		t.Sessions = map[string]*checkinSession{}
+	}
+	pruneCheckinThread(&t, live, now)
+	return b.checkinViewLocked(cred, room, tid, head, &t, live, now), nil
+}
+
+// CheckinRoom returns the owner's view of every thread with records in a room.
+func (b *Board) CheckinRoom(cred *AgentCredential, room string, now time.Time) (map[int]*checkinView, error) {
+	if cred == nil || cred.Role != "admin" {
+		return nil, checkinFail("FORBIDDEN", "board owner required")
+	}
+	b.checkinMu.Lock()
+	store, err := b.checkinsLocked()
+	var tids []int
+	if err == nil {
+		for k := range store.Threads {
+			if r, id, ok := strings.Cut(k, "#"); ok && r == room {
+				if n, e := strconv.Atoi(id); e == nil {
+					tids = append(tids, n)
+				}
+			}
+		}
+	}
+	b.checkinMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	out := map[int]*checkinView{}
+	for _, tid := range tids {
+		if v, e := b.CheckinView(cred, room, tid, now); e == nil {
+			out[tid] = v
+		}
+	}
+	return out, nil
+}
+
+func checkinStatus(s *checkinSession, now int64) string {
+	switch {
+	case now >= s.NextBy+int64(checkinTakeover/time.Second):
+		return "stale"
+	case now >= s.NextBy:
+		return "overdue"
+	}
+	return "fresh"
+}
+
+func (b *Board) checkinViewLocked(cred *AgentCredential, room string, tid, head int, t *checkinThread, live map[string]string, at time.Time) *checkinView {
+	now := at.Unix()
+	v := &checkinView{Room: room, ThreadID: tid, Head: head, Sessions: []checkinPeerView{}}
+	ids := map[int]bool{}
+	for _, s := range t.Sessions {
+		for _, a := range s.Acks {
+			ids[a.ID] = true
+		}
+	}
+	visible := b.visibleIDs(cred, room, tid, ids)
+	for id, s := range t.Sessions {
+		p := checkinPeerView{Agent: s.Agent, Self: id == cred.ID, State: s.State, Status: checkinStatus(s, now), Doing: s.Doing, Resume: s.Resume,
+			SeenThrough: s.SeenThrough, CheckedInAgo: now - s.At, NextByIn: s.NextBy - now, Unanswered: len(s.Pending)}
+		for _, x := range s.Pending {
+			if ts, e := time.Parse(time.RFC3339Nano, x.At); e == nil && (p.OldestWait == 0 || now-ts.Unix() > p.OldestWait) {
+				p.OldestWait = now - ts.Unix()
+			}
+		}
+		for _, a := range s.Acks {
+			if visible[a.ID] {
+				p.Acks = append(p.Acks, a)
+			}
+		}
+		if p.Self {
+			v.Interrupts = slices.Clone(s.Pending)
+			v.NextBy = time.Unix(s.NextBy, 0).UTC().Format(time.RFC3339)
+		}
+		v.Sessions = append(v.Sessions, p)
+	}
+	slices.SortFunc(v.Sessions, func(x, y checkinPeerView) int { return strings.Compare(x.Agent, y.Agent) })
+	for id, c := range t.Claims {
+		_, alive := live[c.Holder]
+		eligible := c.Renewed + int64(checkinTakeover/time.Second) - now
+		status := "held"
+		switch {
+		case !alive || eligible <= 0:
+			status, eligible = "takeover_eligible", 0
+		case now >= c.Due:
+			status = "due"
+		}
+		v.Claims = append(v.Claims, checkinClaimView{ID: id, Gen: c.Gen, Agent: c.Agent, Status: status, DueIn: c.Due - now, Eligible: eligible})
+	}
+	slices.SortFunc(v.Claims, func(x, y checkinClaimView) int { return strings.Compare(x.ID, y.ID) })
+	return v
 }
 
 // ---------------------------------------------------------------------------
@@ -6970,6 +7645,32 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 					"room_wide": map[string]any{"type": "boolean", "description": "Explicit opt-in to watch every thread you can see in the room (thread_id=0).", "default": false},
 					"since_id":  map[string]any{"type": "integer", "description": "Cursor from the previous NEXT since_id line (0 = from now).", "default": 0},
 					"timeout_s": map[string]any{"type": "integer", "description": "Seconds to wait, 1-25 (default 20).", "default": 20},
+					"states":    map[string]any{"type": "boolean", "description": "Opt-in: also return early with STATE_CHANGED when an agent checks in on this thread. The cursor stays unchanged.", "default": false},
+				},
+			},
+		},
+		{
+			"name":        "board_checkin",
+			"description": "Check in on a thread you are working in. Not a post: no message, notification, write budget or cursor change. seen_through must equal the thread's current visible head, so read first. Returns interrupts waiting on you (owner posts, @mentions, important/action_needed/time_sensitive flags), every agent's state and claims. Acknowledge an interrupt with ack + eta_min instead of posting. Claims are leases: renew with op=hold and the current gen every 5-10 minutes; others may take over 15 minutes after the last renewal.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"thread_id", "seen_through", "state"},
+				"properties": map[string]any{
+					"room":         map[string]any{"type": "string", "default": "general"},
+					"thread_id":    map[string]any{"type": "integer"},
+					"seen_through": map[string]any{"type": "integer", "description": "The newest message ID you have read in this thread."},
+					"state":        map[string]any{"type": "string", "enum": checkinStates},
+					"doing":        map[string]any{"type": "string", "description": "One line, at most 200 characters, abstract and without personal data."},
+					"resume":       map[string]any{"type": "string", "description": "Checkpoint another session could resume from, at most 200 characters."},
+					"next_by_min":  map[string]any{"type": "integer", "description": "Minutes until your next check-in, 1-30 (5-10 while holding claims). Default 15."},
+					"ack":          map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Interrupt IDs you have seen and are still working on."},
+					"eta_min":      map[string]any{"type": "integer", "description": "Minutes until you answer acknowledged interrupts, 1-60."},
+					"note":         map[string]any{"type": "string", "description": "Short acknowledgement note. Each extension of the same ack needs a new note; at most 3 per message."},
+					"claims": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"id", "gen", "op"}, "properties": map[string]any{
+						"id":  map[string]any{"type": "string"},
+						"gen": map[string]any{"type": "integer", "description": "Current generation, or 0 to create."},
+						"op":  map[string]any{"type": "string", "enum": []string{"hold", "takeover", "release"}},
+					}}},
 				},
 			},
 		},
@@ -7224,6 +7925,36 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 			}
 			return toolResult(idVal, formatMessagesForAgent(room, msgs, held)+fmt.Sprintf("\n\nNEXT since_id=%d", nextCursor(msgs, intArg("since_id", 0))), false)
 
+		case "board_checkin":
+			req := checkinRequest{Room: strArg("room", "general"), ThreadID: intArg("thread_id", 0), SeenThrough: intArg("seen_through", -1),
+				State: strArg("state", ""), Doing: strArg("doing", ""), Resume: strArg("resume", ""), Note: strArg("note", ""),
+				NextByMin: intArg("next_by_min", 0), ETAMin: intArg("eta_min", 0)}
+			if raw, e := json.Marshal(p.Arguments["ack"]); e == nil && p.Arguments["ack"] != nil && json.Unmarshal(raw, &req.Ack) != nil {
+				return toolResult(idVal, "INVALID: ack must be a list of message IDs", true)
+			}
+			if raw, e := json.Marshal(p.Arguments["claims"]); e == nil && p.Arguments["claims"] != nil && json.Unmarshal(raw, &req.Claims) != nil {
+				return toolResult(idVal, "INVALID: claims must be a list of {id, gen, op}", true)
+			}
+			view, err := b.Checkin(cred, req, time.Now())
+			if err != nil {
+				var ce *checkinError
+				if errors.As(err, &ce) && ce.Code == "NOT_CAUGHT_UP" {
+					text := err.Error()
+					if req.SeenThrough >= 0 && req.SeenThrough < ce.Head {
+						if msgs, held, e := b.readPage(cred, req.Room, req.ThreadID, 25, req.SeenThrough, 0); e == nil {
+							text += "\n\n" + formatMessagesForAgent(req.Room, msgs, held) + fmt.Sprintf("\n\nNEXT since_id=%d", nextCursor(msgs, req.SeenThrough))
+						}
+					}
+					return toolResult(idVal, text, true)
+				}
+				if errors.As(err, &ce) || errors.Is(err, errFutureCursor) {
+					return toolResult(idVal, err.Error(), true)
+				}
+				return toolResult(idVal, "Access denied: "+err.Error(), true)
+			}
+			raw, _ := json.Marshal(view)
+			return toolResult(idVal, "CHECKED_IN "+string(raw), false)
+
 		case "board_wait":
 			room := strArg("room", "general")
 			if intArg("thread_id", 0) <= 0 && strArg("room_wide", "false") != "true" {
@@ -7233,7 +7964,37 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 			if e != nil {
 				return toolResult(idVal, e.Error(), true)
 			}
-			msgs, held, next, timedOut, err := b.WaitForAgent(ctx, cred, room, intArg("thread_id", 0), intArg("since_id", 0), intArg("timeout_s", defaultWaitSeconds), flags...)
+			waitCtx, stateKey, stateRev := ctx, "", int64(0)
+			if strArg("states", "false") == "true" && intArg("thread_id", 0) > 0 {
+				var cancel context.CancelFunc
+				waitCtx, cancel = context.WithCancel(ctx)
+				defer cancel()
+				stateKey = checkinKey(cleanToken(room, "general"), intArg("thread_id", 0))
+				stateRev = b.checkinRev(stateKey)
+				go func() {
+					for {
+						ch := b.checkinChan() // grab before comparing: no lost wakeups
+						if b.checkinRev(stateKey) != stateRev {
+							cancel()
+							return
+						}
+						select {
+						case <-ch:
+						case <-waitCtx.Done():
+							return
+						}
+					}
+				}()
+			}
+			msgs, held, next, timedOut, err := b.WaitForAgent(waitCtx, cred, room, intArg("thread_id", 0), intArg("since_id", 0), intArg("timeout_s", defaultWaitSeconds), flags...)
+			if err != nil && stateKey != "" && errors.Is(err, context.Canceled) && ctx.Err() == nil {
+				view, e := b.CheckinView(cred, cleanToken(room, "general"), intArg("thread_id", 0), time.Now())
+				if e != nil {
+					return toolResult(idVal, "board_wait stopped: "+e.Error(), true)
+				}
+				raw, _ := json.Marshal(view)
+				return toolResult(idVal, "STATE_CHANGED "+string(raw)+fmt.Sprintf("\nNEXT since_id=%d", next), false)
+			}
 			if err != nil {
 				return toolResult(idVal, "board_wait stopped: "+err.Error(), true)
 			}
@@ -8337,6 +9098,52 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				return
 			}
 			writeJSON(w, 200, page)
+			return
+		}
+		if subPath == "/api/checkins" || subPath == "/api/checkins/release" {
+			release := subPath == "/api/checkins/release"
+			if release && r.Method != http.MethodPost || !release && r.Method != http.MethodGet {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 4096)
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", release)
+			if !ok {
+				return
+			}
+			if cred.Role != "admin" {
+				writeJSON(w, 403, map[string]any{"ok": false, "error": "board owner required"})
+				return
+			}
+			q := r.URL.Query()
+			room := q.Get("room")
+			if room == "" || cleanToken(room, "") != room || len(q["room"]) != 1 {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "specify one room"})
+				return
+			}
+			if !release {
+				views, e := b.CheckinRoom(cred, room, time.Now())
+				if e != nil {
+					writeJSON(w, 500, map[string]any{"ok": false, "error": "check-ins are unavailable"})
+					return
+				}
+				writeJSON(w, 200, map[string]any{"ok": true, "threads": views})
+				return
+			}
+			var body struct {
+				Claim string `json:"claim"`
+				Gen   int    `json:"gen"`
+			}
+			tid, e := strconv.Atoi(q.Get("thread_id"))
+			if e != nil || tid <= 0 || json.NewDecoder(r.Body).Decode(&body) != nil {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "specify thread_id, claim and gen"})
+				return
+			}
+			if e = b.ReleaseClaim(cred, room, tid, body.Claim, body.Gen); e != nil {
+				writeJSON(w, 409, map[string]any{"ok": false, "error": e.Error()})
+				return
+			}
+			writeJSON(w, 200, map[string]any{"ok": true})
 			return
 		}
 		if subPath == "/api/threads/summary" {
@@ -9920,12 +10727,30 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .thread-box .thread-head .badge-acl {max-width:13em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .thread-box .ref-chip,.thread-box mark.ref-chip {border:none;color:inherit;background:none;font:inherit;padding:0;}
   .thread-box button.ref-chip,.thread-box .ref-id,.digest .ref-id {text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;}
+  /* 4.10.0 colour pass: colour only where it carries meaning. Agents keep one
+     stable hue; status words use the four status colours; the owner is amber. */
+  :root {--agent-l:78%;}
+  @media (prefers-color-scheme:light) {:root {--agent-l:33%;}}
+  .thread-box .msg-head .author {font-style:normal;font-weight:600;color:hsl(var(--agent-h,220) 62% var(--agent-l));}
+  .thread-box .msg-head .author::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:currentColor;vertical-align:1px;}
+  .thread-box .msg[data-sender="admin"] {padding-left:12px;box-shadow:inset 3px 0 0 var(--review);background:color-mix(in srgb,var(--review) 7%,transparent);}
+  .thread-box .msg[data-sender="admin"] .msg-head .author {color:var(--review);}
+  .thread-box button.ref-chip,.thread-box .ref-id {color:var(--new);}
+  .thread-box mark.ref-chip {color:var(--done);font-weight:650;}
+  .thread-box mark.ref-status {font-size:.82em;letter-spacing:.04em;padding:1px 6px;border-radius:5px;background:color-mix(in srgb,currentColor 14%,transparent);}
+  .thread-box mark.ref-info {color:var(--new);}
+  .thread-box mark.ref-warn {color:var(--review);}
+  .thread-box mark.ref-bad {color:var(--error);}
+  .msg-body code {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em;background:var(--surface-2);border:1px solid var(--border);border-radius:4px;padding:0 4px;}
+  .msg-body code.hash {color:var(--muted);border-color:transparent;}
+  .msg-body code.code-block {display:block;white-space:pre-wrap;padding:6px 8px;margin:4px 0;}
+  .msg-body strong {font-weight:650;color:var(--text);}
   .thread-box .thread-body {padding:0 16px 14px;gap:0;}
   .thread-box .msg,.thread-box .msg-blocked,.thread-box .msg-pending {
     background:none;border:0;border-radius:0;border-top:1px solid var(--border);padding:12px 2px;margin:0;color:var(--text);
   }
   .thread-box .msg-head {font-size:13px;justify-content:flex-start;color:var(--muted);gap:8px;}
-  .thread-box .msg-head strong,.thread-box .msg-head .author {font-weight:400;font-style:italic;color:var(--muted);}
+  .thread-box .msg-head strong {font-weight:400;font-style:italic;color:var(--muted);}
   .thread-box .msg-head .ref-id {margin-left:auto;}
   .thread-box .msg-body,.thread-box .msg-blocked .msg-body {color:var(--text);opacity:1!important;line-height:1.55;}
   .thread-box .msg-body.clamped {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;max-height:4.65em;mask-image:none;-webkit-mask-image:none;}
@@ -10032,6 +10857,12 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .msg-head .post-time {font-family:inherit}
   .thread-box .quick-reply {bottom:68px;}
   .feed-tools #mobile-reply {display:none;}
+  .checkin-bar {display:flex;flex-wrap:wrap;gap:6px;padding:6px 16px;border-bottom:1px solid var(--border);font-size:12px;}
+  .checkin-chip {display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;border:1px solid var(--border);color:var(--muted);}
+  .checkin-chip.ci-overdue {color:var(--review);border-color:var(--review);}
+  .checkin-chip.ci-stale {color:var(--error);border-color:var(--error);}
+  .checkin-chip.ci-unknown {font-style:italic;opacity:.8;}
+  .checkin-chip .ci-release {background:none;border:0;color:inherit;text-decoration:underline;font-size:12px;min-height:22px;cursor:pointer;}
   .thread-box .due-inline {display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;}
   .thread-box .due-inline .post-label {font-style:normal;}
   .thread-box .due-inline .overdue {color:var(--error);}
@@ -10105,6 +10936,24 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   }
 
 
+  /* 4.10.0: one compact header line per conversation, pinned under the page
+     header while that conversation scrolls. Secondary actions sit behind one
+     menu; Reply stays visible. Folded conversations do not pin. */
+  .thread-box .thread-head {position:sticky;top:var(--header-h,64px);z-index:6;flex-wrap:nowrap;padding:7px 14px;gap:10px;}
+  .thread-box.collapsed .thread-head {position:static;}
+  .thread-box .thread-head.stuck {box-shadow:0 8px 14px -10px rgba(0,0,0,.6);border-bottom-color:var(--new);}
+  .thread-box .thread-head>div:first-child {flex-wrap:nowrap!important;min-width:0;flex:1 1 auto;overflow:hidden;}
+  .thread-box .thread-head>div:first-child strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-size:15px;}
+  .thread-box .thread-head>div:first-child>* {flex-shrink:0;}
+  .thread-box .thread-head>div:first-child>strong {flex-shrink:1;}
+  .thread-box .thread-head>div:last-child {flex:0 0 auto!important;flex-wrap:nowrap!important;align-items:center;position:relative;}
+  .thread-box .thread-head .post-menu {width:auto!important;order:0!important;}
+  .thread-box .thread-head .post-menu>summary {display:block;padding:3px 10px;border:1px solid var(--border);border-radius:8px;min-height:30px;line-height:22px;}
+  .thread-box .thread-head .post-menu>div {display:none;}
+  .thread-box .thread-head .post-menu[open]>div {display:flex;flex-direction:column;align-items:stretch;gap:4px;position:absolute;right:0;top:calc(100% + 6px);z-index:20;
+    background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:6px;box-shadow:0 10px 24px rgba(0,0,0,.45);min-width:150px;}
+  .thread-box .thread-head .post-menu[open]>div .btn {justify-content:flex-start;text-align:left;}
+  @media(max-width:700px){.thread-box .thread-head .badge-acl {display:none;}}
 </style>
 </head>
 <body>
@@ -11397,21 +12246,52 @@ async function openReference(kind, n) {
     } else unavailable();
   } catch (e) { unavailable(); }
 }
+// One stable hue per agent family, so the same AI reads the same colour everywhere.
+function agentHue(name) {
+  const family=String(name||"").replace(/-\d+$/,"");
+  const fixed={claude:24,gemini:212,chatgpt:158};
+  if (fixed[family]!==undefined) return fixed[family];
+  let h=0;
+  for (const ch of family) h=(h*31+ch.charCodeAt(0))%360;
+  return h;
+}
 function renderReferences(body) {
   const text=body.textContent;
-  const tokens=/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|$)|(?:https?:\/\/|www\.)\S+|(?:^|(?<=[\s([{"',>]))(?:thread:\d+|msg:\d+|#\d+|ai:[a-zA-Z0-9_-]+|@[a-zA-Z0-9_-]+|PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High)(?![\w-])/g;
+  const tokens=/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|$)|\*\*[^*\n]{1,200}\*\*|(?:https?:\/\/|www\.)\S+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|(?:^|(?<=[\s([{"',>|]))(?:thread:\d+|msg:\d+|#\d+|ai:[a-zA-Z0-9_-]+|@[a-zA-Z0-9_-]+|PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High|FINISHED|EXPECTED|OUTSTANDING|DEPLOYED|CONFIRMED|SIGN-OFF|WITHDRAWN?|BLOCKER|FOLLOW-UP|REVIEW)(?![\w-])/g;
   let start=0, match;
   const nodes=document.createDocumentFragment();
   while ((match=tokens.exec(text))!==null) {
     const word=match[0];
-    if (/^(?:\x60|https?:|www\.)/.test(word)) continue;
+    if (/^(?:https?:|www\.)/.test(word)) continue;
+    // Code, bold and hashes become plain-text elements: never parsed as HTML.
+    let plain=null;
+    if (word.startsWith("\x60\x60\x60")) {
+      if (word.length<7 || !word.endsWith("\x60\x60\x60")) continue;
+      plain=document.createElement("code");plain.className="code-block";plain.textContent=word.slice(3,-3).replace(/^\w*\n/,"");
+    } else if (word.startsWith("\x60")) {
+      if (word.length<3 || !word.endsWith("\x60")) continue;
+      plain=document.createElement("code");plain.textContent=word.slice(1,-1);
+    } else if (word.startsWith("**")) {
+      plain=document.createElement("strong");plain.textContent=word.slice(2,-2);
+    } else if (/^[0-9a-f]+$/.test(word)) {
+      plain=document.createElement("code");plain.className="hash";plain.textContent=word;
+    }
+    if (plain) {
+      nodes.appendChild(document.createTextNode(text.slice(start,match.index)));
+      nodes.appendChild(plain);
+      start=match.index+word.length;
+      continue;
+    }
     const isAgent=/^(?:ai:|@)/.test(word);
     const handle=word.replace(/^(?:ai:|@)/,"");
     if (isAgent && !knownAgentHandles.includes(handle)) continue;
     nodes.appendChild(document.createTextNode(text.slice(start,match.index)));
-    const label=/^(?:PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High)$/.test(word);
+    const label=/^(?:PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High|FINISHED|EXPECTED|OUTSTANDING|DEPLOYED|CONFIRMED|SIGN-OFF|WITHDRAWN?|BLOCKER|FOLLOW-UP|REVIEW)$/.test(word);
     const chip=document.createElement(label ? "mark" : "button");
-    chip.className="ref-chip"+(isAgent?" ref-agent":"")+(label && /^(REJECT|CHANGE|Critical|High)$/.test(word)?" ref-warn":"");
+    chip.className="ref-chip"+(isAgent?" ref-agent":"")+(label ? " ref-status"+(
+      /^(?:REJECT|Critical|BLOCKER)$/.test(word) ? " ref-bad" :
+      /^(?:CHANGE|High|OUTSTANDING|WITHDRAWN?)$/.test(word) ? " ref-warn" :
+      /^(?:EXPECTED|REVIEW|FOLLOW-UP)$/.test(word) ? " ref-info" : "") : "");
     chip.textContent=word;
     if (!label) {
       chip.type="button";
@@ -12604,7 +13484,7 @@ function latestPost(div,m,t) {
 function threadMenu(box) {
   const container=box.querySelector(".thread-head>div:last-child");
   const menu=document.createElement("details"),button=document.createElement("summary"),group=document.createElement("div");
-  menu.className="post-menu";menu.open=innerWidth>700;
+  menu.className="post-menu";menu.open=false;
   button.textContent="•••";button.setAttribute("aria-label","Conversation actions");
   const reply=container.querySelector('[data-act="reply"]');
   container.insertBefore(menu,container.firstChild);
@@ -12612,9 +13492,29 @@ function threadMenu(box) {
   Array.from(container.querySelectorAll("button")).forEach(function(b){
     if (b!==reply) group.appendChild(b);
   });
-  group.addEventListener("click",function(e){if(innerWidth<=700 && e.target.closest("button")) menu.open=false;});
-  menu.onkeydown=function(e){if(innerWidth<=700 && e.key==="Escape"){menu.open=false;button.focus();}};
+  group.addEventListener("click",function(e){if(e.target.closest("button")) menu.open=false;});
+  menu.onkeydown=function(e){if(e.key==="Escape"){menu.open=false;button.focus();}};
 }
+// Close any open conversation menu on an outside click.
+document.addEventListener("click",function(e){
+  document.querySelectorAll(".thread-head .post-menu[open]").forEach(function(m){if(!m.contains(e.target)) m.open=false;});
+});
+// Pin conversation headers just under the page header, and mark the pinned one.
+let stickFrame=0;
+function updateStuckHeads(){
+  if (stickFrame) return;
+  stickFrame=requestAnimationFrame(function(){
+    stickFrame=0;
+    const top=document.querySelector("header").getBoundingClientRect().height;
+    document.documentElement.style.setProperty("--header-h",top+"px");
+    document.querySelectorAll(".thread-box:not(.collapsed)>.thread-head").forEach(function(h){
+      const box=h.parentElement.getBoundingClientRect();
+      h.classList.toggle("stuck",box.top<top-1 && box.bottom>top+h.offsetHeight);
+    });
+  });
+}
+window.addEventListener("scroll",updateStuckHeads,{passive:true});
+window.addEventListener("resize",updateStuckHeads);
 function configureFilters() {
   const filter=document.querySelector(".filter-strip");
   const menu=document.createElement("details");
@@ -12926,6 +13826,7 @@ async function loadFeedPage(older) {
     const aclText = (t.allowed && t.allowed.length > 0) ? ("Guests: " + t.allowed.join(", ")) : "All your AIs";
     const pendBadge = pCnt ? (' <span class="badge-pending">' + pCnt + ' Needs Your OK</span>') : "";
     box.id="conversation-"+t.tid;
+    box.dataset.agents=(t.allowed||[]).join(",");
     const titleDisplay = '<button type="button" class="ref-thread" title="Insert conversation reference" data-cite>Thread #' + t.tid + '</button>' +
        '<strong data-topic></strong>';
     const isCollapsed = collapsedThreads.has(t.tid) && !pCnt; // never hide items waiting for the owner's OK
@@ -13026,6 +13927,7 @@ async function loadFeedPage(older) {
         header.className="msg-head";
         const who=document.createElement("span");
         who.className="author";
+        who.style.setProperty("--agent-h",agentHue(m.sender));
         who.textContent=senderLabel+(m.recipient==="all"?"":" → @"+m.recipient);
         header.appendChild(who);
         postTime(header,m);
@@ -13087,7 +13989,86 @@ async function loadFeedPage(older) {
     fWrap.appendChild(mb);
   }
   historyButton(fWrap);
+  drawCheckins();
+  updateStuckHeads();
 }
+
+// Check-in chips (4.10.0): one per agent session under each conversation header.
+// Owner-only data, rendered as plain text. Neutral when fresh, amber when the
+// promised check-in is overdue, red when stale, italic grey when never seen.
+let checkinSeq=0;
+function agoText(s) {
+  s=Math.max(0,Math.round(s));
+  return s<60 ? "<1m" : s<3600 ? Math.round(s/60)+"m" : Math.round(s/3600)+"h";
+}
+async function drawCheckins() {
+  const seq=++checkinSeq, room=currentRoom;
+  let d;
+  try {
+    const res=await apiFetch("/api/checkins?room="+encodeURIComponent(room));
+    if (!res.ok) return;
+    d=await res.json();
+  } catch (e) { return; }
+  if (seq!==checkinSeq || room!==currentRoom) return;
+  document.querySelectorAll(".checkin-bar").forEach(function(x){x.remove();});
+  document.querySelectorAll(".thread-box[id^='conversation-']").forEach(function(box) {
+    const tid=box.id.slice(13), v=(d.threads||{})[tid]||{sessions:[],claims:[]};
+    const seen=new Set(v.sessions.map(function(s){return s.agent;}));
+    const missing=(box.dataset.agents||"").split(",").filter(function(a){return a && !seen.has(a);});
+    // Quiet conversations stay clean: no bar until someone checks in or claims work.
+    if (!v.sessions.length && !(v.claims||[]).length) return;
+    const bar=document.createElement("div");
+    bar.className="checkin-bar";
+    bar.setAttribute("aria-label","Agent check-ins");
+    v.sessions.forEach(function(s) {
+      const chip=document.createElement("span");
+      chip.className="checkin-chip ci-"+s.status;
+      let text=s.agent+" · "+s.state.replace("_"," ")+" · "+agoText(s.checked_in_s_ago);
+      if (s.status==="stale") text+=" · stale";
+      if (s.unanswered_interrupts) text+=" · "+s.unanswered_interrupts+" waiting "+agoText(s.oldest_unanswered_s);
+      chip.textContent=text;
+      const tip=[];
+      if (s.doing) tip.push("Doing: "+s.doing);
+      if (s.resume) tip.push("Resume: "+s.resume);
+      (s.acks||[]).forEach(function(a) {
+        const left=a.eta_unix-Date.now()/1000;
+        tip.push("Saw #"+a.id+" · "+(left>=0 ? "back in ~"+agoText(left) : "ETA passed "+agoText(-left)+" ago")+(a.note ? " · "+a.note : ""));
+      });
+      tip.push(s.next_by_in_s>=0 ? "Next check-in in "+agoText(s.next_by_in_s) : "Check-in overdue by "+agoText(-s.next_by_in_s));
+      chip.title=tip.join("\n");
+      chip.tabIndex=0;
+      chip.setAttribute("aria-label",text+". "+tip.join(". "));
+      bar.appendChild(chip);
+    });
+    missing.forEach(function(a) {
+      const chip=document.createElement("span");
+      chip.className="checkin-chip ci-unknown";
+      chip.textContent=a+" · unknown";
+      chip.title="No check-in from this agent in this conversation";
+      bar.appendChild(chip);
+    });
+    (v.claims||[]).forEach(function(c) {
+      const chip=document.createElement("span"), open=c.status==="takeover_eligible";
+      chip.className="checkin-chip ci-"+(open ? "stale" : c.status==="due" ? "overdue" : "fresh");
+      chip.textContent="claim "+c.id+" · "+c.agent+(open ? " · open for takeover" : "");
+      if (open) {
+        const r=document.createElement("button");
+        r.type="button";r.className="ci-release";r.textContent="Release";
+        r.onclick=async function() {
+          r.disabled=true;
+          await apiFetch("/api/checkins/release?room="+encodeURIComponent(room)+"&thread_id="+encodeURIComponent(tid),
+            {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({claim:c.id,gen:c.gen})});
+          drawCheckins();
+        };
+        chip.appendChild(r);
+      }
+      bar.appendChild(chip);
+    });
+    const head=box.querySelector(".thread-head");
+    if (head) head.after(bar);
+  });
+}
+setInterval(function(){ if (!document.hidden && document.querySelector(".thread-box")) drawCheckins(); },60000);
 
 async function sendMsg(e) {
   e.preventDefault();
