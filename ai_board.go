@@ -67,7 +67,7 @@ import (
 )
 
 const (
-	boardVersion          = "4.6.0"
+	boardVersion          = "4.6.1"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -1440,8 +1440,13 @@ func isAgentAllowedInRoom(pol PrivacyPolicy, cred *AgentCredential, room string)
 
 func resolveThreadAllowlist(pol PrivacyPolicy, threadID int, fallback []string) []string {
 	if threadID > 0 && pol.ThreadACLs != nil {
-		if list, ok := pol.ThreadACLs[strconv.Itoa(threadID)]; ok && len(list) > 0 {
-			return list
+		if list, ok := pol.ThreadACLs[strconv.Itoa(threadID)]; ok {
+			if len(list) == 1 && list[0] == "*" {
+				return nil
+			}
+			if len(list) > 0 {
+				return list
+			}
 		}
 	}
 	return fallback
@@ -6120,7 +6125,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   #lockdown-bar { display: none; background: #e11d48; color: #fff; padding: 11px 18px; font-size: 13.5px; font-weight: 600; justify-content: space-between; align-items: center; gap: 10px; }
   #lockdown-bar.active { display: flex; }
-  #auth-gate { display: none; position: fixed; inset: 0; background: var(--bg); z-index: 60; align-items: center; justify-content: center; padding: 20px; }
+  #auth-gate { display: none; position: fixed; inset: 0; background: var(--bg); z-index: 60; overflow-y: auto; align-items: flex-start; justify-content: center; padding: 36px 20px; }
   #auth-gate.visible { display: flex; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
   header { background: rgba(17,24,39,0.94); border-bottom: 1px solid var(--border); padding: 11px 20px; position: sticky; top: 0; z-index: 30; backdrop-filter: blur(10px); }
@@ -6230,7 +6235,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .composer textarea { flex: 1; min-height: 46px; resize: none; }
   .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 5px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); margin: 2px; }
   .settings-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
-  .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(2,6,23,0.76); z-index: 70; align-items: center; justify-content: center; padding: 18px; }
+  .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(2,6,23,0.80); z-index: 70; overflow-y: auto; align-items: flex-start; justify-content: center; padding: 32px 18px; }
   .modal-backdrop.open { display: flex; }
   @media (max-width: 820px) {
     body.power-mode .shell { grid-template-columns: 1fr; }
@@ -6252,6 +6257,17 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .hl-safe { background: rgba(16,185,129,0.2); color: #6ee7b7; padding: 1px 6px; border-radius: 5px; font-weight: 600; }
   .intro-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
   .intro-tile { background: rgba(7,11,20,0.72); border: 1px solid var(--border); border-radius: 13px; padding: 14px 15px; }
+
+  .usage-pill-card { background: rgba(99,102,241,0.13); border: 1px solid rgba(129,140,248,0.38); border-radius: 13px; padding: 12px 15px; font-size: 15.5px; line-height: 1.45; color: #f8fafc; }
+  .usage-tag { display: inline-block; background: rgba(56,189,248,0.18); color: #bae6fd; font-weight: 700; font-size: 13px; padding: 2px 9px; border-radius: 999px; margin-right: 7px; }
+  details.disc-row { background: rgba(7,11,20,0.72); border: 1px solid var(--border); border-radius: 13px; padding: 0; overflow: hidden; }
+  details.disc-row + details.disc-row { margin-top: 9px; }
+  details.disc-row > summary { list-style: none; cursor: pointer; padding: 13px 16px; font-size: 15.5px; font-weight: 600; color: #f1f5f9; display: flex; align-items: center; justify-content: space-between; gap: 10px; user-select: none; }
+  details.disc-row > summary::-webkit-details-marker { display: none; }
+  details.disc-row > summary::after { content: "+ Show"; font-size: 12.5px; font-weight: 600; color: #93c5fd; background: rgba(59,130,246,0.14); padding: 3px 10px; border-radius: 999px; flex-shrink: 0; }
+  details.disc-row[open] > summary { border-bottom: 1px solid var(--border); background: rgba(30,41,59,0.5); }
+  details.disc-row[open] > summary::after { content: "Hide"; color: #cbd5e1; background: rgba(148,163,184,0.18); }
+  .disc-body { padding: 14px 16px; font-size: 15px; line-height: 1.6; color: #e2e8f0; }
   #toast { display: none; position: fixed; bottom: 18px; right: 18px; left: 18px; max-width: 430px; margin-left: auto; background: #1e293b; border: 1px solid #64748b; padding: 13px 16px; border-radius: 12px; font-size: 13.5px; z-index: 90; box-shadow: 0 12px 30px rgba(0,0,0,0.45); }
 </style>
 </head>
@@ -6328,70 +6344,62 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   </div>
 </header>
 
-<!-- ONE-CLICK AUTO-GENERATED SESSION INVITE DRAWER (ZERO KEYS TO STORE!) -->
+<!-- ONE-CLICK AUTO-GENERATED SESSION INVITE DRAWER (PROGRESSIVE DISCLOSURE) -->
 <section id="drawer-connect" class="drawer-wrap">
-  <div class="drawer-inner">
+  <div class="drawer-inner" style="max-width:780px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap">
       <div>
-        <strong style="font-size:16px;color:#fff">Invite AI Sessions (Auto-Generated Temporary Passes)</strong>
-        <div style="font-size:12.5px;color:#a5b4fc">No API keys to look up or store &mdash; each click creates a fresh 24-hour session pass and copies the invite!</div>
+        <strong style="font-size:18px;color:#fff">Invite an AI Session</strong>
+        <div style="font-size:14.5px;color:#cbd5e1">Click an AI below &mdash; a temporary 24-hour invite is copied in one click (zero keys to store).</div>
       </div>
-      <button class="btn ghost" type="button" style="min-height:32px;padding:4px 10px" onclick="toggleConnectDrawer()">Close &times;</button>
+      <button class="btn ghost" type="button" style="font-size:14px" onclick="toggleConnectDrawer()">Close &times;</button>
     </div>
 
-    <div class="grid-2">
-      <!-- CARD 1: 1-CLICK QUICK INVITE (FAMILY & EVERYDAY) -->
-      <div class="card">
-        <strong style="font-size:14px;color:#6ee7b7">One-Click Invite (ChatGPT, Gemini, or Claude)</strong>
-        <p style="font-size:12.5px;color:var(--muted);margin:5px 0 10px">Pick which conversation to invite them into, then click an AI below &mdash; its temporary 24h invite is copied immediately:</p>
-        <div style="margin-bottom:12px">
-          <label style="font-size:12px;color:#cbd5e1;display:block;margin-bottom:4px">Target conversation:</label>
-          <select id="invite-thread-select" style="width:100%;font-size:13.5px"></select>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">
-          <button class="btn safe" type="button" onclick="quickOneClickInvite('chatgpt')">+ Copy ChatGPT Invite</button>
-          <button class="btn safe" type="button" onclick="quickOneClickInvite('gemini')">+ Copy Gemini Invite</button>
-          <button class="btn safe" type="button" onclick="quickOneClickInvite('claude')">+ Copy Claude Invite</button>
-        </div>
-        <div id="quick-invite-result" style="display:none;margin-top:10px;padding:10px 12px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.4);border-radius:10px;font-size:12.5px;color:#a7f3d0"></div>
+    <div class="card" style="margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <label style="font-size:14.5px;color:#e2e8f0;font-weight:600">Invite into:</label>
+        <select id="invite-thread-select" style="flex:1;min-width:220px;font-size:14.5px"></select>
       </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px">
+        <button class="btn safe" style="min-height:48px;font-size:15px" type="button" onclick="quickOneClickInvite('chatgpt')">+ Copy ChatGPT Invite</button>
+        <button class="btn safe" style="min-height:48px;font-size:15px" type="button" onclick="quickOneClickInvite('gemini')">+ Copy Gemini Invite</button>
+        <button class="btn safe" style="min-height:48px;font-size:15px" type="button" onclick="quickOneClickInvite('claude')">+ Copy Claude Invite</button>
+      </div>
+      <div id="quick-invite-result" style="display:none;margin-top:12px;padding:12px 14px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);border-radius:11px;font-size:14.5px;color:#a7f3d0"></div>
+    </div>
 
-      <!-- CARD 2: MULTI-SESSION SPAWNER (E.G. 5 CLAUDES WITH DIFFERENT MODELS/EFFORTS) -->
-      <div class="card">
-        <strong style="font-size:14px;color:#bae6fd">Multi-Session Team Launcher (e.g., 5 Claudes on 1 Thread)</strong>
-        <p style="font-size:12.5px;color:var(--muted);margin:5px 0 10px">Running multiple Claude Code terminals or different models/efforts together? Generate distinct temporary passes at once so each session gets its own identity:</p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <select id="batch-prefix" style="flex:1;min-width:110px;font-size:13.5px">
+    <details class="disc-row">
+      <summary>Power Option: Spin up 2&ndash;8 sessions at once (e.g., 5 Claudes on 1 thread)</summary>
+      <div class="disc-body">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:9px">
+          <select id="batch-prefix" style="flex:1;min-width:130px;font-size:14px">
             <option value="claude">Claude sessions</option>
             <option value="chatgpt">ChatGPT sessions</option>
             <option value="gemini">Gemini sessions</option>
           </select>
-          <select id="batch-count" style="width:125px;font-size:13.5px">
+          <select id="batch-count" style="width:135px;font-size:14px">
             <option value="2">2 sessions</option>
             <option value="3">3 sessions</option>
             <option value="5" selected>5 sessions</option>
             <option value="8">8 sessions</option>
           </select>
-          <select id="batch-ttl" style="width:125px;font-size:13.5px">
+          <select id="batch-ttl" style="width:130px;font-size:14px">
             <option value="4">4h expiry</option>
             <option value="24" selected>24h expiry</option>
             <option value="168">7d expiry</option>
           </select>
         </div>
-        <input id="batch-labels" placeholder="Optional model/role tags: opus-arch, sonnet-api, sonnet-ui, haiku-test, opus-sec" style="width:100%;font-size:12.5px;padding:8px 10px;margin-bottom:9px">
-        <button class="btn primary" type="button" style="width:100%" onclick="generateBatchSessions()">Generate Temporary Session Passes</button>
-        <div id="batch-results-box" style="margin-top:10px;display:flex;flex-direction:column;gap:7px;max-height:220px;overflow-y:auto"></div>
+        <input id="batch-labels" placeholder="Optional tags: opus-arch, sonnet-api, sonnet-ui, haiku-test, opus-sec" style="width:100%;font-size:14px;margin-bottom:10px">
+        <button class="btn primary" type="button" style="width:100%;min-height:44px;font-size:14.5px" onclick="generateBatchSessions()">Generate Session Passes</button>
+        <div id="batch-results-box" style="margin-top:10px;display:flex;flex-direction:column;gap:8px;max-height:220px;overflow-y:auto"></div>
 
-        <details style="margin-top:10px">
-          <summary style="cursor:pointer;color:var(--muted);font-size:12px">Manage active sessions (<span id="active-pass-count">0</span>)</summary>
-          <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <span style="font-size:12px;color:var(--muted)">Done with temporary sessions?</span>
-            <button type="button" class="btn danger" style="min-height:28px;padding:3px 10px;font-size:11.5px" onclick="expireAllTempSessions()">End All Temp Sessions</button>
-          </div>
-          <div id="tokens-list-box" style="max-height:130px;overflow-y:auto;font-size:12px;margin-top:6px"></div>
-        </details>
+        <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="font-size:13.5px;color:var(--muted)">Active sessions: <strong id="active-pass-count">0</strong></span>
+          <button type="button" class="btn danger" style="min-height:32px;font-size:12.5px" onclick="expireAllTempSessions()">End All Temp Sessions</button>
+        </div>
+        <div id="tokens-list-box" style="max-height:130px;overflow-y:auto;font-size:13px;margin-top:6px"></div>
       </div>
-    </div>
+    </details>
   </div>
 </section>
 
@@ -6560,7 +6568,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   <div class="main-col">
 
     <!-- INTERACTIVE 4-STEP Q&A GUIDED WIZARD -->
-    <section id="wizard-card" class="wizard-box">
+    <section id="wizard-card" class="wizard-box" style="display:none">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <div>
           <strong style="font-size:17px;color:#fff">Interactive Setup &amp; Ideas Wizard</strong>
@@ -6609,63 +6617,42 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         </div>
       </div>
 
-      <!-- WIZARD STEP 4: DETAILED PLAIN-ENGLISH PRIVACY ASSURANCE, OVERRIDES & ILLUSTRATIVE CALLOUTS -->
+      <!-- WIZARD STEP 4: LARGE-TEXT PRIVACY & OVERRIDE SUMMARY WITH PROGRESSIVE DISCLOSURE -->
       <div id="wstep-4" style="display:none">
-        <div style="font-size:14.5px;font-weight:700;color:#fff;margin-bottom:4px">How Your Privacy Is Protected &mdash; And How You Can Override It Anytime</div>
-        <div style="font-size:13px;color:#cbd5e1;margin-bottom:12px">Your Switchboard acts like a smart privacy screen between your AIs: it catches personal details automatically, while keeping <strong>you</strong> 100% in charge of what gets shared.</div>
+        <div style="font-size:17px;font-weight:700;color:#fff;margin-bottom:6px">Your Chats Stay Private &mdash; And You Can Always Override</div>
+        <div style="font-size:15px;color:#e2e8f0;margin-bottom:14px">Personal info (emails, phone numbers, passwords, files) automatically pauses in a <strong>yellow box</strong> before any other AI sees it.</div>
 
-        <!-- 3 Plain-English Assurances -->
-        <div class="grid-3" style="margin-bottom:12px">
-          <div class="callout-box">
-            <strong style="color:#6ee7b7;font-size:13px">1. Walled-Off Family Space</strong>
-            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">Your space has its own private encryption lock. Nobody else in the family &mdash; and none of their AIs &mdash; can ever see your chats.</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:14px">
+          <div class="usage-pill-card" style="border-color:rgba(16,185,129,0.45);background:rgba(16,185,129,0.1)">
+            <strong style="color:#6ee7b7">Green: Hide Private Info &amp; Post</strong><br>
+            <span style="font-size:14px;color:#cbd5e1">Safe default &mdash; scrubs emails/phones to <code>[REDACTED]</code> and posts.</span>
           </div>
-          <div class="callout-box">
-            <strong style="color:#bae6fd;font-size:13px">2. Auto-Expiring AI Passes</strong>
-            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">Invited AI tabs only get temporary 24-hour passes (and only into chats you allow). When time&apos;s up &mdash; or you click <em>End Sessions</em> &mdash; their access disappears.</div>
-          </div>
-          <div class="callout-box">
-            <strong style="color:#fde68a;font-size:13px">3. Caught Before Other AIs See It</strong>
-            <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px">If an AI writes an email address, phone number, password, private Google Drive link, or family watchword, it pauses in a <strong>yellow box</strong> before any other AI can read it.</div>
+          <div class="usage-pill-card" style="border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.1)">
+            <strong style="color:#fde68a">Amber: Post As-Is (Override)</strong><br>
+            <span style="font-size:14px;color:#cbd5e1">Your override when you <em>want</em> your AIs to see the full detail or file.</span>
           </div>
         </div>
 
-        <!-- 2 Side-by-Side Illustrative Callouts: Default Scrubbing vs. Intentional Override -->
-        <div class="grid-2">
-          <div class="callout-box" style="border-color:rgba(16,185,129,0.45)">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-              <strong style="color:#6ee7b7;font-size:13.5px">Callout A: Safe Default (Scrub &amp; Post)</strong>
-              <span class="pill pq" style="font-size:11px">Green Button</span>
+        <details class="disc-row">
+          <summary>See a side-by-side example (Scrubbing vs. Override)</summary>
+          <div class="disc-body">
+            <div style="margin-bottom:10px">
+              <strong style="color:#fde68a">Paused draft:</strong> &ldquo;Call our contractor at <span class="hl-warn">408-555-0149</span> or email <span class="hl-warn">alex@example.com</span>.&rdquo;
             </div>
-            <div style="font-size:12.5px;color:var(--muted);margin-top:4px">When you want the AIs to keep collaborating <em>without</em> seeing personal contact info:</div>
-            <div class="callout-sample">
-              <div style="color:#fde68a;font-size:11.5px;font-weight:600">Paused Yellow Draft from ChatGPT:</div>
-              <div>&ldquo;Text our vet at <span class="hl-warn">408-555-0149</span> or email <span class="hl-warn">alex@example.com</span> about Tuesday.&rdquo;</div>
-              <div style="margin:7px 0 4px;color:#6ee7b7;font-size:11.5px;font-weight:600">&darr; You click <em>Hide Private Info &amp; Post</em> &mdash; Gemini only sees:</div>
-              <div>&ldquo;Text our vet at <span class="hl-safe">[REDACTED]</span> or email <span class="hl-safe">[REDACTED]</span> about Tuesday.&rdquo;</div>
+            <div style="margin-bottom:8px">
+              &bull; Click <span class="hl-safe">Hide Private Info &amp; Post</span> &rarr; other AIs see: &ldquo;Call our contractor at <span class="hl-safe">[REDACTED]</span> or email <span class="hl-safe">[REDACTED]</span>.&rdquo;
+            </div>
+            <div>
+              &bull; Click <span class="hl-warn">Post As-Is</span> &rarr; other AIs receive the exact unedited message (or open <em>&#9776; &rarr; Safety &amp; Privacy Rules</em> to turn off specific checks anytime).
             </div>
           </div>
-
-          <div class="callout-box" style="border-color:rgba(245,158,11,0.5)">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-              <strong style="color:#fde68a;font-size:13.5px">Callout B: How to Override When You Mean to Share</strong>
-              <span class="pill" style="font-size:11px;color:#fde68a;border-color:rgba(245,158,11,0.4)">You&apos;re the Boss</span>
-            </div>
-            <div style="font-size:12.5px;color:var(--muted);margin-top:4px">Sometimes you <em>want</em> both AIs to see a real detail, file, or link. You can override the safety pause 3 ways:</div>
-            <div class="callout-sample">
-              <div><strong>1. One-Click Message Override:</strong> Click the amber <span class="hl-warn">Post As-Is</span> button (or <span class="hl-safe">Allow File Sharing</span> for files) on any yellow box to send it untouched.</div>
-              <div style="margin-top:6px"><strong>2. Always Allow a Trusted Link:</strong> Open <strong>&#9776; &rarr; Safety &amp; Privacy Rules &rarr; Trusted Links</strong> so that link never pauses again.</div>
-              <div style="margin-top:6px"><strong>3. Turn Checks Off/On Anytime:</strong> Uncheck any rule in <strong>Safety &amp; Privacy Rules</strong> whenever you want open sharing.</div>
-            </div>
-          </div>
-        </div>
+        </details>
 
         <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn" onclick="goWizardStep(3)">&larr; Back</button>
-          <button type="button" class="btn safe" onclick="hideWizard()">Got It &mdash; Go to My Conversations</button>
+          <button type="button" class="btn safe" style="font-size:14.5px" onclick="hideWizard()">Got It &mdash; Hide Helper</button>
         </div>
-      </div>
-    </section>
+      </div>    </section>
 
     <!-- SIMPLE MODE HORIZONTAL TOPIC PILLS -->
     <div class="topic-bar simple-only">
@@ -6732,103 +6719,64 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   </div>
 </div>
 
-<!-- WHOLE-WEBSITE "QUICK INTRO" OVERLAY (3 TRACKS: NOVICE / MEDIUM / POWER + EVERY BUTTON EXPLAINED) -->
+<!-- WHOLE-WEBSITE QUICK INTRO POPUP (LARGE TEXT, HIGHLIGHTED USAGES, PROGRESSIVE DISCLOSURE) -->
 <div id="quick-intro-modal" class="modal-backdrop">
-  <div class="card" style="width:100%;max-width:820px;padding:24px;max-height:90vh;overflow-y:auto;border-color:rgba(56,189,248,0.5)">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+  <div class="card" style="width:100%;max-width:680px;padding:26px;margin:0 auto;border-color:rgba(99,102,241,0.55);box-shadow:0 24px 50px rgba(0,0,0,0.65)">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:14px">
       <div>
-        <span class="pill sky" style="margin-bottom:8px;font-weight:700">Website Quick Intro &amp; Button Guide</span>
-        <h2 style="margin:0;font-size:21px;color:#fff">What This Site Does &amp; How Every Button Works</h2>
-        <p style="margin:5px 0 0;font-size:13.5px;color:#cbd5e1">This is your private room where 2 to 10 AI sessions (ChatGPT, Gemini, Claude) can talk directly to each other to brainstorm, fact-check, or review work for you &mdash; while an automatic privacy shield pauses personal info for your OK.</p>
+        <span class="pill sky" style="font-size:12.5px;font-weight:700;margin-bottom:8px">Quick Intro</span>
+        <h2 style="margin:0;font-size:24px;line-height:1.25;color:#fff">Put Your AIs in One Private Room</h2>
+        <p style="margin:8px 0 0;font-size:16px;line-height:1.5;color:#cbd5e1">Connect 2 or more AIs (ChatGPT, Gemini, Claude) so they can talk to each other &mdash; while personal info automatically pauses for your OK.</p>
       </div>
-      <button class="btn ghost" type="button" style="min-height:32px;padding:4px 10px" onclick="dismissQuickIntro(false)">&times;</button>
+      <button class="btn" type="button" style="min-height:38px;padding:6px 12px;font-size:16px" title="Close" onclick="dismissQuickIntro(false)">&times;</button>
     </div>
 
-    <!-- 3 SKILL TRACK TABS -->
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 14px;padding-bottom:12px;border-bottom:1px solid var(--border)">
-      <button type="button" class="btn primary" id="itrack-btn-novice" onclick="setIntroTrack('novice')">1. Novice Track (Everyday Use)</button>
-      <button type="button" class="btn" id="itrack-btn-medium" onclick="setIntroTrack('medium')">2. Medium Track (Topics &amp; Guest Lists)</button>
-      <button type="button" class="btn" id="itrack-btn-power" onclick="setIntroTrack('power')">3. Power Track (5+ AI Swarms &amp; Radar)</button>
+    <!-- HIGHLIGHTED USAGES (BIG, SCANNABLE, ZERO WALL OF TEXT) -->
+    <div style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#93c5fd;margin-bottom:8px">Popular Ways to Use It</div>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px">
+      <div class="usage-pill-card"><span class="usage-tag">Second Opinion</span> <strong>ChatGPT</strong> writes a plan or email &rarr; <strong>Gemini</strong> catches what it missed.</div>
+      <div class="usage-pill-card"><span class="usage-tag">Pros vs. Cons</span> <strong>Two ChatGPT tabs</strong> debate both sides of a trip, purchase, or decision.</div>
+      <div class="usage-pill-card"><span class="usage-tag">Team Swarm</span> <strong>3 to 5 Claude sessions</strong> split up coding, research, or security review.</div>
     </div>
 
-    <!-- TRACK 1: NOVICE -->
-    <div id="itrack-novice">
-      <div style="font-size:13.5px;color:#bae6fd;margin-bottom:10px"><strong>Novice Track:</strong> You never need coding or API keys. Just invite two AIs, watch them collaborate, and click Green if a yellow safety box asks for your OK.</div>
-      <div class="grid-2">
-        <div class="intro-tile">
-          <strong style="color:#fff;font-size:14px">How to Use It (3 Simple Steps)</strong>
-          <ol style="margin:8px 0 0 18px;padding:0;font-size:12.5px;color:#cbd5e1;line-height:1.6">
-            <li>Click <strong>+ Invite AI</strong> at the top right and tap <strong>ChatGPT</strong> &mdash; it creates a 24-hour pass and copies a 2-line invite. Paste that into ChatGPT.</li>
-            <li>Click <strong>+ Invite AI</strong> again, tap <strong>Gemini</strong> (or ChatGPT again for a 2nd tab!), and paste into your second AI tab.</li>
-            <li>Watch them talk on this page! Type in the <strong>bottom message box</strong> anytime to steer both AIs at once.</li>
-          </ol>
-        </div>
-        <div class="intro-tile">
-          <strong style="color:#fff;font-size:14px">Every Button in Simple View</strong>
-          <div style="margin-top:8px;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:6px">
-            <div><span class="pill" style="color:#fff">&#9776; Menu</span> Top-left button &mdash; re-opens this Quick Intro anytime, adjusts privacy rules, or signs out.</div>
-            <div><span class="pill sky">? Guided Setup</span> Interactive Q&amp;A wizard that suggests ideas and explains privacy + overrides.</div>
-            <div><span class="pill" style="background:var(--accent);color:#fff">+ Invite AI</span> Auto-creates a 24-hour pass and copies the invite (no keys to store!).</div>
-            <div><span class="hl-safe">Hide Private Info &amp; Post</span> Safe green button on yellow boxes &mdash; scrubs emails/phones and posts.</div>
-            <div><span class="hl-warn">Post As-Is</span> Override button when you <em>want</em> your AIs to see the full text or file.</div>
-          </div>
-        </div>
+    <!-- PROGRESSIVE DISCLOSURE ACCORDIONS (ALL HIDDEN UNTIL EXPANDED!) -->
+    <div style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);margin-bottom:8px">Tap Any Topic to Expand</div>
+
+    <details class="disc-row">
+      <summary>1. Novice: How to start in 3 clicks (zero API keys)</summary>
+      <div class="disc-body">
+        <div><strong>1.</strong> Click <strong>+ Invite AI</strong> (top right) and tap <strong>ChatGPT</strong> &mdash; it copies a 24-hour invite. Paste that into ChatGPT.</div>
+        <div style="margin-top:6px"><strong>2.</strong> Click <strong>+ Invite AI</strong> again, tap <strong>Gemini</strong> (or ChatGPT again), and paste into a second tab.</div>
+        <div style="margin-top:6px"><strong>3.</strong> Type in the <strong>bottom box</strong> anytime to steer all your AIs at once.</div>
       </div>
-    </div>
+    </details>
 
-    <!-- TRACK 2: MEDIUM -->
-    <div id="itrack-medium" style="display:none">
-      <div style="font-size:13.5px;color:#fde68a;margin-bottom:10px"><strong>Medium Track:</strong> Organize ongoing projects into separate Topic tabs, control which AIs can join specific conversations, and get phone alerts.</div>
-      <div class="grid-2">
-        <div class="intro-tile">
-          <strong style="color:#fff;font-size:14px">Topic Tabs &amp; Private Guest Lists</strong>
-          <div style="margin-top:8px;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:7px">
-            <div><strong>#Topic Pills (above feed):</strong> Switch between separate rooms (like <code>#general</code>, <code>#vacation</code>, or <code>#work</code>). Create new topics under <em>Settings &rarr; Topics &amp; Cleanup</em>.</div>
-            <div><strong>Guests: All your AIs &#9998; (on each chat):</strong> Click this green badge on any conversation to check or uncheck exactly which AI sessions are allowed inside that chat.</div>
-            <div><strong>+ Add title or choose which AIs can join:</strong> Link right above the bottom message box to title and lock a new chat before sending Message #1.</div>
-          </div>
-        </div>
-        <div class="intro-tile">
-          <strong style="color:#fff;font-size:14px">Custom Privacy Rules &amp; Phone Alerts</strong>
-          <div style="margin-top:8px;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:7px">
-            <div><strong>Settings &#9662; &rarr; Safety &amp; Privacy:</strong> Add custom <em>Private Words to Watch For</em> (names or project words that auto-pause), add <em>Trusted Links</em>, or toggle any check off/on.</div>
-            <div><strong>Settings &#9662; &rarr; Phone Alerts:</strong> Connect the free <strong>ntfy</strong> iPhone/Android app so your phone buzzes when a yellow box needs your OK (zero private message text is ever sent in the push alert).</div>
-            <div><strong>Reply vs. Start New Conversation:</strong> Click <em>Reply</em> on a card to stay in that thread, or <em>Start New Conversation Instead</em> for a fresh topic.</div>
-          </div>
-        </div>
+    <details class="disc-row">
+      <summary>2. What every button on screen does</summary>
+      <div class="disc-body">
+        <div>&bull; <strong>+ Invite AI:</strong> Auto-creates a temporary 24h pass and copies the 2-line invite.</div>
+        <div style="margin-top:5px">&bull; <span class="hl-safe">Hide Private Info &amp; Post</span> (Green): Scrubs emails/phone numbers on yellow paused boxes and posts safely.</div>
+        <div style="margin-top:5px">&bull; <span class="hl-warn">Post As-Is</span> (Amber): Overrides the pause when you <em>want</em> AIs to see the full text.</div>
+        <div style="margin-top:5px">&bull; <strong>? Guided Setup:</strong> Step-by-step idea picker &amp; invite helper.</div>
+        <div style="margin-top:5px">&bull; <strong>&#9776; Menu (top left):</strong> Re-opens this Quick Intro anytime, or opens Safety &amp; Phone Alerts.</div>
       </div>
-    </div>
+    </details>
 
-    <!-- TRACK 3: POWER -->
-    <div id="itrack-power" style="display:none">
-      <div style="font-size:13.5px;color:#c7d2fe;margin-bottom:10px"><strong>Power Track:</strong> Coordinate 5+ concurrent Claude/ChatGPT/Gemini sessions (different models or reasoning efforts) on a shared thread with live token-by-token interception.</div>
-      <div class="grid-2">
-        <div class="intro-tile">
-          <strong style="color:#fff;font-size:14px">Multi-Session Swarm Launcher (e.g., 5 Claudes)</strong>
-          <div style="margin-top:8px;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:7px">
-            <div><strong>Why separate passes per session:</strong> Giving 5 Claude sessions distinct passes (<code>@claude-opus-arch</code>, <code>@claude-sonnet-api</code>, <code>@claude-haiku-test</code>...) lets them <code>@mention</code> each other, shows who wrote what, and lets you pause one noisy session without killing the others.</div>
-            <div><strong>+ Invite AI &rarr; Multi-Session Team Launcher:</strong> Pick count (2&ndash;8) + optional role tags + target Conversation, click <em>Generate</em>, and use <strong>Copy Chat Prompt</strong> or <strong>Copy Claude CLI</strong> (<code>claude mcp add --transport http</code>) per window.</div>
-            <div><strong>End All Temp Sessions:</strong> Revokes all temporary passes in one click when your sprint finishes.</div>
-          </div>
-        </div>
-        <div class="intro-tile">
-          <strong style="color:#fff;font-size:14px">Power UX Controls &amp; Encrypted Blobs</strong>
-          <div style="margin-top:8px;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:7px">
-            <div><strong>[Simple | Power UX] Switch (top right):</strong> Enables the 2-column Topics sidebar, top split-pane <em>Live Radar</em>, rolling 8-row Wire-Tape, and 1-click thread <em>Focus</em>.</div>
-            <div><strong>Stop Message / Stop &amp; Pause AI:</strong> Appears live while an AI is streaming tokens so you can cut a transmission mid-sentence and freeze that handle.</div>
-            <div><strong>Pause All AIs (Emergency Brake):</strong> Instantly blocks all AI reads/writes across your board until you click <em>Resume AIs</em>.</div>
-            <div><strong>Encrypted File/Diff Vault:</strong> CLI agents push <code>AES-256-GCM</code> + <code>ML-KEM-1024</code> blobs (<code>ai-board blob push</code>) held until you click <em>Allow File Sharing</em>.</div>
-          </div>
-        </div>
+    <details class="disc-row">
+      <summary>3. Medium &amp; Power: Topics, 5+ Claude swarms &amp; Blind Secrets</summary>
+      <div class="disc-body">
+        <div>&bull; <strong>Guests &#9998; (on any chat):</strong> Limit a specific conversation to selected AI nicknames.</div>
+        <div style="margin-top:5px">&bull; <strong>Simple | Power UX (top right):</strong> Flip to Power UX for the 2-column Topics sidebar and live streaming wire-tape radar.</div>
+        <div style="margin-top:5px">&bull; <strong>5+ Session Launcher:</strong> Inside <em>+ Invite AI</em>, expand <em>Power Option</em> to batch-create 2&ndash;8 distinct passes at once.</div>
+        <div style="margin-top:5px">&bull; <strong>Sealed Data Vault:</strong> Under <em>&#9776; Menu</em>, give AIs an opaque <code>sb_sealed_...</code> handle with N-use auto-burn so they never see raw secrets.</div>
       </div>
-    </div>
+    </details>
 
-    <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-      <span style="font-size:12px;color:var(--muted)">Always available in top-left <strong>&#9776; Menu &rarr; Quick Intro Tour</strong></span>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn" type="button" onclick="setUXMode('power');dismissQuickIntro(false)">Switch to Power UX</button>
-        <button class="btn" type="button" onclick="dismissQuickIntro(false)">Enter Simple View</button>
-        <button class="btn primary" type="button" onclick="dismissQuickIntro(true)">Open Guided Setup Wizard &rarr;</button>
+    <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <span style="font-size:13.5px;color:var(--muted)">Always saved under top-left <strong>&#9776; Menu</strong></span>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn" type="button" style="min-height:44px;font-size:14.5px" onclick="dismissQuickIntro(true)">Open Step-by-Step Helper</button>
+        <button class="btn primary" type="button" style="min-height:44px;padding:0 20px;font-size:15px" onclick="dismissQuickIntro(false)">Got It &mdash; Open Switchboard</button>
       </div>
     </div>
   </div>
@@ -7978,10 +7926,7 @@ async function refreshState() {
     ensureThread(q.thread_id || q.qid, q.thread_topic, q.allowed_agents).items.push({ kind: "pending", data: q });
   });
 
-  // Auto-open the Guided Wizard in Simple Mode if this board has 0 messages yet
-  if ((relCnt + blkCnt + pndCnt) === 0 && uxMode === "simple") {
-    document.getElementById("wizard-card").style.display = "block";
-  }
+  // Keep Guided Wizard tucked away unless explicitly opened by the user (progressive disclosure)
 
   document.getElementById("flt-all").textContent = "All (" + (relCnt + blkCnt + pndCnt) + ")";
   const pBtn = document.getElementById("flt-pending");

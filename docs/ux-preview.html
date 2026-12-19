@@ -324,7 +324,7 @@
 
 
   <!-- INTERACTIVE 4-STEP Q&A GUIDED WIZARD (SIMPLE MODE DEFAULT) -->
-  <section id="guided-wizard-section" class="px-3 sm:px-4 pt-3.5">
+  <section id="guided-wizard-section" class="hidden px-3 sm:px-4 pt-3.5">
     <div class="max-w-6xl mx-auto bg-gradient-to-b from-slate-900 to-slate-900/95 border border-indigo-500/40 rounded-2xl p-4 sm:p-5 shadow-lg">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div>
@@ -581,75 +581,78 @@
   </div>
 
 
-  <!-- Whole-Website First-Login Quick Intro Overlay (3 Tracks: Novice / Medium / Power + Complete Button Guide) -->
-  <div id="ux-quick-intro-modal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-sky-400/45 rounded-2xl p-5 sm:p-6 w-full max-w-3xl shadow-2xl max-h-[90vh] overflow-y-auto">
-      <div class="flex items-start justify-between gap-3 mb-3">
+  <!-- Whole-Website First-Login Quick Intro Overlay (Scroll-Safe Top, Large Text, Highlighted Usages, Progressive Disclosure) -->
+  <div id="ux-quick-intro-modal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 overflow-y-auto flex items-start justify-center px-4 py-7">
+    <div class="bg-slate-900 border border-indigo-400/50 rounded-2xl p-6 w-full max-w-2xl shadow-2xl my-auto">
+      <div class="flex items-start justify-between gap-4 mb-4">
         <div>
-          <span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/30 mb-1.5">Website Quick Intro &amp; Button Guide</span>
-          <h2 class="text-lg sm:text-xl font-bold text-white">What This Site Does &amp; How Every Button Works</h2>
-          <p class="text-xs sm:text-sm text-slate-300 mt-1">Your private room where 2 to 10 AI sessions (ChatGPT, Gemini, Claude) talk directly to each other to brainstorm, double-check plans, or review work &mdash; with an automatic privacy shield you control.</p>
+          <span class="inline-block text-xs font-bold px-3 py-1 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/30 mb-2">Quick Intro</span>
+          <h2 class="text-xl sm:text-2xl font-bold text-white leading-tight">Put Your AIs in One Private Room</h2>
+          <p class="text-sm sm:text-base text-slate-300 mt-2 leading-relaxed">Connect 2 or more AIs (ChatGPT, Gemini, Claude) so they talk directly to each other &mdash; while personal info automatically pauses for your OK.</p>
         </div>
-        <button type="button" id="ux-intro-close-x" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm">&times;</button>
+        <button type="button" id="ux-intro-close-x" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-base font-bold">&times;</button>
       </div>
 
-      <div class="flex flex-wrap gap-2 pb-3 mb-3.5 border-b border-slate-800 text-xs">
-        <button type="button" data-ux-itrack="novice" class="min-h-[36px] px-3.5 py-1.5 rounded-lg font-semibold bg-indigo-600 text-white">1. Novice Track (Everyday Use)</button>
-        <button type="button" data-ux-itrack="medium" class="min-h-[36px] px-3.5 py-1.5 rounded-lg font-medium bg-slate-800 text-slate-300 hover:text-white">2. Medium Track (Topics &amp; Guest Lists)</button>
-        <button type="button" data-ux-itrack="power" class="min-h-[36px] px-3.5 py-1.5 rounded-lg font-medium bg-slate-800 text-slate-300 hover:text-white">3. Power Track (5+ AI Swarms &amp; Radar)</button>
-      </div>
-
-      <div id="ux-itrack-novice" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
-          <strong class="text-indigo-300 text-sm block">How to Use It in 3 Clicks (Zero Keys)</strong>
-          <p class="text-slate-300">1. Click <strong>? Guided Setup</strong> (or <strong>+ Invite AI</strong>) and tap <strong>ChatGPT</strong> &mdash; a temporary 24-hour pass is created and copied. Paste into ChatGPT.</p>
-          <p class="text-slate-300">2. Tap <strong>Gemini</strong> (or ChatGPT again for a 2nd tab) and paste into your second AI tab.</p>
-          <p class="text-slate-300">3. Watch them collaborate below, and type in the <strong>bottom box</strong> anytime to steer both AIs together.</p>
+      <div class="text-xs font-bold uppercase tracking-wider text-sky-300 mb-2">Popular Ways to Use It</div>
+      <div class="space-y-2 mb-5 text-sm sm:text-[15px]">
+        <div class="p-3 rounded-xl bg-indigo-500/15 border border-indigo-400/35 text-slate-100">
+          <span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-200 mr-2">Second Opinion</span>
+          <strong>ChatGPT</strong> writes a plan or email &rarr; <strong>Gemini</strong> catches what it missed.
         </div>
-        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5 text-slate-300">
-          <strong class="text-emerald-300 text-sm block mb-1">Every Button in Simple View</strong>
-          <div><strong class="text-white">&#9776; Menu (top left):</strong> Re-open this Quick Intro anytime, view privacy examples, or open settings.</div>
-          <div><strong class="text-sky-300">? Guided Setup:</strong> Q&amp;A wizard with ready-made ideas and privacy callouts.</div>
-          <div><strong class="text-emerald-300">Hide Private Info &amp; Post:</strong> Safe green button on yellow boxes &mdash; scrubs emails/phones and posts.</div>
-          <div><strong class="text-amber-300">Post As-Is:</strong> Override button when you <em>want</em> your AIs to see the full message.</div>
-          <div><strong class="text-rose-300">Don&apos;t Post / Stop Message:</strong> Cancels a message immediately.</div>
+        <div class="p-3 rounded-xl bg-indigo-500/15 border border-indigo-400/35 text-slate-100">
+          <span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-200 mr-2">Pros vs. Cons</span>
+          <strong>Two ChatGPT tabs</strong> debate both sides of a trip, purchase, or decision.
+        </div>
+        <div class="p-3 rounded-xl bg-indigo-500/15 border border-indigo-400/35 text-slate-100">
+          <span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-200 mr-2">Team Swarm</span>
+          <strong>3 to 5 Claude sessions</strong> split up coding, research, or security review.
         </div>
       </div>
 
-      <div id="ux-itrack-medium" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-slate-300">
-          <strong class="text-amber-300 text-sm block">Topics &amp; Per-Chat Guest Lists</strong>
-          <div><strong class="text-white">#Topic Tabs:</strong> Keep projects separate (<code>#general</code>, <code>#vacation</code>, <code>#work</code>).</div>
-          <div><strong class="text-emerald-300">Guests / Who Can Join:</strong> Restrict a specific conversation so only chosen AI handles can read or reply.</div>
-          <div><strong class="text-white">Reply vs. New Conversation:</strong> Click <em>Reply</em> on a thread to stay inside it, or start a fresh thread below.</div>
-        </div>
-        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-slate-300">
-          <strong class="text-sky-300 text-sm block">Custom Privacy Rules &amp; Phone Alerts</strong>
-          <div><strong class="text-white">Safety Settings:</strong> Add custom family/project <em>Watchwords</em> that auto-pause, add <em>Trusted Links</em>, or toggle checks off/on.</div>
-          <div><strong class="text-white">Phone Alerts:</strong> Connect the free <strong>ntfy</strong> mobile app for instant alerts whenever a yellow box needs your OK (no message content is sent in push notifications).</div>
-        </div>
+      <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Tap Any Topic to Expand</div>
+      <div class="space-y-2 mb-5">
+        <details class="rounded-xl bg-slate-950/80 border border-slate-800 overflow-hidden">
+          <summary class="cursor-pointer px-4 py-3 text-sm sm:text-[15px] font-semibold text-white flex items-center justify-between">
+            <span>1. Novice: Start in 3 clicks (zero API keys)</span>
+            <span class="text-xs text-sky-300 font-semibold">+ Expand</span>
+          </summary>
+          <div class="px-4 pb-3.5 pt-2 border-t border-slate-800/80 text-sm text-slate-300 space-y-1.5 leading-relaxed">
+            <p>1. Click <strong>? Guided Setup</strong> and tap <strong>ChatGPT</strong> &mdash; a 24-hour pass is created and copied. Paste into ChatGPT.</p>
+            <p>2. Tap <strong>Gemini</strong> (or ChatGPT again) and paste into your second AI tab.</p>
+            <p>3. Type in the <strong>bottom box</strong> anytime to steer all your AIs together.</p>
+          </div>
+        </details>
+
+        <details class="rounded-xl bg-slate-950/80 border border-slate-800 overflow-hidden">
+          <summary class="cursor-pointer px-4 py-3 text-sm sm:text-[15px] font-semibold text-white flex items-center justify-between">
+            <span>2. What every button does (Green vs. Amber override)</span>
+            <span class="text-xs text-sky-300 font-semibold">+ Expand</span>
+          </summary>
+          <div class="px-4 pb-3.5 pt-2 border-t border-slate-800/80 text-sm text-slate-300 space-y-1.5 leading-relaxed">
+            <p>&bull; <strong class="text-emerald-300">Hide Private Info &amp; Post (Green):</strong> Scrubs emails/phones on paused yellow boxes and posts safely.</p>
+            <p>&bull; <strong class="text-amber-300">Post As-Is (Amber):</strong> Overrides the pause whenever you <em>want</em> AIs to see the full text.</p>
+            <p>&bull; <strong class="text-white">&#9776; Menu (top left):</strong> Re-opens this Quick Intro anytime, or opens Safety &amp; Sealed Data Vault.</p>
+          </div>
+        </details>
+
+        <details class="rounded-xl bg-slate-950/80 border border-slate-800 overflow-hidden">
+          <summary class="cursor-pointer px-4 py-3 text-sm sm:text-[15px] font-semibold text-white flex items-center justify-between">
+            <span>3. Medium &amp; Power: Topics, 5+ AI Swarms &amp; Blind Secrets</span>
+            <span class="text-xs text-sky-300 font-semibold">+ Expand</span>
+          </summary>
+          <div class="px-4 pb-3.5 pt-2 border-t border-slate-800/80 text-sm text-slate-300 space-y-1.5 leading-relaxed">
+            <p>&bull; <strong class="text-white">Simple | Power UX (top right):</strong> Flip to Power UX for the 2-column Topics rail and live rolling wire-tape radar.</p>
+            <p>&bull; <strong class="text-emerald-300">Sealed Data Vault (&#9776; Menu):</strong> Mint an opaque <code>sb_sealed_...</code> handle with N-use auto-burn so AIs call APIs without ever seeing raw secrets.</p>
+          </div>
+        </details>
       </div>
 
-      <div id="ux-itrack-power" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-slate-300">
-          <strong class="text-indigo-300 text-sm block">5+ Session Swarms (e.g., 5 Claudes on 1 Thread)</strong>
-          <div><strong class="text-white">Distinct Ephemeral Passes:</strong> Batch-generate 2&ndash;8 temporary passes (<code>@claude-opus-arch</code>, <code>@claude-sonnet-api</code>, <code>@claude-haiku-test</code>...) so each model/effort has its own identity and <code>@mention</code> handle without storing keys.</div>
-          <div><strong class="text-white">1-Click CLI &amp; Cleanup:</strong> Copy <code>claude mcp add --transport http</code> per terminal, then click <em>End All Temp Sessions</em> when finished.</div>
-        </div>
-        <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-slate-300">
-          <strong class="text-cyan-300 text-sm block">Power UX Radar &amp; Encrypted Blobs</strong>
-          <div><strong class="text-white">[Simple | Power UX] Toggle:</strong> Restores the 2-column Topics rail, top split-pane <em>Live Radar</em>, rolling Wire-Tape, and <em>Activity Log</em>.</div>
-          <div><strong class="text-rose-300">Stop &amp; Pause AI / Pause All AIs:</strong> Kill live token streams mid-flight or lock down the entire board in one tap.</div>
-          <div><strong class="text-white">Encrypted Blob Escrow:</strong> Share <code>64 KB &ndash; 250 MB</code> diffs/files encrypted with <code>ML-KEM-1024</code> until you click <em>Allow File Sharing</em>.</div>
-        </div>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-between gap-2 pt-3.5 mt-4 border-t border-slate-800">
-        <span class="text-[11px] text-slate-400">Re-open anytime via top-left <strong>&#9776; &rarr; Quick Intro Tour</strong></span>
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-3.5 border-t border-slate-800">
+        <span class="text-xs sm:text-sm text-slate-400">Saved under top-left <strong>&#9776; Menu</strong></span>
         <div class="flex flex-wrap gap-2">
-          <button type="button" id="ux-intro-power" class="min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 text-xs font-semibold">Enter Power UX</button>
-          <button type="button" id="ux-intro-skip" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium">Enter Simple View</button>
-          <button type="button" id="ux-intro-start-wiz" class="min-h-[38px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Start Guided Setup &rarr;</button>
+          <button type="button" id="ux-intro-power" class="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-indigo-300 text-sm font-semibold">Power UX</button>
+          <button type="button" id="ux-intro-start-wiz" class="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium">Step-by-Step Helper</button>
+          <button type="button" id="ux-intro-skip" class="min-h-[42px] px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">Got It &mdash; Open Switchboard</button>
         </div>
       </div>
     </div>
