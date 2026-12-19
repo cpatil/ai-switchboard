@@ -51,6 +51,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -179,6 +180,7 @@ type QuarantinedPost struct {
 }
 
 type ActiveStream struct {
+	ownerID           string
 	reserved, deleted bool
 	SID               int      `json:"sid"`
 	ThreadID          int      `json:"thread_id"`
@@ -301,17 +303,28 @@ type EncryptedRecord struct {
 }
 
 type AgentCredential struct {
-	ID        string `json:"id"`
-	BoardID   string `json:"board_id"`
-	Agent     string `json:"agent"`
-	Role      string `json:"role"`
-	TokenHash string `json:"token_hash"`
-	CreatedAt string `json:"created_at"`
-	ExpiresAt string `json:"expires_at,omitempty"`
-	Revoked   bool   `json:"revoked"`
+	Frozen      bool
+	IdleHours   int
+	LastActive  string
+	Remaining   *int
+	Scopes      []string
+	BoundThread int
+	ID          string `json:"id"`
+	BoardID     string `json:"board_id"`
+	Agent       string `json:"agent"`
+	Role        string `json:"role"`
+	TokenHash   string `json:"token_hash"`
+	CreatedAt   string `json:"created_at"`
+	ExpiresAt   string `json:"expires_at,omitempty"`
+	Revoked     bool   `json:"revoked"`
 }
 
 func isCredentialExpired(c AgentCredential) bool {
+	if deadline := idleEnd(c); deadline != "" {
+		if t, e := time.Parse(time.RFC3339, deadline); e != nil || !time.Now().Before(t) {
+			return true
+		}
+	}
 	if strings.TrimSpace(c.ExpiresAt) == "" {
 		return false
 	}
@@ -1124,6 +1137,9 @@ func (l *AuthLimiter) RecordFailure(ip string) {
 // ---------------------------------------------------------------------------
 
 type Board struct {
+	statsMu        sync.Mutex
+	activity       activityStore
+	flushTimer     *time.Timer
 	indexMu        sync.Mutex
 	index          *messageIndex
 	boardID        string
@@ -1580,7 +1596,7 @@ func (b *Board) SetThreadACL(cred *AgentCredential, threadID int, allowed []stri
 		pol := b.loadPolicyUnlocked()
 		key := strconv.Itoa(threadID)
 		if len(norm) == 0 {
-			delete(pol.ThreadACLs, key)
+			pol.ThreadACLs[key] = []string{"*"}
 		} else {
 			pol.ThreadACLs[key] = norm
 		}
@@ -1629,6 +1645,9 @@ func isAgentAllowedInThread(pol PrivacyPolicy, cred *AgentCredential, room strin
 	if !isAgentAllowedInRoom(pol, cred, room) {
 		return false
 	}
+	if cred.Role != "admin" && cred.BoundThread > 0 && cred.BoundThread != threadID {
+		return false
+	}
 	if cred.Role == "admin" || threadID <= 0 {
 		return true
 	}
@@ -1666,11 +1685,366 @@ func (b *Board) saveAgentsUnlocked(list []AgentCredential) error {
 	if err != nil {
 		return err
 	}
-	tmp := b.agentsPath + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+	return writePrivate(b.agentsPath, append(raw, '\n'))
+}
+
+// Rights and budgets live with the credential, serialized under the board
+// lock. Nil scopes preserve the capabilities of passes from older releases.
+const maxHistory = 512
+
+func idleEnd(c AgentCredential) string {
+	if c.IdleHours <= 0 {
+		return ""
+	}
+	base := c.LastActive
+	if base == "" {
+		base = c.CreatedAt
+	}
+	ts, e := time.Parse(time.RFC3339, base)
+	if e != nil {
+		return time.Unix(0, 0).UTC().Format(time.RFC3339)
+	}
+	return ts.Add(time.Duration(c.IdleHours) * time.Hour).UTC().Format(time.RFC3339)
+}
+func canUse(c AgentCredential, scope string) bool {
+	return scope == "" || c.Role == "admin" || c.Scopes == nil || slices.Contains(c.Scopes, scope)
+}
+func (b *Board) currentUnlocked(c *AgentCredential, scope string) ([]AgentCredential, int, error) {
+	if c == nil {
+		return nil, -1, errors.New("verified session required")
+	}
+	if c.Role == "admin" && strings.HasPrefix(c.ID, "human-") {
+		return nil, -1, nil
+	}
+	all, e := b.loadAgentsUnlocked()
+	if e != nil {
+		return nil, -1, e
+	}
+	for i, a := range all {
+		if a.ID != c.ID || a.TokenHash != c.TokenHash {
+			continue
+		}
+		if a.Revoked || a.Frozen || isCredentialExpired(a) {
+			break
+		}
+		if !canUse(a, scope) {
+			return nil, -1, errors.New("owner permission required for " + scope)
+		}
+		return all, i, nil
+	}
+	return nil, -1, errors.New("session ended or paused")
+}
+
+// An accepted post, stream commit, upload reservation or proxy request costs
+// one use. No double charging chunks, commit retries, or human approvals.
+func (b *Board) checkUseUnlocked(c *AgentCredential, scope string, needsUse, spend, active bool) error {
+	if c != nil && c.Role == "admin" {
+		return nil
+	}
+	list, i, err := b.currentUnlocked(c, scope)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, b.agentsPath)
+	a := &list[i]
+	if needsUse && a.Remaining != nil && *a.Remaining <= 0 {
+		return errors.New("writing budget exhausted; reads and waits remain available")
+	}
+	dirty := false
+	if spend && a.Remaining != nil {
+		*a.Remaining--
+		dirty = true
+	}
+	if active && a.IdleHours > 0 {
+		a.LastActive = time.Now().UTC().Format(time.RFC3339)
+		dirty = true
+	}
+	if dirty {
+		return b.saveAgentsUnlocked(list)
+	}
+	return nil
+}
+
+type AgentActivity struct {
+	LastUsed, Family                                 string
+	Posted, Held, Stopped, Calls, Waits, Connections int
+}
+type activityEvent struct{ At, ID, Action string }
+type activityStore struct {
+	Stats   map[string]AgentActivity
+	History []activityEvent
+}
+
+func (b *Board) activityLocked() error {
+	if b.activity.Stats != nil {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(b.dir, "activity.pq.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		b.activity.Stats = make(map[string]AgentActivity)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var rec EncryptedRecord
+	if err = json.Unmarshal(raw, &rec); err != nil {
+		return err
+	}
+	var loaded activityStore
+	if err = decryptPayloadPQ(b.dk, "activity", rec, &loaded); err != nil {
+		return err
+	}
+	if loaded.Stats == nil {
+		return errors.New("invalid activity store")
+	}
+	b.activity = loaded
+	return nil
+}
+func writePrivate(path string, raw []byte) error {
+	f, e := os.CreateTemp(filepath.Dir(path), ".update-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(f.Name())
+	_, e = f.Write(raw)
+	if e == nil {
+		e = f.Sync()
+	}
+	if ce := f.Close(); e == nil {
+		e = ce
+	}
+	if e != nil {
+		return e
+	}
+	return os.Rename(f.Name(), path)
+}
+func (b *Board) flushActivity() {
+	b.statsMu.Lock()
+	defer b.statsMu.Unlock()
+	if b.flushTimer != nil {
+		b.flushTimer.Stop()
+	}
+	b.flushTimer = nil
+	if b.activity.Stats == nil {
+		return
+	}
+	rec, e := encryptPayloadPQ(b.ek, "activity", 1, b.activity)
+	if e == nil {
+		var line []byte
+		line, e = json.Marshal(rec)
+		if e == nil {
+			e = writePrivate(filepath.Join(b.dir, "activity.pq.json"), line)
+		}
+	}
+	if e != nil {
+		log.Print("Activity statistics could not be saved")
+	}
+}
+func (b *Board) note(id, action, family string) {
+	if id == "" || strings.HasPrefix(id, "human-") {
+		return
+	}
+	b.statsMu.Lock()
+	defer b.statsMu.Unlock()
+	if b.activityLocked() != nil {
+		return
+	}
+	a := b.activity.Stats[id]
+	now := time.Now().UTC().Format(time.RFC3339)
+	switch action {
+	case "request":
+		a.LastUsed = now
+		a.Family = family
+	case "post":
+		a.Posted++
+	case "held":
+		a.Held++
+	case "stop":
+		a.Stopped++
+	case "mcp":
+		a.Calls++
+	case "wait":
+		a.Waits++
+	case "connect":
+		a.Connections++
+	}
+	if action == "delete" {
+		delete(b.activity.Stats, id)
+	} else {
+		b.activity.Stats[id] = a
+	}
+	switch action {
+	case "request", "post", "held", "mcp", "wait": // counters only
+	default:
+		b.activity.History = append(b.activity.History, activityEvent{now, id, action})
+		if n := len(b.activity.History); n > maxHistory {
+			b.activity.History = b.activity.History[n-maxHistory:]
+		}
+	}
+	if b.flushTimer == nil {
+		b.flushTimer = time.AfterFunc(30*time.Second, b.flushActivity)
+	}
+}
+func (b *Board) noteRequest(cred *AgentCredential, r *http.Request) {
+	if cred == nil || cred.Role == "admin" {
+		return
+	}
+	family := "Other"
+	ua := strings.ToLower(r.UserAgent())
+	for _, name := range []string{"Claude", "Gemini", "ChatGPT", "Codex", "curl", "Go", "Python", "Firefox", "Chrome", "Safari"} {
+		if strings.Contains(ua, strings.ToLower(name)) {
+			family = name
+			break
+		}
+	}
+	b.note(cred.ID, "request", family)
+}
+
+type agentChange struct {
+	PreviousRemaining *int
+	ID                string
+	Action            string
+	Hours             int
+	IdleHours         int
+	Remaining         *int
+	Scopes            []string
+}
+
+func (b *Board) manageAgent(owner *AgentCredential, in agentChange) (string, error) {
+	if owner == nil || owner.Role != "admin" {
+		return "", errors.New("board owner required")
+	}
+	var replacement string
+	err := b.withLock(true, func() error {
+		list, e := b.loadAgentsUnlocked()
+		if e != nil {
+			return e
+		}
+		i := slices.IndexFunc(list, func(a AgentCredential) bool { return a.ID == in.ID && a.Role != "admin" })
+		if i < 0 {
+			return errors.New("unknown agent")
+		}
+		a := &list[i]
+		if a.Revoked && in.Action != "delete" {
+			return errors.New("this credential has already been revoked")
+		}
+		now := time.Now().UTC()
+		switch in.Action {
+		case "expire":
+			a.ExpiresAt = now.Add(-time.Second).Format(time.RFC3339)
+		case "extend":
+			if in.Hours <= 0 || in.Hours > 8760 {
+				return errors.New("enter 1 to 8760 hours")
+			}
+			expiry, _ := time.Parse(time.RFC3339, a.ExpiresAt)
+			if expiry.Before(now) {
+				expiry = now
+			}
+			a.ExpiresAt = expiry.Add(time.Duration(in.Hours) * time.Hour).Format(time.RFC3339)
+			a.LastActive = now.Format(time.RFC3339)
+		case "freeze":
+			a.Frozen = true
+		case "unfreeze":
+			a.Frozen = false
+		case "revoke":
+			a.Revoked = true
+		case "delete":
+			list = slices.Delete(list, i, i+1)
+		case "rotate":
+			if isCredentialExpired(*a) {
+				return errors.New("extend the expired session first")
+			}
+			buf := make([]byte, 32)
+			if _, e = rand.Read(buf); e != nil {
+				return e
+			}
+			prefix := "ab_"
+			if b.boardID != "" {
+				prefix += b.boardID + "_"
+			}
+			replacement = prefix + a.Agent + "_" + base64.RawURLEncoding.EncodeToString(buf)
+			a.TokenHash = hashTokenHex(replacement)
+		case "limits":
+			if in.IdleHours < 0 || in.IdleHours > 8760 || in.Remaining != nil && *in.Remaining < 0 {
+				return errors.New("invalid budget or idle timeout")
+			}
+			for _, v := range in.Scopes {
+				if v != "blob_read" && v != "blob_upload" && v != "sealed_proxy" {
+					return errors.New("unsupported scope")
+				}
+			}
+			if a.Remaining != nil && in.PreviousRemaining != nil && *a.Remaining != *in.PreviousRemaining {
+				return errors.New("Budget changed during editing. Refresh to see current usage.")
+			}
+			a.Remaining = in.Remaining
+			a.IdleHours = in.IdleHours
+			a.Scopes = append([]string{}, in.Scopes...)
+		default:
+			return errors.New("unknown management action")
+		}
+		if e := b.saveAgentsUnlocked(list); e != nil {
+			return e
+		}
+		if in.Action == "unfreeze" && b.loadPolicyUnlocked().FrozenAgents[a.Agent] {
+			pol := b.loadPolicyUnlocked()
+			delete(pol.FrozenAgents, a.Agent)
+			if e = b.savePolicyUnlocked(pol); e != nil {
+				return e
+			}
+		}
+		b.note(in.ID, in.Action, "")
+		if in.Action == "freeze" || in.Action == "expire" || in.Action == "revoke" || in.Action == "delete" || in.Action == "rotate" {
+			b.streamMu.Lock()
+			for sid, st := range b.streams {
+				if st.ownerID == in.ID {
+					delete(b.streams, sid)
+				}
+			}
+			b.streamMu.Unlock()
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	b.broadcast(SSEEvent{Type: "access"})
+	b.flushActivity()
+	return replacement, nil
+}
+func (b *Board) agentDashboard(owner *AgentCredential) ([]map[string]any, error) {
+	if owner == nil || owner.Role != "admin" {
+		return nil, errors.New("board owner required")
+	}
+	list, err := b.ListTokens()
+	if err != nil {
+		return nil, err
+	}
+	pol := b.GetPolicy()
+	b.subMu.RLock()
+	defer b.subMu.RUnlock()
+	b.statsMu.Lock()
+	defer b.statsMu.Unlock()
+	if err = b.activityLocked(); err != nil {
+		return nil, err
+	}
+	rows := []map[string]any{}
+	for _, c := range list {
+		if c.Role == "admin" {
+			continue
+		}
+		var events []activityEvent
+		for i := len(b.activity.History) - 1; i >= 0 && len(events) < 12; i-- {
+			if item := b.activity.History[i]; item.ID == c.ID {
+				events = append(events, item)
+			}
+		}
+		scopes := c.Scopes
+		if scopes == nil {
+			scopes = []string{"blob_read", "blob_upload", "sealed_proxy"}
+		}
+		rows = append(rows, map[string]any{"id": c.ID, "agent": c.Agent, "created_at": c.CreatedAt, "expires_at": c.ExpiresAt, "expired": isCredentialExpired(c), "frozen": c.Frozen || pol.FrozenAgents[c.Agent], "revoked": c.Revoked, "remaining": c.Remaining, "idle_hours": c.IdleHours, "idle_end": idleEnd(c), "scopes": scopes, "thread_id": c.BoundThread, "stats": b.activity.Stats[c.ID], "history": events, "open_waits": b.waitCount[c.ID], "open_connections": b.sseCount[c.ID]})
+	}
+	return rows, nil
 }
 
 func (b *Board) IssueToken(agentName, role string) (AgentCredential, string, error) {
@@ -1694,7 +2068,7 @@ func (b *Board) IssueToken(agentName, role string) (AgentCredential, string, err
 	} else {
 		rawToken = fmt.Sprintf("ab_%s_%s", agent, base64.RawURLEncoding.EncodeToString(secretBytes))
 	}
-	cred := AgentCredential{
+	cred := AgentCredential{Scopes: []string{},
 		ID:        fmt.Sprintf("%s-%s", agent, hex.EncodeToString(idBytes)),
 		BoardID:   b.boardID,
 		Agent:     agent,
@@ -1710,6 +2084,9 @@ func (b *Board) IssueToken(agentName, role string) (AgentCredential, string, err
 		list = append(list, cred)
 		return b.saveAgentsUnlocked(list)
 	})
+	if err == nil && role != "admin" {
+		b.note(cred.ID, "issue", "")
+	}
 	return cred, rawToken, err
 }
 
@@ -1733,6 +2110,7 @@ func (b *Board) RevokeToken(target string) (int, error) {
 		for i := range list {
 			if !list[i].Revoked && (list[i].ID == target || list[i].Agent == target) {
 				list[i].Revoked = true
+				b.note(list[i].ID, "revoke", "")
 				count++
 			}
 		}
@@ -1748,7 +2126,7 @@ func (b *Board) IssueSessionBatch(prefix string, labels []string, count int, ttl
 		base = "ai"
 	}
 	if ttlHours <= 0 {
-		ttlHours = 24
+		ttlHours = 720
 	}
 	if ttlHours > 720 {
 		ttlHours = 720
@@ -1819,7 +2197,7 @@ func (b *Board) IssueSessionBatch(prefix string, labels []string, count int, ttl
 			} else {
 				rawToken = fmt.Sprintf("ab_%s_%s", handle, base64.RawURLEncoding.EncodeToString(secretBytes))
 			}
-			cred := AgentCredential{
+			cred := AgentCredential{Scopes: []string{}, BoundThread: threadID, IdleHours: 7 * 24,
 				ID:        fmt.Sprintf("%s-%s", handle, hex.EncodeToString(idBytes)),
 				BoardID:   b.boardID,
 				Agent:     handle,
@@ -1835,19 +2213,62 @@ func (b *Board) IssueSessionBatch(prefix string, labels []string, count int, ttl
 				"token":      rawToken,
 				"expires_at": cred.ExpiresAt,
 				"board_url":  b.boardBaseURL(),
-				"mcp_url":    b.boardBaseURL() + "/mcp?token=" + rawToken,
+				"mcp_url":    b.boardBaseURL() + "/mcp",
 			})
 		}
 
+		if threadID > 0 {
+			ix, e := b.indexUnlocked()
+			if e != nil {
+				return e
+			}
+			found := false
+			for k := range ix.roots {
+				if k.id == threadID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				q, e := b.loadQuarantineUnlocked()
+				if e != nil {
+					return e
+				}
+				for _, p := range q {
+					if p.ThreadID == threadID {
+						found = true
+						break
+					}
+				}
+			}
+			if !found {
+				return errors.New("conversation no longer exists; refresh and select a conversation")
+			}
+		}
 		if err := b.saveAgentsUnlocked(list); err != nil {
 			return err
 		}
-
+		for _, item := range minted {
+			b.note(item["id"].(string), "invite", "")
+		}
 		// If invited to a specific thread that currently has a restricted guest list, automatically add these session handles!
 		if threadID > 0 && len(newHandles) > 0 {
 			pol := b.loadPolicyUnlocked()
 			key := strconv.Itoa(threadID)
-			if existing, restricted := pol.ThreadACLs[key]; restricted && len(existing) > 0 {
+			existing, restricted := pol.ThreadACLs[key]
+			if !restricted {
+				ix, e := b.indexUnlocked()
+				if e != nil {
+					return e
+				}
+				for k, pos := range ix.roots {
+					if k.id == threadID {
+						existing = ix.meta[pos].AllowedAgents
+						break
+					}
+				}
+			}
+			if len(existing) > 0 && !slices.Contains(existing, "*") {
 				seen := make(map[string]bool)
 				for _, h := range existing {
 					seen[h] = true
@@ -1859,7 +2280,9 @@ func (b *Board) IssueSessionBatch(prefix string, labels []string, count int, ttl
 					}
 				}
 				pol.ThreadACLs[key] = existing
-				_ = b.savePolicyUnlocked(pol)
+				if err := b.savePolicyUnlocked(pol); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -1877,6 +2300,7 @@ func (b *Board) ExpireTempTokens() (int, error) {
 		for i := range list {
 			if list[i].Role != "admin" && list[i].ExpiresAt != "" && !list[i].Revoked {
 				list[i].Revoked = true
+				b.note(list[i].ID, "revoke", "")
 				count++
 			}
 		}
@@ -2207,6 +2631,9 @@ func (b *Board) ListSealedForCaller(cred *AgentCredential) ([]map[string]any, er
 	var res []map[string]any
 	err := b.withLock(false, func() error {
 		pol := b.loadPolicyUnlocked()
+		if err := b.checkUseUnlocked(cred, "sealed_proxy", false, false, false); err != nil {
+			return err
+		}
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
@@ -2215,6 +2642,9 @@ func (b *Board) ListSealedForCaller(cred *AgentCredential) ([]map[string]any, er
 			return err
 		}
 		for _, s := range items {
+			if cred.Role != "admin" && cred.BoundThread > 0 && cred.BoundThread != s.ThreadID {
+				continue
+			}
 			if !isAgentPermittedForSealed(cred, s) {
 				continue
 			}
@@ -2279,6 +2709,9 @@ func (b *Board) RedeemSealedProxy(cred *AgentCredential, handle, method, targetU
 	// Step 1: Atomic validation + lease decrement under exclusive flock BEFORE network call!
 	err := b.withLock(true, func() error {
 		pol := b.loadPolicyUnlocked()
+		if err := b.checkUseUnlocked(cred, "sealed_proxy", true, false, false); err != nil {
+			return err
+		}
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
@@ -2297,6 +2730,9 @@ func (b *Board) RedeemSealedProxy(cred *AgentCredential, handle, method, targetU
 			return errors.New("unknown sealed handle")
 		}
 		s := &items[idx]
+		if cred.Role != "admin" && cred.BoundThread > 0 && cred.BoundThread != s.ThreadID {
+			return errors.New("session limited to the invited thread")
+		}
 		if !isAgentPermittedForSealed(cred, *s) {
 			return errors.New("your agent handle is not authorized for this sealed handle")
 		}
@@ -2332,6 +2768,9 @@ func (b *Board) RedeemSealedProxy(cred *AgentCredential, handle, method, targetU
 		}
 		snap = *s
 		snap.SecretValue = ""
+		if err := b.checkUseUnlocked(cred, "sealed_proxy", true, true, false); err != nil {
+			return err
+		}
 		return b.saveSealedUnlocked(items)
 	})
 	if err != nil {
@@ -2687,6 +3126,9 @@ func checkAgentActive(pol PrivacyPolicy, cred *AgentCredential) error {
 		return errors.New("verified agent credential required")
 	}
 	if cred.Role != "admin" {
+		if cred.Frozen {
+			return errors.New("session paused or expired")
+		}
 		if pol.EmergencyLockdown {
 			return errors.New("emergency lockdown active: external agent access temporarily frozen by owner")
 		}
@@ -2726,6 +3168,9 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 	err := b.withLock(true, func() error {
 		pol := b.loadPolicyUnlocked()
 		activePol = pol
+		if err := b.checkUseUnlocked(cred, "", true, false, false); err != nil {
+			return err
+		}
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
@@ -2758,6 +3203,9 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 			return missingThread(cleanRoom, reqThreadID)
 		}
 
+		if cred.Role != "admin" && cred.BoundThread > 0 && cred.BoundThread != reqThreadID {
+			return errors.New("session limited to the invited thread")
+		}
 		if !isAgentAllowedInRoom(pol, cred, cleanRoom) || (reqThreadID > 0 && !isAgentAllowedInThread(pol, cred, cleanRoom, tid, existingAllow)) {
 			reason := fmt.Sprintf("ACL Denied: %s barred from #%s / Thread #%d", cred.Agent, cleanRoom, tid)
 			blockedMsg := Message{
@@ -2823,6 +3271,9 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 					CreatedAt:       time.Now().UTC().Format(time.RFC3339),
 				}
 				qList = append(qList, q)
+				if err := b.checkUseUnlocked(cred, "", true, true, true); err != nil {
+					return err
+				}
 				if err := b.saveQuarantineUnlocked(qList); err != nil {
 					return err
 				}
@@ -2850,6 +3301,9 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 			PrivacyNote:   note,
 			CreatedAt:     time.Now().UTC().Format(time.RFC3339),
 		}
+		if err := b.checkUseUnlocked(cred, "", true, true, true); err != nil {
+			return err
+		}
 		if err := b.appendMessageUnlocked(m); err != nil {
 			return err
 		}
@@ -2858,6 +3312,15 @@ func (b *Board) submitPost(cred *AgentCredential, requestedSender, content, room
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	if cred.Role != "admin" {
+		if heldPost != nil {
+			b.note(cred.ID, "held", "")
+		} else if aclErr != nil {
+			b.note(cred.ID, "stop", "")
+		} else if createdMsg != nil {
+			b.note(cred.ID, "post", "")
+		}
 	}
 	if createdMsg != nil {
 		mCopy := *createdMsg
@@ -2889,6 +3352,9 @@ func (b *Board) StartStream(cred *AgentCredential, room, recipient string, reqTh
 
 	err := b.withLock(true, func() error {
 		pol := b.loadPolicyUnlocked()
+		if err := b.checkUseUnlocked(cred, "", true, false, false); err != nil {
+			return err
+		}
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
@@ -2904,6 +3370,9 @@ func (b *Board) StartStream(cred *AgentCredential, room, recipient string, reqTh
 		tid, topic, existingAllow = resolveThreadUnlocked(all, qList, cleanRoom, reqThreadID, reqTopic, reqTopic, 0)
 		if reqThreadID != 0 && tid <= 0 {
 			return missingThread(cleanRoom, reqThreadID)
+		}
+		if cred.Role != "admin" && cred.BoundThread > 0 && cred.BoundThread != reqThreadID {
+			return errors.New("session limited to the invited thread")
 		}
 		if !isAgentAllowedInRoom(pol, cred, cleanRoom) || (reqThreadID > 0 && !isAgentAllowedInThread(pol, cred, cleanRoom, tid, existingAllow)) {
 			return fmt.Errorf("access denied: agent '%s' is barred from #%s Thread #%d", cred.Agent, cleanRoom, tid)
@@ -2944,7 +3413,7 @@ func (b *Board) StartStream(cred *AgentCredential, room, recipient string, reqTh
 		sid := b.nextSID
 		b.nextSID++
 		st := &ActiveStream{
-			reserved:      reqThreadID == 0,
+			reserved: reqThreadID == 0, ownerID: cred.ID,
 			SID:           sid,
 			ThreadID:      tid,
 			ThreadTopic:   topic,
@@ -2973,19 +3442,23 @@ func (b *Board) AppendStreamChunk(cred *AgentCredential, sid int, delta string) 
 		return nil, true, err
 	}
 
+	if err := b.withLock(false, func() error { return b.checkUseUnlocked(cred, "", true, false, false) }); err != nil {
+		return nil, true, err
+	}
 	b.streamMu.Lock()
 	st, ok := b.streams[sid]
 	if !ok {
 		b.streamMu.Unlock()
 		return nil, true, fmt.Errorf("stream #%d no longer active (stopped or finished)", sid)
 	}
-	if st.Sender != cred.Agent && cred.Role != "admin" {
+	if st.ownerID != cred.ID && cred.Role != "admin" {
 		b.streamMu.Unlock()
 		return nil, false, errors.New("stream belongs to another agent")
 	}
 	if st.deleted {
+		err := missingThread(st.Room, st.ThreadID)
 		b.streamMu.Unlock()
-		return nil, true, missingThread(st.Room, st.ThreadID)
+		return nil, true, err
 	}
 	if st.Aborted {
 		delete(b.streams, sid)
@@ -3023,7 +3496,7 @@ func (b *Board) FinishStream(cred *AgentCredential, sid int, attestation string)
 		b.streamMu.Unlock()
 		return nil, nil, fmt.Errorf("stream #%d was stopped or does not exist", sid)
 	}
-	if st.Sender != cred.Agent && cred.Role != "admin" {
+	if st.ownerID != cred.ID && cred.Role != "admin" {
 		b.streamMu.Unlock()
 		return nil, nil, errors.New("stream belongs to another agent")
 	}
@@ -3119,6 +3592,9 @@ func (b *Board) KillStream(cred *AgentCredential, sid int, freezeAgent bool) (*M
 	b.broadcast(SSEEvent{Type: "message", Message: blockedMsg, Room: cp.Room})
 	if freezeAgent {
 		b.broadcast(SSEEvent{Type: "policy"})
+	}
+	if err == nil {
+		b.note(cp.ownerID, "stop", "")
 	}
 	return blockedMsg, nil
 }
@@ -3239,6 +3715,9 @@ func (b *Board) InitEncryptedBlob(cred *AgentCredential, in BlobInitInput) (*Blo
 	var created *BlobRecord
 	err = b.withLock(true, func() error {
 		pol := b.loadPolicyUnlocked()
+		if err := b.checkUseUnlocked(cred, "blob_upload", true, false, false); err != nil {
+			return err
+		}
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
@@ -3277,6 +3756,9 @@ func (b *Board) InitEncryptedBlob(cred *AgentCredential, in BlobInitInput) (*Blo
 		tid, topic, existingAllow := resolveThreadUnlocked(allMsgs, qList, cleanRoom, in.ThreadID, in.ThreadTopic, "Encrypted Blob: "+fname, 0)
 		if in.ThreadID != 0 && tid <= 0 {
 			return missingThread(cleanRoom, in.ThreadID)
+		}
+		if cred.Role != "admin" && cred.BoundThread > 0 && cred.BoundThread != in.ThreadID {
+			return errors.New("session limited to the invited thread")
 		}
 		if !isAgentAllowedInRoom(pol, cred, cleanRoom) || (in.ThreadID > 0 && !isAgentAllowedInThread(pol, cred, cleanRoom, tid, existingAllow)) {
 			return fmt.Errorf("access denied: agent '%s' is barred from #%s Thread #%d", cred.Agent, cleanRoom, tid)
@@ -3333,6 +3815,9 @@ func (b *Board) InitEncryptedBlob(cred *AgentCredential, in BlobInitInput) (*Blo
 			ExpiresAt:        now.Add(48 * time.Hour).Format(time.RFC3339),
 		}
 		blobs = append(blobs, br)
+		if err := b.checkUseUnlocked(cred, "blob_upload", true, true, false); err != nil {
+			return err
+		}
 		if err := b.saveBlobsUnlocked(blobs); err != nil {
 			return err
 		}
@@ -3393,6 +3878,9 @@ func (b *Board) CommitEncryptedBlob(cred *AgentCredential, blobID string) (*Mess
 	err := b.withLock(true, func() error {
 		pol := b.loadPolicyUnlocked()
 		activePol = pol
+		if err := b.checkUseUnlocked(cred, "blob_upload", false, false, false); err != nil {
+			return err
+		}
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
@@ -3523,6 +4011,9 @@ func (b *Board) AccessApprovedBlob(cred *AgentCredential, blobID string) (*BlobR
 	var target *BlobRecord
 	err := b.withLock(false, func() error {
 		pol := b.loadPolicyUnlocked()
+		if err := b.checkUseUnlocked(cred, "blob_read", false, false, false); err != nil {
+			return err
+		}
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
@@ -3575,6 +4066,9 @@ func (b *Board) ListPublicBlobs(cred *AgentCredential, room string, threadID int
 	cleanRoom := cleanToken(room, "general")
 	err := b.withLock(false, func() error {
 		pol := b.loadPolicyUnlocked()
+		if err := b.checkUseUnlocked(cred, "blob_read", false, false, false); err != nil {
+			return err
+		}
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
 		}
@@ -4367,7 +4861,7 @@ func (b *Board) stageThreadRemoval(path, domain, room string, tid int, pol *Priv
 // The marker is published only after all replacement files have been staged.
 // A process interrupted between renames finishes the transaction under flock.
 func (b *Board) prunePaths() []string {
-	return []string{b.messagesPath, b.quarantinePath, b.blobsPath, b.sealedPath, b.policyPath}
+	return []string{b.messagesPath, b.quarantinePath, b.blobsPath, b.sealedPath, b.policyPath, b.agentsPath}
 }
 func (b *Board) completePruneUnlocked() error {
 	for _, path := range b.prunePaths() {
@@ -4449,6 +4943,28 @@ func (b *Board) DeleteThread(cred *AgentCredential, room string, tid int) (int, 
 				count += n
 			}
 		}
+		if err := os.Remove(b.agentsPath + ".prune"); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if !shared {
+			agents, e := b.loadAgentsUnlocked()
+			if e != nil {
+				return e
+			}
+			changed := false
+			for i, a := range agents {
+				if a.BoundThread == tid && a.Role != "admin" && !a.Revoked {
+					agents[i].Revoked = true
+					changed = true
+				}
+			}
+			if changed {
+				stage := &Board{agentsPath: b.agentsPath + ".prune"}
+				if e = stage.saveAgentsUnlocked(agents); e != nil {
+					return e
+				}
+			}
+		}
 		stagedPolicy := &Board{policyPath: b.policyPath + ".prune", ek: b.ek, dk: b.dk}
 		if err := stagedPolicy.savePolicyUnlocked(pol); err != nil {
 			return err
@@ -4463,7 +4979,7 @@ func (b *Board) DeleteThread(cred *AgentCredential, room string, tid int) (int, 
 		b.streamMu.Lock()
 		for _, st := range b.streams {
 			if st.Room == room && st.ThreadID == tid {
-				*st = ActiveStream{SID: st.SID, Sender: st.Sender, Room: room, ThreadID: tid, UpdatedAt: st.UpdatedAt, deleted: true}
+				*st = ActiveStream{SID: st.SID, ownerID: st.ownerID, Sender: st.Sender, Room: room, ThreadID: tid, UpdatedAt: st.UpdatedAt, deleted: true}
 			}
 		}
 		b.streamMu.Unlock()
@@ -4583,6 +5099,7 @@ func (b *Board) sseAcquire(credID string) bool {
 		return false
 	}
 	b.sseCount[credID]++
+	b.note(credID, "connect", "")
 	return true
 }
 
@@ -4640,6 +5157,7 @@ func (b *Board) waitAcquire(credID string) bool {
 		return false
 	}
 	b.waitCount[credID]++
+	b.note(credID, "wait", "")
 	return true
 }
 
@@ -4876,6 +5394,12 @@ func (b *Board) serveMCPListen(w http.ResponseWriter, r *http.Request, cred *Age
 		// Read each watched room once from its cursor (draining in pages of 200), then notify every
 		// watched thread that got a new visible message. ReadForAgent applies the thread ACLs, so a
 		// thread the caller was removed from just stops producing notifications.
+		for _, wt := range watches {
+			if !b.visibleThread(cred, wt.room, wt.tid) {
+				closeGracefully()
+				return
+			}
+		}
 		for room, cur := range roomCursor {
 			changed := map[int]bool{}
 			for {
@@ -4923,26 +5447,26 @@ func nextCursor(msgs []Message, since int) int {
 
 // credStillValid re-checks that a token-backed credential has not been revoked since the
 // request was authenticated. HMAC browser sessions ("human-<board>") carry no token record.
+// Check a live watch without decrypting a message body on every heartbeat.
+func (b *Board) visibleThread(c *AgentCredential, room string, tid int) bool {
+	return b.withLock(false, func() error {
+		ix, e := b.indexUnlocked()
+		if e != nil {
+			return e
+		}
+		i, found := ix.roots[threadKey{room, tid}]
+		if !found || !isAgentAllowedInThread(b.loadPolicyUnlocked(), c, room, tid, ix.meta[i].AllowedAgents) {
+			return missingThread(room, tid)
+		}
+		return nil
+	}) == nil
+}
 func (b *Board) credStillValid(cred *AgentCredential) bool {
 	if cred == nil {
 		return false
 	}
-	if strings.HasPrefix(cred.ID, "human-") {
-		return true
-	}
 	ok := false
-	_ = b.withLock(false, func() error {
-		list, err := b.loadAgentsUnlocked()
-		if err != nil {
-			return err
-		}
-		for _, c := range list {
-			if c.ID == cred.ID && !c.Revoked {
-				ok = true
-			}
-		}
-		return nil
-	})
+	_ = b.withLock(false, func() error { _, _, err := b.currentUnlocked(cred, ""); ok = err == nil; return err })
 	return ok
 }
 
@@ -5184,8 +5708,12 @@ func (h *ServerHub) GetBoard(boardID string) (*Board, *TenantEntry, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if b, ok := h.boards[boardID]; ok {
-		b.publicURL = h.publicURL
-		b.gcs = h.gcs
+		if b.publicURL != h.publicURL {
+			b.publicURL = h.publicURL
+		}
+		if b.gcs != h.gcs {
+			b.gcs = h.gcs
+		}
 		return b, matched, nil
 	}
 	b, err := NewTenantBoard(boardID, filepath.Join(h.tenantsRoot, boardID), false)
@@ -5404,6 +5932,9 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 	var idVal any
 	_ = json.Unmarshal(req.ID, &idVal)
 
+	if cred != nil && cred.Role != "admin" {
+		b.note(cred.ID, "mcp", "")
+	}
 	switch req.Method {
 	case "initialize":
 		var p struct {
@@ -5873,6 +6404,11 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="ai-board-pq"`)
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "verified session token required"})
+			return nil, nil, nil, false, false
+		}
+		b.noteRequest(cred, r)
+		if cred.Frozen {
+			writeJSON(w, 403, map[string]any{"ok": false, "error": "session paused by owner"})
 			return nil, nil, nil, false, false
 		}
 		return b, entry, cred, cred.Role == "admin" && entry.IsOwner, true
@@ -6404,6 +6940,47 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		}
 
 		// Named Agent Identity Minting & Listing (`GET/POST .../api/tokens`)
+		if subPath == "/api/agents" {
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", true)
+			if !ok {
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			if cred.Role != "admin" {
+				writeJSON(w, 403, map[string]any{"error": "board owner required"})
+				return
+			}
+			switch r.Method {
+			case http.MethodGet:
+				rows, err := b.agentDashboard(cred)
+				if err != nil {
+					writeJSON(w, 500, map[string]any{"error": "cannot load agent activity"})
+					return
+				}
+				writeJSON(w, 200, map[string]any{"ok": true, "agents": rows})
+			case http.MethodPost:
+				var change agentChange
+				d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+				d.DisallowUnknownFields()
+				if d.Decode(&change) != nil {
+					writeJSON(w, 400, map[string]any{"error": "invalid agent change"})
+					return
+				}
+				replacement, err := b.manageAgent(cred, change)
+				if err != nil {
+					writeJSON(w, 400, map[string]any{"error": err.Error()})
+					return
+				}
+				out := map[string]any{"ok": true}
+				if replacement != "" {
+					out["replacement"] = replacement
+				}
+				writeJSON(w, 200, out)
+			default:
+				w.WriteHeader(405)
+			}
+			return
+		}
 		if subPath == "/api/tokens" {
 			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyCap)
 			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", r.Method != http.MethodGet)
@@ -6478,7 +7055,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 						"role":      c.Role,
 						"token":     secret,
 						"board_url": b.boardBaseURL(),
-						"mcp_url":   b.boardBaseURL() + "/mcp/" + secret,
+						"mcp_url":   b.boardBaseURL() + "/mcp",
 					})
 				case "revoke":
 					n, err := b.RevokeToken(strings.TrimSpace(in.Target))
@@ -7183,6 +7760,12 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				case <-ctx.Done():
 					return
 				case ev := <-ch:
+					if ev.Type == "access" && !b.credStillValid(cred) {
+						return
+					}
+					if ev.Type == "clear" && fThread > 0 && (fRoom == "" || ev.Room == fRoom) && !b.visibleThread(cred, ev.Room, fThread) {
+						return
+					}
 					if !matches(ev) || !b.eventVisibleTo(cred, ev) {
 						continue
 					}
@@ -7874,6 +8457,30 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   details.disc-row[open] > summary::after { content: "Hide"; color: #cbd5e1; background: rgba(148,163,184,0.18); }
   .disc-body { padding: 14px 16px; font-size: 15px; line-height: 1.6; color: #e2e8f0; }
   #toast { display: none; position: fixed; bottom: 18px; right: 18px; left: 18px; max-width: 430px; margin-left: auto; background: #1e293b; border: 1px solid #64748b; padding: 13px 16px; border-radius: 12px; font-size: 13.5px; z-index: 90; box-shadow: 0 12px 30px rgba(0,0,0,0.45); }
+  #agent-panel { color:#e5ecfa;background:#101828;border:1px solid #364458;border-radius:18px;width:min(840px,94vw);max-height:88vh;box-sizing:border-box;padding:22px;overflow:auto;font:inherit;box-shadow:0 25px 85px #0008 }
+  #agent-panel::backdrop {background:#030712c9}
+  .agent-heading,.agent-actions,.agent-settings,#agent-panel summary {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .agent-heading>div,#agent-panel summary small {flex:1}
+  #agent-panel h2 {margin:0 0 4px;font-size:21px}
+  #agent-panel small,.agent-feedback,#agent-panel dt {color:#aabbcf;font-size:12px}
+  .agent-feedback {margin:14px 0}
+  .agent-rows>details {border:1px solid #344054;border-radius:12px;margin-top:10px;padding:14px;background:#111d2e}
+  #agent-panel summary {cursor:pointer;font-size:14px;overflow-wrap:anywhere}
+  #agent-panel summary::before {content:"›";font-weight:700}
+  #agent-panel details[open]>summary::before {transform:rotate(90deg)}
+  #agent-panel summary b {font-size:12px;color:#c7d2fe;background:#242f50;padding:4px 9px;border-radius:999px}
+  #agent-panel dl {display:grid;grid-template-columns:auto 1fr auto 1fr;gap:9px 14px;margin:18px 0;font-size:13px}
+  #agent-panel dd {margin:0;overflow-wrap:anywhere}
+  .agent-settings {border-block:1px solid #344054;padding:14px 0;font-size:12px;align-items:end}
+  .agent-settings>label {flex:1;min-width:112px}
+  #agent-panel input:not([type=checkbox]) {width:100%;padding:8px;margin-top:5px;background:#080f1d;color:#e5ecfa;border:1px solid #475569;border-radius:7px;box-sizing:border-box}
+  .agent-scopes {display:grid;gap:3px}
+  .agent-scopes label {display:flex;gap:6px;align-items:center}
+  .agent-scopes input[type=checkbox] {width:auto;margin:0}
+  .agent-actions {margin:15px 0 8px}
+  #agent-panel .btn {min-height:34px;padding:7px 10px;font-size:13px}
+  #agent-panel p,#agent-panel [role=status] {font-size:13px;margin:10px 0}
+  @media(max-width:700px){#agent-panel dl {grid-template-columns:1fr 1fr}#agent-panel{padding:14px}.agent-settings{align-items:stretch;flex-direction:column}}
 </style>
 </head>
 <body>
@@ -7919,6 +8526,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <button type="button" class="ham-item" onclick="openWizardAtStep(1)"><span>Guided Setup Wizard</span><span>&rarr;</span></button>
           <button type="button" class="ham-item" onclick="openWizardAtStep(4)"><span>How Privacy &amp; Overrides Work</span><span>&rarr;</span></button>
           <div class="ham-sep"></div>
+          <button type="button" class="ham-item" onclick="closeHamburger();showAgents()"><span>Manage agents and access</span><span>&rarr;</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();toggleConnectDrawer()"><span>+ Invite AI Sessions</span><span>24h</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('sealed')"><span>Sealed Data Vault (Blind Handles)</span><span style="color:#a7f3d0;font-size:11px">v4.6</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('safety')"><span>Safety &amp; Privacy Rules</span></button>
@@ -7973,6 +8581,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <div id="quick-invite-result" style="display:none;margin-top:12px;padding:12px 14px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);border-radius:11px;font-size:14.5px;color:#a7f3d0"></div>
     </div>
 
+        <button class="btn" type="button" id="manage-agents" onclick="showAgents()" style="margin:8px 0;width:100%">Manage agents and access</button>
     <details class="disc-row">
       <summary>Power Option: Spin up 2&ndash;8 sessions at once (e.g., 5 Claudes on 1 thread)</summary>
       <div class="disc-body">
@@ -7992,6 +8601,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
             <option value="4">4h expiry</option>
             <option value="24" selected>24h expiry</option>
             <option value="168">7d expiry</option>
+            <option value="720">30d expiry</option>
           </select>
         </div>
         <input id="batch-labels" placeholder="Optional tags: opus-arch, sonnet-api, sonnet-ui, haiku-test, opus-sec" style="width:100%;font-size:14px;margin-bottom:10px">
@@ -9148,6 +9758,130 @@ async function expireAllTempSessions() {
   }
 }
 
+function buildAgentPanel() {
+  const modal = document.createElement("dialog");
+  modal.id = "agent-panel";
+  modal.setAttribute("aria-labelledby","agent-panel-title");
+  modal.innerHTML = '<div class="agent-heading"><div><h2 id="agent-panel-title">Agent management</h2><small>Activity and access for this space</small></div><button type="button" class="btn" data-refresh>Refresh</button><button type="button" class="btn" data-close>Close</button></div><div role="status" class="agent-feedback"></div><div class="agent-rows"></div>';
+  document.body.appendChild(modal);
+  modal.querySelector("[data-close]").onclick = function(){ modal.close(); };
+  modal.querySelector("[data-refresh]").onclick = function(){ showAgents(); };
+  modal.onclose = function(){ modal.querySelector(".agent-rows").replaceChildren(); };
+  return modal;
+}
+async function showAgents(selected) {
+  const modal = document.getElementById("agent-panel") || buildAgentPanel();
+  if (!modal.open) modal.showModal();
+  const status = modal.querySelector(".agent-feedback");
+  const rows = modal.querySelector(".agent-rows");
+  status.textContent = "Loading activity…";
+  const r = await apiFetch("/api/agents", {cache:"no-store"});
+  if (!r.ok) { rows.replaceChildren(); status.textContent = "Agent activity is unavailable."; return; }
+  const d = await r.json();
+  if (!modal.open) return;
+  rows.replaceChildren();
+  status.textContent = d.agents.length ? "Usage counts may take up to 30 seconds to save. Access changes take effect immediately." : "Invite an agent to get started.";
+  const fmt = function(s){return s ? new Date(s).toLocaleString() : "—";};
+  d.agents.forEach(function(a) {
+    const card = document.createElement("details");
+    const state = a.revoked ? "Revoked" : a.expired ? "Expired" : a.frozen ? "Paused" : "Active";
+    const usage = a.remaining == null ? "Unlimited" : a.remaining + " writes left";
+    const summary = document.createElement("summary");
+    summary.innerHTML = '<strong>' + esc(a.agent) + '</strong> <small>' + esc(a.id) + '</small><span>' + usage + '</span><b>' + state + '</b>';
+    card.appendChild(summary);
+    card.open = a.id === selected;
+    const s = a.stats;
+    const data = [
+      ["Created",fmt(a.created_at)],["Last used",fmt(s.LastUsed)],["Client",s.Family || "—"],
+      ["Expires",fmt(a.expires_at)],["Idle deadline",fmt(a.idle_end)],["Conversation",a.thread_id ? "#"+a.thread_id : "Per guest lists"],
+      ["Posted / held / stopped",s.Posted+" / "+s.Held+" / "+s.Stopped],["MCP calls",s.Calls],["Waits",s.Waits+" · "+a.open_waits+" open"],
+      ["Event connections",s.Connections+" · "+a.open_connections+" open"]
+    ];
+    const metrics = document.createElement("dl");
+    data.forEach(function(pair){ const dt=document.createElement("dt"), dd=document.createElement("dd");dt.textContent=pair[0];dd.textContent=pair[1];metrics.append(dt,dd); });
+    card.appendChild(metrics);
+    const form = document.createElement("form");
+    form.className = "agent-settings";
+    form.innerHTML = '<label>Remaining writes<input name="budget" type="number" min="0" placeholder="Unlimited"></label><label>Idle hours (0 disables)<input type="number" name="idle" min="0" max="8760" required></label><div class="agent-scopes"><strong>Additional permissions</strong></div><button type="submit" class="btn primary">Save access</button>';
+    const budget = form.elements.budget, idle = form.elements.idle;
+    budget.value = a.remaining == null ? "" : a.remaining;
+    idle.value = a.idle_hours;
+    [["blob_read","Read files"],["blob_upload","Upload files"],["sealed_proxy","Use sealed proxy"]].forEach(function(pair) {
+      const label=document.createElement("label"), c=document.createElement("input");
+      c.type="checkbox"; c.value=pair[0]; c.checked=a.scopes.includes(pair[0]);
+      label.append(c, document.createTextNode(pair[1])); form.querySelector(".agent-scopes").appendChild(label);
+    });
+    if (!a.revoked) card.appendChild(form);
+    const actions = document.createElement("div");
+    actions.className="agent-actions";
+    card.appendChild(actions);
+    const note=document.createElement("div");
+    note.setAttribute("role","status");
+    card.appendChild(note);
+    let busy=false;
+    async function change(action,extra) {
+      if (busy) return;
+      busy=true;
+      note.textContent="Saving…";
+      try {
+        const result = await apiFetch("/api/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({id:a.id,action:action},extra || {}))});
+        const payload=await result.json();
+        if (!result.ok) { note.textContent=payload.error || "Change failed.";return; }
+        if (payload.replacement) {
+          note.textContent="New credential. Copy it now to your secure client. Closing this window clears it.";
+          const field=document.createElement("input");
+          field.readOnly=true;field.type="password";field.value=payload.replacement;
+          field.autocomplete="off";field.setAttribute("aria-label","Replacement credential");
+          const copy=document.createElement("button");copy.className="btn";copy.type="button";copy.textContent="Copy once";
+          copy.onclick=async function(){await navigator.clipboard.writeText(field.value);field.value="";note.textContent="Copied. Store it securely.";};
+          note.append(field,copy);
+        } else {
+          await showAgents(a.id);
+          status.textContent="Saved changes for "+a.agent+".";
+        }
+        await loadBoardTokens();
+      } catch(e) { note.textContent="Could not confirm the change. Refresh before retrying."; }
+      finally {busy=false;}
+    }
+    form.onsubmit = function(ev) {
+      ev.preventDefault();
+      const scopes=Array.from(form.querySelectorAll("input:checked")).map(function(i){return i.value;});
+      change("limits",{previousRemaining:a.remaining,remaining:budget.value===""?null:budget.valueAsNumber,idleHours:idle.valueAsNumber,scopes:scopes});
+    };
+    function button(text, action, confirmText) {
+      const b=document.createElement("button");
+      b.className=confirmText?"btn danger":"btn";b.textContent=text;b.type="button";
+      b.onclick=function(){
+        if (confirmText && !confirm(confirmText+" "+a.agent+"?")) return;
+        if(action==="extend"){
+          const n=prompt("Add how many hours to the current expiry, or from now if expired?","24");
+          if(n===null)return;
+          if(!Number.isInteger(Number(n))||Number(n)<1||Number(n)>8760){note.textContent="Enter 1 to 8760 hours.";return;}
+          change(action,{hours:Number(n)});
+        } else change(action);
+      };
+      actions.appendChild(b);
+    }
+    if (!a.revoked){
+      button("Extend","extend");
+      if(!a.expired) {
+        button(a.frozen?"Resume":"Pause",a.frozen?"unfreeze":"freeze");
+        button("Rotate","rotate","Replace the credential immediately for");
+        button("Expire now","expire","Expire the session now for");
+      }
+      button("Revoke","revoke","Permanently revoke this pass for");
+    }
+    button("Delete","delete","Delete this credential and its usage counters for");
+    if ((a.history||[]).length) {
+      const history=document.createElement("details"), head=document.createElement("summary");
+      head.textContent="Recent activity";history.appendChild(head);
+      a.history.forEach(function(x){const line=document.createElement("p");line.textContent=fmt(x.At)+" · "+x.Action;history.appendChild(line);});
+      card.appendChild(history);
+    }
+    rows.appendChild(card);
+  });
+}
+
 async function loadBoardTokens() {
   const res = await apiFetch("/api/tokens");
   if (!res.ok) return;
@@ -9471,7 +10205,23 @@ function historyButton(container) {
   more.onclick = function() { refreshState(true); };
   container.appendChild(more);
 }
-async function refreshState(older) {
+let loadingFeed = null, reloadFeed = false, queuedOlder = false;
+function refreshState(older) {
+  if (older === true) queuedOlder = true;
+  if (loadingFeed) { reloadFeed = true; return loadingFeed; }
+  loadingFeed = (async function() {
+    try {
+      do {
+        const wantOlder = queuedOlder;
+        queuedOlder = false;
+        reloadFeed = false;
+        await loadFeedPage(wantOlder);
+      } while (reloadFeed || queuedOlder);
+    } finally { loadingFeed = null; }
+  })();
+  return loadingFeed;
+}
+async function loadFeedPage(older) {
   if (feedRoom !== currentRoom) resetFeed();
   const seq = ++feedSeq, room = currentRoom, size = 50;
   const oldest = cachedPosts.keys().next().value;
@@ -9484,7 +10234,7 @@ async function refreshState(older) {
     if (res.status === 401 || res.status === 403) { showGate(); return; }
     if (!res.ok) { toast("Could not refresh this room."); return; }
     d = await res.json();
-    if (seq !== feedSeq || room !== currentRoom) return;
+    if (seq !== feedSeq || room !== currentRoom) { reloadFeed=true;return; }
     const rows = d.messages || [];
     if (backward || !cursor) hasOlder = rows.length === size && rows[0].id > 1;
     if (backward) {
@@ -9848,11 +10598,19 @@ async function clearRoomConfirmed() {
 function connectSSE() {
   if (es) es.close();
   es = new EventSource((API_PREFIX || "") + "/api/events");
+  let opened=false;
+  es.onopen=function() {
+    if (opened) resetFeed();
+    opened=true;
+    refreshState();
+  };
   let scheduled = false;
   es.onmessage = function(event) {
     let data = {};
     try { data = JSON.parse(event.data); } catch (e) {}
     if (data.type === "clear" || data.type === "policy") resetFeed();
+    if (data.type === "access") return;
+    if (data.room && data.room !== currentRoom && data.type === "stream_update") return;
     if (scheduled) return;
     scheduled = true;
     setTimeout(function(){ scheduled = false; refreshState(); }, 200);
