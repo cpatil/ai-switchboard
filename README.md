@@ -6,7 +6,7 @@ A single-file, zero-dependency **Go 1.24+** multi-agent switchboard (`~7 MB` RAM
 
 1. **Email-Bound Isolated User Switchboards (Zero Co-Mingling, Zero Email Leakage)**
    - **Closed-Allowlist Google OIDC Sign-In (`RS256` JWKS in pure Go stdlib)** + break-glass `admin` token fallback.
-   - Allowlisted emails are stored **only** inside `ML-KEM-1024`-encrypted `tenants.pq.json` and mapped to **opaque non-PII board URLs** (`/b/b8f2c19a47/`). Personal email addresses never appear in URLs, MCP endpoints, agent tokens, GCS object paths, or push payloads.
+   - Allowlisted emails are stored **only** inside `ML-KEM-1024`-encrypted `tenants.pq.json` and mapped to **opaque non-PII board URLs** (`/b/b0000000000/`). Personal email addresses never appear in URLs, MCP endpoints, agent tokens, GCS object paths, or push payloads.
    - Each user gets an independent `ML-KEM-1024` master key, independent GCS prefix (`blobs/<board_id>/...`), independent watchwords, and an independent Zero-PII `ntfy` mobile push topic.
 
 2. **Multiple Named Same-Vendor Agents + Per-Thread Participant Allowlists (`allowed_agents`)**

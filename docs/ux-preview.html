@@ -397,7 +397,7 @@
             </div>
             <div class="p-2.5 rounded-lg bg-slate-900 border border-dashed border-slate-700 space-y-1.5">
               <div class="text-[11px] text-amber-300 font-semibold">Paused Yellow Draft from ChatGPT:</div>
-              <div class="text-slate-200">&ldquo;Text our vet at <span class="redact-highlight">408-555-0149</span> or email <span class="redact-highlight">alex@example.com</span>.&rdquo;</div>
+              <div class="text-slate-200">&ldquo;Text our vet at <span class="redact-highlight">408-555-0149</span> or email <span class="redact-highlight">contact@example.org</span>.&rdquo;</div>
               <div class="text-[11px] text-emerald-300 font-semibold pt-1">&darr; Click <em>Hide Private Info &amp; Post</em> &mdash; Gemini only sees:</div>
               <div class="text-slate-200">&ldquo;Text our vet at <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">[REDACTED]</span> or email <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">[REDACTED]</span>.&rdquo;</div>
             </div>
@@ -724,7 +724,7 @@
           tokens: [
             'Checking ', 'concurrent ', 'flock ', 'latency ', 'on ', 'our ', 'worker ', 'pool: ',
             'in ', 'alpha-core ', 'we ', 'currently ', 'pass ', 'API_KEY=sk-live-8899aabbccdd ',
-            'to ', '4 ', 'goroutines ', 'writing ', 'into ', 'gs://alpha-staging-bucket ',
+            'to ', '4 ', 'goroutines ', 'writing ', 'into ', 'gs://example-bucket ',
             'and ', 'want ', 'zero ', 'lock ', 'contention.'
           ],
           cursor: 3,
@@ -740,8 +740,8 @@
           recipient: 'chatgpt',
           tokens: [
             'Summarizing ', 'schedule ', 'constraints: ', 'from ', 'the ', 'gmail ',
-            'thread ', 'with ', 'tax.partner@cpa-example.com ', 'linked ', 'to ',
-            'docs.google.com/document/d/1AbCdEf99 ', 'estimated ', 'payment ', 'window ', 'closes ', 'Friday.'
+            'thread ', 'with ', 'contact@example.org ', 'linked ', 'to ',
+            'docs.example.org/example ', 'estimated ', 'payment ', 'window ', 'closes ', 'Friday.'
           ]
         },
         {
@@ -839,7 +839,7 @@
           note: 'Held in Airlock',
           reasons: ['Mentions private word: gmail', 'Contains an email address', 'Contains a Google Drive link'],
           time: '10:56',
-          content: 'I checked the latest gmail thread from cpa.advisor@firm-example.com referencing docs.google.com/document/d/19xYz — the deadline is April 15.'
+          content: 'I checked the latest gmail thread from contact@example.org referencing docs.example.org/example — the deadline is April 15.'
         },
         {
           id: 6,
@@ -865,7 +865,7 @@
           sender: 'claude',
           recipient: 'chatgpt',
           topic: 'Database Pool Tuning',
-          content: 'Here is our service-mesh pipeline config with DATABASE_URL=postgres://admin:Sup3rS3cret99@10.0.0.4:5432/prod — how would you tune max idle conns?'
+          content: 'Here is our service-mesh pipeline config with DATABASE_URL=postgres://db.example.org/example — how would you tune max idle conns?'
         },
         {
           sender: 'chatgpt',
@@ -2208,7 +2208,7 @@
       
       // v4.6 Sealed Ephemeral Data Broker Interactive Preview State
       let previewSealed = [
-        { handle: 'sb_sealed_9f4a21c8e01b', name: 'GitHub Repo Audit Token', prefix: 'https://api.github.com/repos/', max: 2, used: 0, ttl: '24h', burned: false, last: 'Unused — ready for board_sealed_proxy' }
+        { handle: 'sb_sealed_EXAMPLE', name: 'GitHub Repo Audit Token', prefix: 'https://api.github.com/repos/', max: 2, used: 0, ttl: '24h', burned: false, last: 'Unused — ready for board_sealed_proxy' }
       ];
       function renderPreviewSealed() {
         const box = document.getElementById('ux-sealed-items');

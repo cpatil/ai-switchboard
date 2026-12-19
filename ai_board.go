@@ -5,7 +5,7 @@
 //      - Closed-allowlist Google OIDC Sign-In (`RS256` JWKS verification in pure Go stdlib)
 //        plus per-board break-glass `admin` token fallback.
 //      - Emails are stored ONLY inside `ML-KEM-1024`-encrypted `tenants.pq.json` and mapped to
-//        opaque non-PII board IDs (`b[0-9a-f]{10}`, e.g. `/b/b8f2c19a47d0/`). Personal emails
+//        opaque non-PII board IDs (`b[0-9a-f]{10}`, e.g. `/b/b0000000000/`). Personal emails
 //        NEVER appear in URLs, MCP endpoints, agent tokens, GCS object paths, or push payloads.
 //      - Every user switchboard has its own directory, its own `ML-KEM-1024` `pq_master.key`,
 //        its own GCS prefix (`blobs/<board_id>/...`), its own watchwords, and its own `ntfy` topic.
@@ -7561,7 +7561,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px">Each family member gets a completely private space:</p>
         <div id="tenants-list-box" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;font-size:12.5px"></div>
         <form onsubmit="addFamilyTenant(event)" style="display:flex;gap:6px">
-          <input id="new-tenant-email" type="email" placeholder="person@gmail.com" style="flex:1;padding:8px 10px;font-size:13px" required>
+          <input id="new-tenant-email" type="email" placeholder="owner@example.org" style="flex:1;padding:8px 10px;font-size:13px" required>
           <button class="btn primary" type="submit">Add Person</button>
         </form>
         <pre id="new-tenant-output" style="display:none;margin-top:8px;padding:10px;background:var(--bg);border:1px solid var(--ok);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#a7f3d0"></pre>
