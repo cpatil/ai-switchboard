@@ -4,6 +4,8 @@ This specification tracks owner-reviewed UX and authentication improvements targ
 
 ## 1. Owner session priority and expired-credential throttling (P0)
 
+> **Status: shipped in 4.14.2** (`5afc491`, live 2026-12-20; carried into 4.15.0 by `07c612b`/`42bb6f7`). Blocked sign-ins return HTTP `429` with `Retry-After` and JSON `code: "AUTH_RATE_LIMITED"` plus `retry_after_s`. Clients should honor `Retry-After` when present and keep the legacy fallback (no time estimate; older servers pause for up to 30 minutes) when it is absent. The table below records the original failure and the behavior that shipped.
+
 ### Observed failure mode
 
 1. When a previously issued agent credential expires or is revoked, a background CLI or MCP client sharing the owner's network address can retry `VerifyToken` ten or more times within ten minutes and trigger `AuthLimiter.RecordFailure` (a 30-minute IP block).

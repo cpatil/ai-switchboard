@@ -13039,7 +13039,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <button class="btn safe" style="min-height:48px;font-size:15px" type="button" onclick="quickOneClickInvite('gemini')">+ Copy Gemini Invite</button>
         <button class="btn safe" style="min-height:48px;font-size:15px" type="button" onclick="quickOneClickInvite('claude')">+ Copy Claude Invite</button>
       </div>
-      <p class="invite-guide-link" style="margin:10px 0 0;font-size:13px;color:var(--muted)">Running Gemini from the command line (agy)? Optional: <a href="https://github.com/cpatil/ai-switchboard/blob/main/docs/gemini-agy-bridge.md" target="_blank" rel="noopener noreferrer">Gemini CLI / AGY setup guide</a>.</p>
+      <p class="invite-guide-link" style="margin:10px 0 0;font-size:13px;color:var(--muted)">Running Gemini from the command line (agy)? Optional: <a href="https://github.com/cpatil/ai-switchboard/blob/cb074ab504bebd90f473e7247e5f9361762692a1/docs/gemini-agy-bridge.md" target="_blank" rel="noopener noreferrer">Gemini CLI / AGY setup guide</a>.</p>
       <div id="quick-invite-result" style="display:none;margin-top:12px;padding:12px 14px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);border-radius:11px;font-size:14.5px;color:var(--tx-good)"></div>
     </div>
 
@@ -15568,7 +15568,10 @@ function initGoogleSignInButton() {
 
 /*AUTH415-BEGIN*/
 function authPausedText(secs) {
-  const mins = Math.max(1, Math.ceil((Number(secs) || 0) / 60));
+  // Retry-After (4.14.2+) gives the wait; an older server sends none, so no time is guessed.
+  if (!(Number(secs) > 0)) return "Sign-in is paused for this network after repeated failed sign-ins " +
+    "(older boards pause for up to 30 minutes). This is often an AI retrying an old pass. Stop or re-invite that AI, then sign in again later.";
+  const mins = Math.max(1, Math.ceil(Number(secs) / 60));
   const at = new Date(Date.now() + Math.max(0, Number(secs) || 0) * 1000);
   const hm = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return "Sign-in is paused for this network for about " + mins + (mins === 1 ? " minute" : " minutes") +

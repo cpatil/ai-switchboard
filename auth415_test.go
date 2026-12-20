@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -86,6 +88,38 @@ func TestAuth415DashboardShowsPause(t *testing.T) {
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("dashboard missing %q", want)
+		}
+	}
+}
+
+// #428: the pause text uses Retry-After when present and never invents a time when it is absent.
+func TestAuth415PauseTextFallback(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	page := buildDashboardHTML("https://example.org", "", "")
+	i, j := strings.Index(page, "/*AUTH415-BEGIN*/"), strings.Index(page, "function signedOutPill")
+	if i < 0 || j < i {
+		t.Fatal("AUTH415 block missing")
+	}
+	script := page[i:j] + `
+const out=[authPausedText("1800"),authPausedText(null),authPausedText(""),authPausedText("abc"),authPausedText("0")];
+console.log(JSON.stringify(out));`
+	raw, err := exec.Command(node, "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, raw)
+	}
+	var out []string
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	if !strings.Contains(out[0], "about 30 minutes (until ") {
+		t.Errorf("with header: %q", out[0])
+	}
+	for _, s := range out[1:] {
+		if strings.Contains(s, "until") || strings.Contains(s, "about 1 minute") || !strings.Contains(s, "up to 30 minutes") {
+			t.Errorf("without header: %q", s)
 		}
 	}
 }
