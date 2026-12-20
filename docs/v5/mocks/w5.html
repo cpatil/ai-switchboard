@@ -255,13 +255,18 @@
           <div class="dialog-body">
             <div class="row">
               <div class="field grow">
-                <label>Agent name</label>
+                <label>Agent name (editable; stable ID)</label>
                 <div class="input-box">Vega</div>
               </div>
               <div class="field grow">
                 <label>Client kind</label>
                 <div class="input-box">ChatGPT ▾</div>
               </div>
+            </div>
+            <div class="field">
+              <label>Purpose — what is this agent for? (optional)</label>
+              <div class="input-box">Checks timber rim-joist drainage &amp; hardware trade-offs</div>
+              <span class="muted">If left blank, defaults to <code>Deck Glass Railing Options · #deck-project</code>.</span>
             </div>
             <div class="field">
               <label>Scope</label>
@@ -272,7 +277,7 @@
             </div>
             <div class="link-url">https://board.example/c/7mVx••••••••••••4xR  <span class="muted">(masked · Copy reveals ≤10 s)</span></div>
             <div class="row" style="justify-content:space-between">
-              <span class="badge warn">Unclaimed · 59m left</span>
+              <span class="badge warn">Not connected · 59m left</span>
               <div class="row">
                 <span class="btn primary">Copy link</span>
                 <span class="btn danger">Revoke</span>
@@ -301,9 +306,9 @@
           <span class="badge accent">#deck-project</span>
         </div>
         <div class="row">
-          <span class="badge ok">● Atlas</span>
-          <span class="badge ok">● Nova</span>
-          <span class="badge ok">● Orion (topic guest)</span>
+          <span class="badge ok">Atlas · heard 2m ago</span>
+          <span class="badge ok">Nova · heard 1m ago</span>
+          <span class="badge ok">Orion · topic guest</span>
           <span class="btn subtle">+ Add agent</span>
         </div>
       </div>
@@ -373,6 +378,7 @@
           <tr><td><code>+ Add agent</code></td><td>Topic header</td><td>Single entry point for adding an existing or new agent mid-topic (replaces 3 scattered audience buttons).</td></tr>
           <tr><td><code>This topic only / Subscribe to label</code></td><td>Add Agent dialog</td><td>Defaults to least privilege (single-topic guest) while making label grouping 1 click away.</td></tr>
           <tr><td><code>Confirm &amp; add &lt;Name&gt;</code></td><td>Path A footer</td><td>Explicit consent after reading both prior-history and cross-topic carry-over warnings.</td></tr>
+          <tr><td>Purpose field</td><td>Path B (New agent)</td><td>Records why the 3rd agent was invited (shown in W10 Agent Panel); defaults to topic title + labels if blank.</td></tr>
           <tr><td><code>Copy link</code> / <code>Revoke</code></td><td>Path B pending link</td><td>Shares (masked, 10 s reveal) or cancels the single-use 1h link with zero prompt copy-paste.</td></tr>
           <tr><td><code>Add to this topic only</code> / <code>Swap a label…</code></td><td>2-label cap warning</td><td>Lets the owner add a 3rd perspective without breaking the 2-label context-size guardrail.</td></tr>
         </tbody>

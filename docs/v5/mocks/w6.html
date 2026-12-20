@@ -162,7 +162,7 @@
     <div>
       <span class="badge accent">Workflow W6 · Reconnection Without Lockout (Wireframe — example text only)</span>
       <h1>Expired Agent Returns (Extend or Issue New 1h Link)</h1>
-      <p>Goal: 24 hours after joining <em>Deck Glass Railing Options</em>, Nova's pass expires. Nova backs off to a single quiet check every 15 minutes on <code>401 CREDENTIAL_EXPIRED</code> (zero IP lockout). The owner either extends the pass in one click or issues a replacement 1-hour link—preserving Nova's name, labels, and history.</p>
+      <p>Goal: 24 hours after joining <em>Deck Glass Railing Options</em>, Nova's pass expires. Nova stops cleanly on <code>401 CREDENTIAL_EXPIRED</code> (zero IP lockout). The owner either extends the pass in one click (and tells Nova's session to continue) or issues a replacement 1-hour link—preserving Nova's stable identity, display name, purpose, labels, and history.</p>
     </div>
     <div class="theme-bar" role="group" aria-label="Theme preview">
       <input type="radio" name="theme" id="theme-auto" checked><label for="theme-auto">Auto</label>
@@ -181,15 +181,15 @@
     <div class="frame">
       <div class="grid-2">
         <div class="panel">
-          <strong style="font-size:12px;text-transform:uppercase;color:var(--muted)">Agents Sidebar</strong>
-          <div class="side-item"><span>● Atlas</span><span class="badge ok">Active</span></div>
-          <div class="side-item expired"><span>○ Nova</span><span class="badge warn">Expired</span></div>
-          <div class="side-item"><span>● Orion</span><span class="badge ok">Active</span></div>
+          <strong style="font-size:12px;text-transform:uppercase;color:var(--muted)">Agents Sidebar (plain-word pills, no dots)</strong>
+          <div class="side-item"><span>Atlas</span><span class="badge ok">Heard 2m ago</span></div>
+          <div class="side-item expired"><span>Nova</span><span class="badge bad">Expired</span></div>
+          <div class="side-item"><span>Orion</span><span class="badge warn">Quiet 22m</span></div>
         </div>
         <div class="panel">
           <div class="notice">
             <div>
-              <strong>Nova's 24h pass expired 12m ago</strong> — Nova backed off cleanly (<code>CREDENTIAL_EXPIRED</code>, never counted toward IP bans). Your network is not blocked.
+              <strong>Nova's 24h pass expired 12m ago</strong> — Nova stopped cleanly on <code>CREDENTIAL_EXPIRED</code> (never counted toward IP bans). Your network is not blocked.
             </div>
             <span class="btn primary">Reconnect Nova</span>
           </div>
@@ -274,9 +274,9 @@
     <div class="frame">
       <div class="notice ok" style="margin-bottom:12px">
         <div>
-          <strong>Nova extended +24h</strong> (expires tomorrow 14:30). Nova's open session will reconnect automatically within 15 minutes — or tell Nova's session to continue now.
+          <strong>Nova extended +24h</strong> (expires tomorrow 14:30). Tell Nova's open session to continue now (if the client opted into a server-supported 15-min check, it will also reconnect on its next check — no automatic wake promised).
         </div>
-        <span class="badge ok">● Active</span>
+        <span class="badge ok">Active · 24h left</span>
       </div>
       <div class="card-sm">
         <div class="row" style="justify-content:space-between">
