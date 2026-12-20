@@ -82,7 +82,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.13.1"
+	boardVersion         = "4.14.0"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -1067,29 +1067,430 @@ func scanContentDLP(text, attestation string, pol PrivacyPolicy) []string {
 	return reasons
 }
 
-func scrubContentDLP(text string, pol PrivacyPolicy, prefix string) string {
-	out := text
+// 4.14.0 (#343, #345, #346): one redaction plan drives both the owner's preview and the
+// actual "Hide Private Info" release. Ranges are found on the original text in the same rule
+// order the old in-place replacement used; a later rule that overlaps earlier ranges takes them
+// over as one range, as that replacement did. Watchwords run longest first.
+type scrubRule struct {
+	token, label string
+	re           *regexp.Regexp
+}
+
+func scrubRules(pol PrivacyPolicy) []scrubRule {
+	var out []scrubRule
 	words := append([]string(nil), pol.Watchwords...)
-	sort.Slice(words, func(i, j int) bool { return len(words[i]) > len(words[j]) })
+	sort.SliceStable(words, func(i, j int) bool { return len(words[i]) > len(words[j]) })
 	for _, w := range words {
 		wt := strings.TrimSpace(w)
 		if wt == "" {
 			continue
 		}
-		if reW, err := regexp.Compile(`(?i)` + regexp.QuoteMeta(wt)); err == nil {
-			out = reW.ReplaceAllString(out, "["+prefix+":COMPARTMENT]")
+		if re, err := regexp.Compile(`(?i)` + regexp.QuoteMeta(wt)); err == nil {
+			out = append(out, scrubRule{"COMPARTMENT", "Protected term", re})
 		}
 	}
-	out = reEmail.ReplaceAllString(out, "["+prefix+":EMAIL]")
-	out = reSSN.ReplaceAllString(out, "["+prefix+":SSN]")
-	out = rePhone.ReplaceAllString(out, "["+prefix+":PHONE]")
-	out = reKeys.ReplaceAllString(out, "["+prefix+":SECRET]")
-	out = rePEM.ReplaceAllString(out, "["+prefix+":PRIVATE_KEY]")
-	out = reDSN.ReplaceAllString(out, "["+prefix+":DB_URI]")
-	out = reEnv.ReplaceAllString(out, "["+prefix+":ENV_SECRET]")
-	out = reDrive.ReplaceAllString(out, "["+prefix+":DRIVE_URL]")
-	out = reGCS.ReplaceAllString(out, "["+prefix+":BUCKET]")
+	return append(out,
+		scrubRule{"EMAIL", "Email address", reEmail},
+		scrubRule{"SSN", "ID number pattern", reSSN},
+		scrubRule{"PHONE", "Phone number", rePhone},
+		scrubRule{"SECRET", "API key or private key", reKeys},
+		scrubRule{"PRIVATE_KEY", "API key or private key", rePEM},
+		scrubRule{"DB_URI", "Database address", reDSN},
+		scrubRule{"ENV_SECRET", "Secret setting", reEnv},
+		scrubRule{"DRIVE_URL", "Google Drive or Docs link", reDrive},
+		scrubRule{"BUCKET", "Cloud storage address", reGCS})
+}
+
+// textSpan is a half-open byte range [start, end) of the original text.
+type textSpan struct {
+	start, end   int
+	label, token string
+}
+
+func redactionSpans(text string, pol PrivacyPolicy) []textSpan {
+	var spans []textSpan
+	for _, r := range scrubRules(pol) {
+		for _, m := range r.re.FindAllStringIndex(text, -1) {
+			if m[0] >= m[1] {
+				continue
+			}
+			s, e := m[0], m[1]
+			kept := make([]textSpan, 0, len(spans))
+			for _, x := range spans {
+				if x.start < e && s < x.end {
+					s, e = min(s, x.start), max(e, x.end)
+					continue
+				}
+				kept = append(kept, x)
+			}
+			spans = append(kept, textSpan{s, e, r.label, r.token})
+		}
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
+	return spans
+}
+
+func applyRedactions(text string, spans []textSpan, prefix string) string {
+	var sb strings.Builder
+	at := 0
+	for _, x := range spans {
+		sb.WriteString(text[at:x.start])
+		sb.WriteString("[" + prefix + ":" + x.token + "]")
+		at = x.end
+	}
+	sb.WriteString(text[at:])
+	return sb.String()
+}
+
+func scrubContentDLP(text string, pol PrivacyPolicy, prefix string) string {
+	return applyRedactions(text, redactionSpans(text, pol), prefix)
+}
+
+// causeSpans finds what made scanContentDLP hold the text, with the same policy toggles and the
+// same allowed-link masking, mapped back to ranges of the original text.
+func causeSpans(text string, pol PrivacyPolicy) []textSpan {
+	type seg struct{ effStart, effEnd, origStart, origEnd int }
+	var segs []seg
+	var eff strings.Builder
+	at := 0
+	if len(pol.AllowedLinkPrefixes) > 0 {
+		for _, m := range reURLToken.FindAllStringIndex(text, -1) {
+			lowerFound := strings.ToLower(text[m[0]:m[1]])
+			allowed := false
+			for _, pref := range pol.AllowedLinkPrefixes {
+				if pp := strings.TrimSpace(strings.ToLower(pref)); pp != "" && strings.HasPrefix(lowerFound, pp) {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				continue
+			}
+			eff.WriteString(text[at:m[0]])
+			start := eff.Len()
+			eff.WriteString("[AUTHORIZED_LINK]")
+			segs = append(segs, seg{start, eff.Len(), m[0], m[1]})
+			at = m[1]
+		}
+	}
+	eff.WriteString(text[at:])
+	effective := eff.String()
+	// Map a position in the effective text back to the original. A position inside a masked
+	// link maps to that link's edge.
+	toOrig := func(p int, isEnd bool) int {
+		shift := 0
+		for _, sg := range segs {
+			if p < sg.effStart {
+				break
+			}
+			if p < sg.effEnd || (isEnd && p == sg.effEnd) {
+				if isEnd {
+					return sg.origEnd
+				}
+				return sg.origStart
+			}
+			shift = sg.origEnd - sg.effEnd
+		}
+		return p + shift
+	}
+	var out []textSpan
+	add := func(re *regexp.Regexp, label string) {
+		for _, m := range re.FindAllStringIndex(effective, -1) {
+			if m[0] < m[1] {
+				out = append(out, textSpan{toOrig(m[0], false), toOrig(m[1], true), label, ""})
+			}
+		}
+	}
+	for _, w := range pol.Watchwords {
+		if wt := strings.TrimSpace(w); wt != "" {
+			if re, err := regexp.Compile(`(?i)` + regexp.QuoteMeta(wt)); err == nil {
+				add(re, "Protected term")
+			}
+		}
+	}
+	if pol.ScanPII {
+		add(reEmail, "Email address")
+		add(reSSN, "ID number pattern")
+		add(rePhone, "Phone number")
+		add(reDrive, "Google Drive or Docs link")
+	}
+	if pol.ScanSecrets {
+		add(reKeys, "API key or private key")
+		add(rePEM, "API key or private key")
+		add(reDSN, "Database address")
+		add(reEnv, "Secret setting")
+		add(reGCS, "Cloud storage address")
+	}
+	if pol.ScanExfil {
+		add(reExfil, "Asks for private data")
+	}
 	return out
+}
+
+// reasonLabel names a hold reason for the owner without repeating a protected term.
+func reasonLabel(r string) string {
+	switch {
+	case strings.HasPrefix(r, "Protected Term:"):
+		return "Protected term"
+	case r == "PII: Email Address":
+		return "Email address"
+	case r == "PII: SSN Pattern":
+		return "ID number pattern"
+	case r == "PII: Phone Number":
+		return "Phone number"
+	case r == "Private Link: Google Drive/Docs":
+		return "Google Drive or Docs link"
+	case r == "Secret: API Key / Private Key":
+		return "API key or private key"
+	case r == "Secret: Database URI":
+		return "Database address"
+	case r == "Secret: Env Assignment":
+		return "Secret setting"
+	case r == "Cloud Resource: GCS Bucket URI":
+		return "Cloud storage address"
+	case strings.HasPrefix(r, "Exfiltration Prompt"):
+		return "Asks for private data"
+	case strings.HasPrefix(r, "Agent Attested"):
+		return "The AI says it includes sensitive data"
+	case strings.HasPrefix(r, "Strict Airlock"):
+		return "Every AI post needs your OK"
+	}
+	return r
+}
+
+type planMark struct {
+	Start  int      `json:"start"`
+	End    int      `json:"end"`
+	Rules  []string `json:"rules"`
+	Hidden bool     `json:"hidden"`
+}
+
+type planCut struct {
+	Start       int    `json:"start"`
+	End         int    `json:"end"`
+	Replacement string `json:"replacement"`
+}
+
+// redactionPlan is owner-only display metadata. Offsets are half-open UTF-16 code-unit ranges
+// of the held content, as a browser indexes strings. It never carries matched text or
+// protected terms. Digest changes whenever anything the owner would see changes.
+type redactionPlan struct {
+	QID        int        `json:"qid"`
+	Digest     string     `json:"digest"`
+	File       bool       `json:"file"`
+	Marks      []planMark `json:"marks"`
+	Redactions []planCut  `json:"redactions"`
+	CanHide    bool       `json:"can_hide"`
+	NoSpan     []string   `json:"no_span_reasons"`
+	AfterHide  []string   `json:"after_hide"`
+}
+
+var errPlanChanged = errors.New("the privacy check for this draft changed. Review it again before approving")
+
+func utf16Offsets(text string) []int {
+	off := make([]int, len(text)+1)
+	n := 0
+	for i := 0; i < len(text); {
+		r, w := utf8.DecodeRuneInString(text[i:])
+		for k := 0; k < w; k++ {
+			off[i+k] = n
+		}
+		if r >= 0x10000 && w == 4 {
+			n += 2
+		} else {
+			n++
+		}
+		i += w
+	}
+	off[len(text)] = n
+	return off
+}
+
+func buildRedactionPlan(q *QuarantinedPost, pol PrivacyPolicy) redactionPlan {
+	p := redactionPlan{QID: q.QID, Marks: []planMark{}, Redactions: []planCut{}, NoSpan: []string{}, AfterHide: []string{}}
+	addUnique := func(list *[]string, v string) {
+		if !slices.Contains(*list, v) {
+			*list = append(*list, v)
+		}
+	}
+	if q.BlobID != "" {
+		p.File = true
+		for _, r := range q.Reasons {
+			addUnique(&p.NoSpan, reasonLabel(r))
+		}
+	} else {
+		text := q.Content
+		u := utf16Offsets(text)
+		cuts := redactionSpans(text, pol)
+		causes := causeSpans(text, pol)
+		for _, c := range cuts {
+			p.Redactions = append(p.Redactions, planCut{u[c.start], u[c.end], "[REDACTED:" + c.token + "]"})
+		}
+		p.CanHide = len(cuts) > 0
+		all := append(append([]textSpan(nil), causes...), cuts...)
+		sort.SliceStable(all, func(i, j int) bool { return all[i].start < all[j].start })
+		for i := 0; i < len(all); {
+			start, end, hidden, rules := all[i].start, all[i].end, false, []string{}
+			j := i
+			for ; j < len(all) && all[j].start < end; j++ {
+				end = max(end, all[j].end)
+				addUnique(&rules, all[j].label)
+				if all[j].token != "" {
+					hidden = true
+				}
+			}
+			p.Marks = append(p.Marks, planMark{u[start], u[end], rules, hidden})
+			i = j
+		}
+		seen := map[string]bool{}
+		for _, c := range causes {
+			seen[c.label] = true
+		}
+		for _, r := range q.Reasons {
+			if l := reasonLabel(r); !seen[l] {
+				addUnique(&p.NoSpan, l)
+			}
+		}
+		if p.CanHide {
+			for _, r := range scanContentDLP(applyRedactions(text, cuts, "REDACTED"), q.Attestation, pol) {
+				if !strings.HasPrefix(r, "Strict Airlock") {
+					addUnique(&p.AfterHide, reasonLabel(r))
+				}
+			}
+		}
+	}
+	sum := sha256.Sum256([]byte(q.Content))
+	raw, _ := json.Marshal(struct {
+		QID               int
+		Content           string
+		File, CanHide     bool
+		Marks             []planMark
+		Redactions        []planCut
+		NoSpan, AfterHide []string
+	}{q.QID, hex.EncodeToString(sum[:]), p.File, p.CanHide, p.Marks, p.Redactions, p.NoSpan, p.AfterHide})
+	d := sha256.Sum256(raw)
+	p.Digest = hex.EncodeToString(d[:16])
+	return p
+}
+
+// QuarantinePlan returns the owner's view of one held draft's redaction plan.
+func (b *Board) QuarantinePlan(cred *AgentCredential, qid int) (redactionPlan, error) {
+	if cred == nil || cred.Role != "admin" {
+		return redactionPlan{}, errors.New("admin required")
+	}
+	var out redactionPlan
+	err := b.withLock(false, func() error {
+		qList, err := b.loadQuarantineUnlocked()
+		if err != nil {
+			return err
+		}
+		for i := range qList {
+			if qList[i].QID == qid {
+				out = buildRedactionPlan(&qList[i], b.loadPolicyUnlocked())
+				return nil
+			}
+		}
+		return errHeldGone
+	})
+	return out, err
+}
+
+var errHeldGone = errors.New("this draft is no longer waiting for review")
+
+// heldContextMsg is one released reply that arrived after a held draft's reply position.
+type heldContextMsg struct {
+	ID        int    `json:"id"`
+	Sender    string `json:"sender"`
+	Recipient string `json:"recipient"`
+	Content   string `json:"content"`
+	HasImage  bool   `json:"has_image,omitempty"`
+	CreatedAt string `json:"created_at"`
+}
+
+// HeldContext pages the released replies a held draft has not seen: after the draft's
+// expected_thread_head (or the caller's cursor) through the head the owner was shown, as the
+// session that wrote the draft could see them. It never moves any feed or confirmation head.
+func (b *Board) HeldContext(cred *AgentCredential, qid, after, through, limit int) ([]heldContextMsg, int, bool, error) {
+	if cred == nil || cred.Role != "admin" {
+		return nil, 0, false, errors.New("admin required")
+	}
+	limit = min(20, max(1, limit))
+	out := []heldContextMsg{}
+	next, more := after, false
+	err := b.withLock(false, func() error {
+		pol := b.loadPolicyUnlocked()
+		qList, err := b.loadQuarantineUnlocked()
+		if err != nil {
+			return err
+		}
+		var q *QuarantinedPost
+		for i := range qList {
+			if qList[i].QID == qid {
+				q = &qList[i]
+				break
+			}
+		}
+		if q == nil {
+			return errHeldGone
+		}
+		if q.ExpectedHead <= 0 {
+			return errors.New("this draft is not a reply to a known message")
+		}
+		after = max(after, q.ExpectedHead)
+		next = after
+		if through <= after {
+			return nil
+		}
+		sessions, err := b.loadAgentsUnlocked()
+		if err != nil {
+			return err
+		}
+		var c *AgentCredential
+		for i := range sessions {
+			if sessions[i].ID == q.TokenID {
+				c = &sessions[i]
+				break
+			}
+		}
+		if c == nil || c.Revoked || isCredentialExpired(*c) || checkAgentActive(pol, c) != nil || !isAgentAllowedInThread(pol, c, q.Room, q.ThreadID, q.AllowedAgents) {
+			return errors.New("the AI that wrote this draft can no longer see this conversation")
+		}
+		ix, err := b.indexUnlocked()
+		if err != nil {
+			return err
+		}
+		var f *os.File
+		defer func() {
+			if f != nil {
+				_ = f.Close()
+			}
+		}()
+		for _, slot := range ix.threads[threadKey{q.Room, q.ThreadID}] {
+			h := ix.meta[slot]
+			if h.ID <= after {
+				continue
+			}
+			if h.ID > through {
+				break
+			}
+			if h.Status != "released" || !isAgentAllowedInThread(pol, c, q.Room, q.ThreadID, h.AllowedAgents) {
+				continue
+			}
+			if len(out) == limit {
+				more = true
+				return nil
+			}
+			m, err := b.readIndexed(ix, pol, slot, &f)
+			if err != nil {
+				return err
+			}
+			out = append(out, heldContextMsg{m.ID, m.Sender, m.Recipient, m.Content, m.Image != nil, m.CreatedAt})
+			next = m.ID
+		}
+		next = max(next, through)
+		return nil
+	})
+	return out, next, more, err
 }
 
 // ---------------------------------------------------------------------------
@@ -5182,9 +5583,9 @@ func normBlobPath(p string) string {
 }
 
 func (b *Board) DecideQuarantine(cred *AgentCredential, qid int, action string) (*Message, error) {
-	return b.decideAtHead(cred, qid, action, 0)
+	return b.decideAtHead(cred, qid, action, 0, "")
 }
-func (b *Board) decideAtHead(cred *AgentCredential, qid int, action string, confirmedHead int) (*Message, error) {
+func (b *Board) decideAtHead(cred *AgentCredential, qid int, action string, confirmedHead int, planDigest string) (*Message, error) {
 	if cred == nil || cred.Role != "admin" {
 		return nil, errors.New("only human admin can release or block quarantined posts")
 	}
@@ -5261,6 +5662,11 @@ func (b *Board) decideAtHead(cred *AgentCredential, qid int, action string, conf
 
 		switch action {
 		case "redact", "approve_raw":
+			// 4.14.0: the owner approved what the plan showed. If the policy changed it since, stop.
+			plan := buildRedactionPlan(target, pol)
+			if planDigest != "" && planDigest != plan.Digest {
+				return errPlanChanged
+			}
 			if err := b.checkHeldReplyUnlocked(pol, target); err != nil {
 				var conflict *replyConflict
 				if confirmedHead <= 0 || !errors.As(err, &conflict) || conflict.Current != confirmedHead {
@@ -5277,7 +5683,7 @@ func (b *Board) decideAtHead(cred *AgentCredential, qid int, action string, conf
 			}
 			body := target.Content
 			note := "Human Acknowledged & Released"
-			if action == "redact" && target.BlobID == "" {
+			if action == "redact" && target.BlobID == "" && plan.CanHide {
 				body = scrubContentDLP(body, pol, "REDACTED")
 				note = "Human Redacted & Released"
 			} else if target.BlobID != "" {
@@ -10415,6 +10821,54 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			return
 		}
 
+		// 4.14.0: owner-only redaction plan and newer-reply context for one held draft.
+		if subPath == "/api/quarantine/plan" || subPath == "/api/quarantine/context" {
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", false)
+			if !ok {
+				return
+			}
+			if r.Method != http.MethodGet {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if cred.Role != "admin" {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "admin required"})
+				return
+			}
+			q := r.URL.Query()
+			qid, _ := strconv.Atoi(q.Get("qid"))
+			fail := func(err error) {
+				status := http.StatusConflict
+				if errors.Is(err, errHeldGone) {
+					status = http.StatusNotFound
+				}
+				writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+			}
+			if subPath == "/api/quarantine/plan" {
+				plan, err := b.QuarantinePlan(cred, qid)
+				if err != nil {
+					fail(err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "plan": plan})
+				return
+			}
+			after, _ := strconv.Atoi(q.Get("after"))
+			through, _ := strconv.Atoi(q.Get("through"))
+			limit, _ := strconv.Atoi(q.Get("limit"))
+			if after < 0 || through < 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid cursor"})
+				return
+			}
+			msgs, next, more, err := b.HeldContext(cred, qid, after, through, limit)
+			if err != nil {
+				fail(err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "messages": msgs, "next_after": next, "more": more, "through": through})
+			return
+		}
+
 		if subPath == "/api/quarantine/decide" {
 			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyCap)
 			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", true)
@@ -10429,14 +10883,19 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				ConfirmedHead int    `json:"confirmed_head"`
 				QID           int    `json:"qid"`
 				Action        string `json:"action"`
+				PlanDigest    string `json:"plan_digest"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON"})
 				return
 			}
-			msg, err := b.decideAtHead(cred, in.QID, in.Action, in.ConfirmedHead)
+			msg, err := b.decideAtHead(cred, in.QID, in.Action, in.ConfirmedHead, in.PlanDigest)
 			if err != nil {
 				if writeReplyConflict(w, err) {
+					return
+				}
+				if errors.Is(err, errPlanChanged) {
+					writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "code": "PLAN_CHANGED", "error": err.Error()})
 					return
 				}
 				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": err.Error()})
@@ -11955,6 +12414,36 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .req-done {all:unset;box-sizing:border-box;flex-shrink:0;align-self:center;min-width:32px;height:32px;padding:0 8px;border-radius:8px;text-align:center;font-size:14px;color:var(--ux-muted);cursor:pointer;}
   .req-done:hover {background:var(--surface-2);color:var(--tx-good);}
   .req-showdone {all:unset;cursor:pointer;font-size:12.5px;color:var(--tx-info);padding:6px 8px;}
+  /*DLP414-TOKENS-BEGIN*/
+  :root {--dlp-bg:#4a3510;--dlp-ink:#fff3d1;--dlp-line:#fbbf24;--dlp-cut-bg:#28324a;--dlp-cut-ink:#dbe4ff;--tray-line:#7c8db5;}
+  @media (prefers-color-scheme:light) {:root:where(:not([data-theme=dark])) {--dlp-bg:#ffefb8;--dlp-ink:#3b2700;--dlp-line:#a15c00;--dlp-cut-bg:#e3e9ff;--dlp-cut-ink:#1e2a5a;--tray-line:#5a6b8f;}}
+  :root:where([data-theme=light]) {--dlp-bg:#ffefb8;--dlp-ink:#3b2700;--dlp-line:#a15c00;--dlp-cut-bg:#e3e9ff;--dlp-cut-ink:#1e2a5a;--tray-line:#5a6b8f;}
+  /*DLP414-TOKENS-END*/
+  /* 4.14.0: what tripped the airlock is marked inline; a dashed edge is what Hide replaces. */
+  mark.dlp-hit {background:var(--dlp-bg);color:var(--dlp-ink);border-radius:3px;padding:0 1px;border-bottom:2px solid var(--dlp-line);scroll-margin:30vh;}
+  mark.dlp-hit.dlp-hidden {border-bottom-style:dashed;}
+  mark.dlp-hit.dlp-current {outline:2px solid var(--tx-info);outline-offset:1px;}
+  mark.dlp-cut {background:var(--dlp-cut-bg);color:var(--dlp-cut-ink);border-radius:3px;padding:0 2px;font-weight:600;}
+  .dlp-bar {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 8px;font-size:12.5px;}
+  .dlp-bar[hidden] {display:none;}
+  .dlp-bar .btn {min-height:30px;padding:3px 10px;font-size:12.5px;}
+  .dlp-count {font-weight:650;color:var(--tx-strong);}
+  .dlp-status {color:var(--tx-soft);}
+  .held-note {font-size:12.5px;color:var(--tx-soft);margin-bottom:10px;}
+  .held-note:focus-visible {outline:2px solid var(--tx-info);outline-offset:2px;}
+  .held-note .btn {min-height:28px;padding:2px 9px;font-size:12px;margin-left:6px;}
+  .held-newer {display:flex;flex-direction:column;gap:6px;margin:0 0 10px;}
+  .held-newer-line {display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12.5px;color:var(--tx-strong);}
+  .held-newer-line .btn {min-height:30px;padding:3px 10px;font-size:12.5px;}
+  .held-tray {border-left:3px solid var(--tray-line);padding:6px 0 6px 10px;display:flex;flex-direction:column;gap:8px;max-height:50vh;overflow:auto;}
+  .held-tray[hidden] {display:none;}
+  .held-tray:focus-visible {outline:2px solid var(--tx-info);outline-offset:2px;}
+  .held-ctx-head {font-size:12px;color:var(--tx-soft);font-weight:650;}
+  .held-ctx-body {font-size:13px;color:var(--tx-strong);white-space:pre-wrap;overflow-wrap:anywhere;}
+  .held-tray-status {font-size:12.5px;color:var(--tx-soft);}
+  .held-tray .btn {align-self:flex-start;min-height:30px;padding:3px 10px;font-size:12.5px;}
+  .older-stopped {display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+  .older-stopped-status {font-size:12.5px;color:var(--tx-soft);}
   .req-badge {all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;max-width:100%;min-height:24px;font-size:12px;line-height:1.2;
     padding:2px 9px;border-radius:999px;border:1px solid var(--ux-line);color:var(--ux-muted);cursor:pointer;white-space:nowrap;}
   .req-badge:hover {filter:brightness(1.08);}
@@ -13207,6 +13696,8 @@ function closeAllPeeks() {dropPeekTail(peekStack.clear().length);}
 // A trigger in the feed can be replaced by a live redraw; find it again from its saved source.
 function locateSource(b) {
   if (!b) return null;
+  const held=b.held && document.getElementById(b.held);
+  if (held) return held.querySelector('[data-held="full"]') || held;
   const el=b.postId ? document.getElementById("post-"+b.postId) : b.tid ? document.getElementById("conversation-"+b.tid) : null;
   if (!el) return null;
   const same=b.chip ? Array.from(el.querySelectorAll(".ref-chip")).filter(function(c){return c.textContent===b.chip;}) : [];
@@ -13625,7 +14116,7 @@ backPill.onclick=async function() {
     wireRow.focus({preventScroll:true});
     return;
   }
-  let el=b.postId ? document.getElementById("post-"+b.postId) : document.getElementById("conversation-"+b.tid);
+  let el=(b.held && document.getElementById(b.held)) || (b.postId ? document.getElementById("post-"+b.postId) : document.getElementById("conversation-"+b.tid));
   if (!el && b.postId) {
     const near=Array.from(cachedPosts.keys()).filter(function(k){return k<b.postId && (cachedPosts.get(k).thread_id||k)===b.tid;}).pop();
     el=near && document.getElementById("post-"+near);
@@ -15477,10 +15968,272 @@ const heldVersions=new Map();
 async function decideQ(qid, action) {
   const head=action==="block"?0:heldVersions.get(qid);
   if (head && !confirm("Newer replies arrived through #"+head+". Approve this older draft anyway after reviewing those replies?")) return;
-  const decision = await apiFetch("/api/quarantine/decide", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({qid: qid, action: action,confirmed_head:head}) });
-  if (!decision.ok) { const err=await decision.json().catch(function(){return {};}); toast(err.error || "Review could not be saved."); await refreshState(); return; }
+  // 4.14.0: approve exactly what the owner was shown. A text draft cannot be approved before its
+  // plan has loaded; the server refuses a plan that changed since.
+  const card=document.getElementById("held-"+qid), isText=card && card.dataset.text==="1";
+  const pk=card ? card.dataset.planKey : "", pl=pk ? planCache.get(pk) : null, body={qid: qid, action: action, confirmed_head: head};
+  if (action!=="block" && isText) {
+    if (!pl || !pl.plan) {toast("Still checking what was flagged. Try again in a moment.");return;}
+    body.plan_digest=pl.plan.digest;
+  }
+  const decision = await apiFetch("/api/quarantine/decide", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) });
+  if (!decision.ok) {
+    const err=await decision.json().catch(function(){return {};});
+    if (err.code==="PLAN_CHANGED") {
+      if (pk) planCache.delete(pk);
+      toast("What was flagged in this draft changed. Review it again before approving.");
+      await refreshState();
+      const note=document.querySelector("#held-"+qid+" .held-note");
+      if (note) note.focus({preventScroll:false});
+      return;
+    }
+    toast(err.error || "Review could not be saved."); await refreshState(); return;
+  }
   toast(action === "block" ? "Message cancelled." : "Approved and sent!");
   await refreshState();
+}
+
+/*DLP414-BEGIN*/
+// 4.14.0: pure helpers, also run in node by the tests. Ranges are half-open UTF-16 offsets
+// from the server, so String.slice cuts exactly where the server's plan does.
+const DLP414=(function(){
+  function clampRanges(len,ranges){
+    let at=0;
+    return ranges.map(function(r){
+      const s=Math.max(at,Math.min(Number(r.start)||0,len)), e=Math.max(s,Math.min(Number(r.end)||0,len));
+      at=Math.max(at,e);
+      return {s:s,e:e};
+    });
+  }
+  // Pieces of the content: {text, mark} where mark is the range's index, or -1 for plain text.
+  function pieces(content,marks){
+    const out=[], rs=clampRanges(content.length,marks||[]);
+    let at=0;
+    rs.forEach(function(r,i){
+      if (r.s>at) out.push({text:content.slice(at,r.s),mark:-1});
+      if (r.e>r.s) out.push({text:content.slice(r.s,r.e),mark:i});
+      at=Math.max(at,r.e);
+    });
+    if (at<content.length) out.push({text:content.slice(at),mark:-1});
+    return out;
+  }
+  // The text Hide Private Info would release: {text, cut} pieces.
+  function redacted(content,cuts){
+    const out=[], rs=clampRanges(content.length,cuts||[]);
+    let at=0;
+    rs.forEach(function(r,i){
+      if (r.s>at) out.push({text:content.slice(at,r.s),cut:false});
+      if (r.e>r.s) out.push({text:String(cuts[i].replacement||"[REDACTED]"),cut:true});
+      at=Math.max(at,r.e);
+    });
+    if (at<content.length) out.push({text:content.slice(at),cut:false});
+    return out;
+  }
+  function plural(n,one,many){return n+" "+(n===1?one:many);}
+  return {pieces:pieces,redacted:redacted,plural:plural};
+})();
+/*DLP414-END*/
+
+// Plans are owner-only and fetched per held draft; a policy change makes every cached plan stale.
+const planCache=new Map(), dlpView=new Map();
+let planEpoch=0;
+function invalidatePlans(){planEpoch++;planCache.clear();}
+// A QID can be reused after a draft leaves, so plans and view state are keyed by the draft itself.
+function planKey(q){return q.qid+"|"+q.created_at+"|"+String(q.content||"").length+"|"+q.sender;}
+function heldBodyPaint(card,q,plan,preview) {
+  const body=card.querySelector(".msg-body");
+  const frag=document.createDocumentFragment();
+  if (preview) {
+    DLP414.redacted(q.content,plan.redactions).forEach(function(p){
+      if (!p.cut) {frag.appendChild(document.createTextNode(p.text));return;}
+      const m=document.createElement("mark");m.className="dlp-cut";m.textContent=p.text;frag.appendChild(m);
+    });
+  } else {
+    DLP414.pieces(q.content,plan.marks).forEach(function(p){
+      if (p.mark<0) {frag.appendChild(document.createTextNode(p.text));return;}
+      const mk=plan.marks[p.mark], m=document.createElement("mark");
+      m.className="dlp-hit"+(mk.hidden ? " dlp-hidden" : "");
+      m.dataset.mi=String(p.mark);
+      m.title=(mk.rules||[]).join(", ")+(mk.hidden ? " (Hide replaces this)" : "");
+      m.textContent=p.text;
+      frag.appendChild(m);
+    });
+  }
+  body.replaceChildren(frag);
+}
+function heldPaint(card,q,st) {
+  const bar=card.querySelector(".dlp-bar"), note=card.querySelector(".held-note");
+  const hide=card.querySelector('[data-held="hide"]'), approve=card.querySelector('[data-held="approve"]');
+  if (!st || st.loading) {
+    note.textContent="Checking what was flagged\u2026";
+    hide.hidden=false;hide.disabled=true;approve.disabled=true;bar.hidden=true;
+    return;
+  }
+  if (st.error) {
+    note.textContent="Could not load what was flagged. ";
+    const retry=document.createElement("button");
+    retry.type="button";retry.className="btn";retry.textContent="Try again";
+    retry.onclick=function(){planCache.delete(planKey(q));heldPlan(q,true);};
+    note.appendChild(retry);
+    hide.disabled=true;approve.disabled=true;bar.hidden=true;
+    return;
+  }
+  const plan=st.plan, n=plan.marks.length;
+  let view=dlpView.get(planKey(q));
+  if (!view) {view={at:-1,preview:false};dlpView.set(planKey(q),view);}
+  heldBodyPaint(card,q,plan,view.preview);
+  // Truthful actions: Hide only when it really changes the body.
+  hide.hidden=!plan.can_hide;hide.disabled=!plan.can_hide;
+  approve.disabled=false;
+  approve.textContent=plan.can_hide ? "Send As-Is" : "Approve & Send";
+  approve.className="btn "+(plan.can_hide ? "warn" : "safe");
+  const labels=[];
+  plan.marks.forEach(function(m){(m.rules||[]).forEach(function(r){if (labels.indexOf(r)<0) labels.push(r);});});
+  const other=(plan.no_span_reasons||[]).filter(function(r){return labels.indexOf(r)<0;});
+  let text;
+  if (plan.can_hide) {
+    text="Hide Private Info & Send replaces "+DLP414.plural(plan.redactions.length,"item","items")+" (dashed underline) before sending.";
+    if (plan.after_hide.length) text+=" Still flagged after hiding: "+plan.after_hide.join(", ")+".";
+  } else {
+    text="Nothing here can be hidden automatically. Held because: "+labels.concat(other).join(", ")+". Approve & Send sends it unchanged, or choose Don\u2019t Send.";
+    other.length=0;
+  }
+  if (other.length) text+=" Also held because: "+other.join(", ")+".";
+  note.textContent=text;
+  // Jump bar: Previous and Next keep focus on themselves and announce the match.
+  bar.hidden=!n;
+  if (!n) return;
+  bar.querySelector(".dlp-count").textContent="Flagged: "+DLP414.plural(n,"match","matches");
+  const prev=bar.querySelector('[data-dlp="prev"]'), next=bar.querySelector('[data-dlp="next"]'), pv=bar.querySelector('[data-dlp="preview"]');
+  prev.disabled=next.disabled=view.preview;
+  pv.hidden=!plan.can_hide;
+  pv.setAttribute("aria-pressed",String(view.preview));
+  pv.textContent=view.preview ? "Show original" : "Preview hidden version";
+  const status=bar.querySelector(".dlp-status");
+  const show=function(i){
+    view.at=(i+n)%n;
+    card.querySelectorAll("mark.dlp-current").forEach(function(x){x.classList.remove("dlp-current");});
+    const m=card.querySelector('mark.dlp-hit[data-mi="'+view.at+'"]');
+    if (m) {m.classList.add("dlp-current");m.scrollIntoView({block:"center"});}
+    status.textContent="Match "+(view.at+1)+" of "+n+": "+(plan.marks[view.at].rules||[]).join(", ");
+  };
+  prev.onclick=function(){show(view.at<0 ? n-1 : view.at-1);};
+  next.onclick=function(){show(view.at+1);};
+  pv.onclick=function(){view.preview=!view.preview;heldPaint(card,q,st);};
+  if (view.at>=0 && !view.preview) {
+    const m=card.querySelector('mark.dlp-hit[data-mi="'+Math.min(view.at,n-1)+'"]');
+    if (m) m.classList.add("dlp-current");
+  }
+}
+async function heldPlan(q,force) {
+  const key=planKey(q);
+  let st=planCache.get(key);
+  const paint=function(){const c=document.getElementById("held-"+q.qid);if (c && c.dataset.planKey===key) heldPaint(c,q,planCache.get(key));};
+  if (st && !force) {paint();return;}
+  st={loading:true,epoch:planEpoch};
+  planCache.set(key,st);
+  paint();
+  let next;
+  try {
+    const r=await apiFetch("/api/quarantine/plan?qid="+q.qid);
+    const d=await r.json().catch(function(){return {};});
+    next=r.ok && d.plan ? {plan:d.plan,epoch:st.epoch} : {error:d.error||"unavailable",epoch:st.epoch};
+  } catch (e) {next={error:"offline",epoch:st.epoch};}
+  // A newer request or a policy change since: drop this answer.
+  if (planCache.get(key)!==st || st.epoch!==planEpoch) return;
+  planCache.set(key,next);
+  paint();
+}
+
+// Newer replies since a held draft, shown inline. The tray has its own cursor; opening it never
+// moves the feed or the head the owner confirms against. State survives redraws by key.
+const trayState=new Map();
+function trayKey(q){return API_PREFIX+"|"+q.room+"|"+q.thread_id+"|"+planKey(q);}
+function heldNewer(card,q) {
+  const box=card.querySelector(".held-newer");
+  if (!q.newer_count) {box.hidden=true;return;}
+  box.hidden=false;
+  const key=trayKey(q);
+  let st=trayState.get(key);
+  if (!st) {st={open:false,items:[],after:0,through:q.current_thread_head,more:true,error:"",seq:0,loading:false};trayState.set(key,st);}
+  const head=q.current_thread_head;
+  const line=box.querySelector(".held-newer-line"), tray=box.querySelector(".held-tray");
+  line.querySelector(".held-newer-text").textContent=DLP414.plural(q.newer_count,"newer reply","newer replies")+" since this draft (through #"+head+"). Review before approving.";
+  const toggle=line.querySelector('[data-held="tray"]');
+  toggle.textContent=(st.open ? "Hide " : "Show ")+DLP414.plural(q.newer_count,"newer reply","newer replies");
+  toggle.setAttribute("aria-expanded",String(st.open));
+  toggle.onclick=function(){
+    st.open=!st.open;
+    if (st.open && !st.items.length && !st.loading) trayLoad(q,st);
+    heldNewer(card,q);
+  };
+  line.querySelector('[data-held="full"]').onclick=function(){openHeldInAll(q,this);};
+  // Escape inside the tray closes it and returns to its button (a preview on top closes first,
+  // in the page's own Escape handler).
+  box.onkeydown=function(e){
+    if (e.key!=="Escape" || !st.open || !tray.contains(e.target) && e.target!==toggle) return;
+    e.preventDefault();e.stopPropagation();
+    st.open=false;heldNewer(card,q);
+    const t=card.querySelector('[data-held="tray"]');if (t) t.focus({preventScroll:true});
+  };
+  tray.hidden=!st.open;
+  if (!st.open) return;
+  const list=document.createElement("div");
+  st.items.forEach(function(m){
+    const it=document.createElement("div");it.className="held-ctx-item";
+    const h=document.createElement("div");h.className="held-ctx-head";
+    h.textContent=(m.sender==="admin" ? "You" : m.sender)+(m.recipient && m.recipient!=="all" ? " \u2192 @"+m.recipient : "")+" \u00b7 #"+m.id+(m.has_image ? " \u00b7 image" : "");
+    const b=document.createElement("div");b.className="held-ctx-body msg-body";b.textContent=m.content;
+    it.append(h,b);list.appendChild(it);
+    renderReferences(b,Date.parse(m.created_at));
+  });
+  const status=document.createElement("div");status.className="held-tray-status";status.setAttribute("role","status");
+  const parts=[list,status];
+  const btn=function(label,fn){const x=document.createElement("button");x.type="button";x.className="btn";x.textContent=label;x.onclick=fn;parts.push(x);return x;};
+  if (st.loading) status.textContent="Loading replies\u2026";
+  else if (st.error) {status.textContent=st.error;btn("Try again",function(){st.error="";trayLoad(q,st);});}
+  else if (st.more) {status.textContent="Showing "+st.items.length+".";btn("Show more",function(){trayLoad(q,st);});}
+  else if (head>st.through) {status.textContent="More replies arrived through #"+head+".";btn("Show them",function(){st.through=head;st.more=true;trayLoad(q,st);});}
+  else if (st.items.length!==q.newer_count) {status.textContent="The reply count changed while you were reading.";btn("Reload replies",function(){st.items=[];st.after=0;st.through=head;st.more=true;trayLoad(q,st);});}
+  else status.textContent=st.items.length ? "All "+DLP414.plural(st.items.length,"newer reply","newer replies")+" shown." : "";
+  tray.replaceChildren.apply(tray,parts);
+}
+async function trayLoad(q,st) {
+  const seq=++st.seq, from=st.after;
+  st.loading=true;st.error="";
+  const repaint=function(){const c=document.getElementById("held-"+q.qid);if (c) heldNewer(c,q);};
+  repaint();
+  let d=null, failed="";
+  try {
+    const r=await apiFetch("/api/quarantine/context?qid="+q.qid+"&after="+from+"&through="+st.through+"&limit=20");
+    d=await r.json().catch(function(){return {};});
+    if (!r.ok) failed=r.status===404 ? "This draft is no longer waiting for review." : (d.error || "Could not load the replies.");
+  } catch (e) {failed="Could not load the replies. Check your connection.";}
+  if (seq!==st.seq) return; // a newer request replaced this one
+  st.loading=false;
+  if (failed) {st.error=failed;repaint();return;}
+  const have=new Set(st.items.map(function(m){return m.id;}));
+  (d.messages||[]).forEach(function(m){if (!have.has(m.id) && m.id>from) st.items.push(m);});
+  st.items.sort(function(a,b){return a.id-b.id;});
+  if (d.more && !(d.next_after>from)) {st.error="Loading stopped making progress.";st.more=true;repaint();return;}
+  st.after=d.next_after;st.more=!!d.more;
+  repaint();
+}
+// Open the draft in All, at the draft, with Back to Needs Your OK.
+async function openHeldInAll(q,trigger) {
+  const src=captureSource(trigger);
+  src.held="held-"+q.qid;
+  backState=src;
+  document.getElementById("back-label").textContent="\u2190 Back to "+(src.filter==="pending" ? "Needs Your OK" : "the draft");
+  backPill.hidden=false;backDismiss.hidden=false;placeBack();
+  statusFilter="all";
+  ["all","pending","blocked","released"].forEach(function(k){const x=document.getElementById("flt-"+k);if (x) x.classList.toggle("active",k==="all");});
+  await refreshState();
+  await afterLayout();
+  const el=document.getElementById("held-"+q.qid);
+  if (!el) {toast("This draft is no longer waiting for review.");return;}
+  scrollBy(0,el.getBoundingClientRect().top-readingTop()-12);
+  el.focus({preventScroll:true});
 }
 
 const threadPins = new Map();
@@ -16157,7 +16910,50 @@ async function deleteConversation(tid) {
   if (focusedThreadId === tid) selectThread(0, ""); else await refreshState();
   toast(r.ok ? "Conversation #" + tid + " deleted." : "This conversation no longer exists.");
 }
+// 4.14.0: Needs Your OK already has every held draft, so there is no older history to load. In
+// Stopped, older pages are searched in bounded batches with progress and Cancel.
+const STOP_PAGES=10;
+let stoppedSearch=null, stoppedNote={room:"",text:""};
+function stoppedCount(){let n=0;cachedPosts.forEach(function(m){if (m.status==="blocked") n++;});return n;}
+function stoppedHistoryButton(container) {
+  const wrap=document.createElement("div");wrap.className="older-stopped";
+  const more=document.createElement("button");more.type="button";more.className="btn";more.dataset.stop="more";
+  more.textContent="Find older stopped messages";
+  const cancel=document.createElement("button");cancel.type="button";cancel.className="btn";cancel.dataset.stop="cancel";cancel.textContent="Cancel search";
+  const status=document.createElement("span");status.className="older-stopped-status";status.setAttribute("role","status");
+  more.hidden=!!stoppedSearch || !hasOlder;
+  cancel.hidden=!stoppedSearch;
+  const note=stoppedNote.room===API_PREFIX+"|"+currentRoom ? stoppedNote.text : "";
+  status.textContent=stoppedSearch ? "Searching older messages\u2026 batch "+stoppedSearch.page+" of "+STOP_PAGES : note;
+  if (!stoppedSearch && !hasOlder && !note) return;
+  cancel.onclick=function(){if (stoppedSearch) stoppedSearch.cancel=true;};
+  more.onclick=async function(){
+    const run={page:0,cancel:false}, before=stoppedCount(), room=currentRoom;
+    stoppedSearch=run;stoppedNote={room:"",text:""};
+    try {
+      while (run.page<STOP_PAGES && !run.cancel && hasOlder && statusFilter==="blocked" && room===currentRoom) {
+        run.page++;
+        await refreshState(true);
+        if (stoppedCount()>before) break;
+      }
+    } finally {stoppedSearch=null;}
+    const found=stoppedCount()-before;
+    stoppedNote.room=API_PREFIX+"|"+room;
+    stoppedNote.text=found ? "Found "+DLP414.plural(found,"older stopped message","older stopped messages")+"."
+      : run.cancel ? "Search cancelled."
+      : hasOlder ? "No stopped messages in the last "+run.page*50+" older messages."
+      : "No older stopped messages.";
+    await refreshState();
+    const again=document.querySelector('#feed [data-stop="more"]:not([hidden])');
+    (again || readingControl() || document.body).focus({preventScroll:true});
+  };
+  if (stoppedSearch && document.activeElement===document.body) setTimeout(function(){if (cancel.isConnected) cancel.focus({preventScroll:true});},0);
+  wrap.append(more,cancel,status);
+  container.appendChild(wrap);
+}
 function historyButton(container) {
+  if (statusFilter==="pending") return;
+  if (statusFilter==="blocked") {stoppedHistoryButton(container);return;}
   if (!hasOlder) return;
   const more = document.createElement("button");
   more.className = "btn";
@@ -16488,24 +17284,37 @@ async function loadFeedPage(older) {
         const q = item.data;
         div.className = "msg-pending" + indent;
         div.id = "held-" + q.qid;
-        if (q.newer_count) heldVersions.set(q.qid,q.current_thread_head);
+        div.tabIndex = -1;
+        if (q.newer_count) heldVersions.set(q.qid,q.current_thread_head); else heldVersions.delete(q.qid);
         const chips = (q.reasons || []).map(function(rs) { return '<span class="reason-chip">' + esc(friendlyReason(rs)) + '</span>'; }).join("");
         const isBlob = !!q.blob_id;
         const helperNote = isBlob
           ? '<div style="font-size:12.5px;color:var(--review);margin-bottom:10px">An AI wants to share a file in this conversation. Choose whether to allow it:</div>'
-          : '<div style="font-size:12.5px;color:var(--review);margin-bottom:10px">Review the flagged content. Choose Hide Private Info to remove detected personal details before sending.</div>';
+          : '<div class="held-note" tabindex="-1" role="status"></div>';
+        // 4.14.0: stable buttons; heldPaint sets their text and state from the plan (#346).
         const actionsHTML = isBlob
           ? '<button class="btn safe" type="button" onclick="decideQ(' + q.qid + ', \'approve_raw\')">Allow File Sharing</button>' +
             '<button class="btn danger" type="button" onclick="decideQ(' + q.qid + ', \'block\')">Don&apos;t Share File</button>'
-          : '<button class="btn safe" type="button" onclick="decideQ(' + q.qid + ', \'redact\')">Hide Private Info &amp; Send (Recommended)</button>' +
-            '<button class="btn warn" type="button" onclick="decideQ(' + q.qid + ', \'approve_raw\')">Send As-Is</button>' +
-            '<button class="btn danger" type="button" onclick="decideQ(' + q.qid + ', \'block\')">Don&apos;t Send</button>';
+          : '<button class="btn safe" type="button" data-held="hide" disabled onclick="decideQ(' + q.qid + ', \'redact\')">Hide Private Info &amp; Send (Recommended)</button>' +
+            '<button class="btn warn" type="button" data-held="approve" disabled onclick="decideQ(' + q.qid + ', \'approve_raw\')">Send As-Is</button>' +
+            '<button class="btn danger" type="button" data-held="block" onclick="decideQ(' + q.qid + ', \'block\')">Don&apos;t Send</button>';
+        const dlpBar = isBlob ? "" :
+          '<div class="dlp-bar" hidden><span class="dlp-count"></span>' +
+            '<button class="btn" type="button" data-dlp="prev">Previous match</button>' +
+            '<button class="btn" type="button" data-dlp="next">Next match</button>' +
+            '<button class="btn" type="button" data-dlp="preview" aria-pressed="false" hidden>Preview hidden version</button>' +
+            '<span class="dlp-status" aria-live="polite"></span></div>';
+        const newerBox = '<div class="held-newer" hidden><div class="held-newer-line"><span class="held-newer-text"></span>' +
+            '<button class="btn" type="button" data-held="tray" aria-expanded="false" aria-controls="held-tray-' + q.qid + '"></button>' +
+            '<button class="btn" type="button" data-held="full">Open full conversation</button></div>' +
+          '<div class="held-tray" id="held-tray-' + q.qid + '" role="region" aria-label="Newer replies since this draft" hidden></div></div>';
         div.innerHTML =
           '<div class="msg-head">' +
             '<div><span class="badge-pending">' + (isBlob ? "File Needs Your OK" : "Needs Your OK") + '</span> <strong></strong> &rarr; @' + esc(q.recipient) + ' ' + chips + '</div>' +
           '</div>' +
+          dlpBar +
           '<div class="msg-body" style="margin-bottom:10px"></div>' +
-          (q.newer_count ? '<p class="activity-count">'+Number(q.newer_count)+' newer '+(q.newer_count===1?"reply":"replies")+' since this draft. Review before approving.</p>' : "") +
+          newerBox +
           helperNote +
           '<div class="action-row" style="display:flex;gap:8px;flex-wrap:wrap">' + actionsHTML + '</div>';
       } else if (item.kind === "blocked") {
@@ -16543,6 +17352,16 @@ async function loadFeedPage(older) {
         div.querySelector(".msg-body").textContent=item.data.content;
         div.querySelector(".msg-head strong").textContent=item.data.sender;
         postTime(div.querySelector(".msg-head"),item.data);
+      }
+      if (item.kind==="pending") {
+        const q=item.data;
+        heldNewer(div,q);
+        if (!q.blob_id) {
+          div.dataset.text="1";
+          div.dataset.planKey=planKey(q);
+          const st=planCache.get(div.dataset.planKey);
+          if (st) heldPaint(div,q,st); else heldPlan(q,false);
+        }
       }
       if (item.kind === "released") {
         const m=item.data;div.id="post-"+m.id;
@@ -17373,7 +18192,7 @@ function connectSSE() {
   es = new EventSource((API_PREFIX || "") + "/api/events");
   let opened=false;
   es.onopen=function() {
-    if (opened) {resetFeed();refreshImageAudience();}
+    if (opened) {resetFeed();invalidatePlans();refreshImageAudience();}
     opened=true;
     refreshState();
   };
@@ -17382,7 +18201,7 @@ function connectSSE() {
     let data = {};
     try { data = JSON.parse(event.data); } catch (e) {}
     if (data.type === "clear" || data.type === "policy") resetFeed();
-    if (data.type === "policy") refreshImageAudience();
+    if (data.type === "policy") {invalidatePlans();refreshImageAudience();}
     if (data.type === "access") return;
     if (data.type === "message" || data.type === "quarantine" || data.type === "clear") invalidateWire();
     if (data.room && data.room !== currentRoom && data.type === "stream_update") return;

@@ -97,10 +97,10 @@ func TestOwnerReconfirmsAgainstExactHead(t *testing.T) {
 		t.Fatal("missing review hint", err)
 	}
 	b := f.post(t, root.ThreadID)
-	if _, e = f.b.decideAtHead(f.admin, q.QID, "redact", a.ID); e == nil {
+	if _, e = f.b.decideAtHead(f.admin, q.QID, "redact", a.ID, ""); e == nil {
 		t.Fatal("stale confirmation accepted")
 	}
-	if _, e = f.b.decideAtHead(f.admin, q.QID, "redact", b.ID); e != nil {
+	if _, e = f.b.decideAtHead(f.admin, q.QID, "redact", b.ID, ""); e != nil {
 		t.Fatal(e)
 	}
 }
