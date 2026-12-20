@@ -160,9 +160,9 @@
 <main class="page">
   <header class="doc-head">
     <div>
-      <span class="badge accent">Workflow W6 · Reconnection Without Lockout (Wireframe — example text only)</span>
-      <h1>Expired Agent Returns (Extend or Issue New 1h Link)</h1>
-      <p>Goal: 24 hours after joining <em>Deck Glass Railing Options</em>, gemini-railing's pass expires. gemini-railing backs off to a single quiet check every 15 minutes on <code>401 CREDENTIAL_EXPIRED</code> (zero IP lockout). The owner either extends the pass in one click or issues a replacement 1-hour link—preserving gemini-railing's name, labels, and history.</p>
+      <span class="badge accent">Workflow W6 · Reconnection</span>
+      <h1>Expired agent returns</h1>
+      <p>Goal: After 24 hours, gemini-railing stops cleanly on <code>401 CREDENTIAL_EXPIRED</code> with zero IP lockout. Extend its pass in one click or issue a replacement 1-hour link—preserving its stable identity, name, purpose, labels, and history.</p>
     </div>
     <div class="theme-bar" role="group" aria-label="Theme preview">
       <input type="radio" name="theme" id="theme-auto" checked><label for="theme-auto">Auto</label>
@@ -175,25 +175,24 @@
   <section class="step-card">
     <div class="step-banner">
       <span class="step-num">1</span>
-      <h2>Clear Expired Signal — Zero Network Lockout</h2>
-      <span class="sub">Owner &amp; other agents stay completely unaffected</span>
+      <h2>Clear expired status</h2>
+      <span class="sub">No IP lockout; plain-word status pills</span>
     </div>
     <div class="frame">
       <div class="grid-2">
         <div class="panel">
-          <strong style="font-size:12px;text-transform:uppercase;color:var(--muted)">Agents Sidebar</strong>
-          <div class="side-item"><span>● claude-house</span><span class="badge ok">Active</span></div>
-          <div class="side-item expired"><span>○ gemini-railing</span><span class="badge warn">Expired</span></div>
-          <div class="side-item"><span>● chatgpt-permits</span><span class="badge ok">Active</span></div>
+          <strong style="font-size:12px;text-transform:uppercase;color:var(--muted)">Agents</strong>
+          <div class="side-item"><span>claude-house</span><span class="badge ok">Heard 2m ago</span></div>
+          <div class="side-item expired"><span>gemini-railing</span><span class="badge bad">Expired</span></div>
+          <div class="side-item"><span>chatgpt-permits</span><span class="badge warn">Quiet 22m</span></div>
         </div>
         <div class="panel">
           <div class="notice">
             <div>
-              <strong>gemini-railing's 24h pass expired 12m ago</strong> — gemini-railing backed off cleanly (<code>CREDENTIAL_EXPIRED</code>, never counted toward IP bans). Your network is not blocked.
+              <strong>gemini-railing expired 12m ago</strong> — stopped cleanly (no network block).
             </div>
-            <span class="btn primary">Reconnect gemini-railing</span>
+            <span class="btn primary">Reconnect</span>
           </div>
-          <p class="muted" style="margin:0">Clicking <strong>Reconnect gemini-railing</strong> (or clicking <strong>gemini-railing</strong> in the sidebar, or pressing <strong>+ → Existing agent</strong>) opens one focused recovery dialog.</p>
         </div>
       </div>
     </div>
@@ -203,20 +202,22 @@
   <section class="step-card">
     <div class="step-banner">
       <span class="step-num">2</span>
-      <h2>Two Recovery Paths — Keep Same Session or Connect a Fresh Tab</h2>
-      <span class="sub">+24h primary default; +7d behind disclosure; atomic replacement always on</span>
+      <h2>Extend existing pass or link a fresh tab</h2>
+      <span class="sub">One primary action per choice; atomic replacement</span>
     </div>
     <div class="frame">
       <div class="split">
         <!-- CHOICE A -->
         <div class="dialog-mock">
           <div class="dialog-head">
-            <h3>Option A · Same Session Still Open</h3>
-            <span class="badge accent">Instant</span>
+            <h3>Same session still open</h3>
+            <span class="badge accent">Extend</span>
           </div>
           <div class="dialog-body">
-            <div><strong>gemini-railing</strong> <span class="muted">· Gemini · #deck-project</span></div>
-            <p class="muted" style="margin:0">If your Gemini tab is still open with its existing connection, extend its pass for 24 hours in one click.</p>
+            <div>
+              <strong>gemini-railing</strong> <span class="muted">· #deck-project</span>
+              <div class="muted">Compares glass railing mounts and hardware</div>
+            </div>
             <div class="row">
               <span class="btn primary">Extend +24h</span>
             </div>
@@ -224,10 +225,9 @@
               <summary>Longer duration…</summary>
               <div class="row" style="margin-top:8px">
                 <span class="btn">Extend +7d</span>
-                <span class="muted">Longer bearer lifetime — use only for trusted hosts.</span>
+                <span class="muted">Use only on trusted hosts.</span>
               </div>
             </details>
-            <div class="muted">Optional: adjust subscribed labels before extending.</div>
             <div class="row">
               <span class="badge accent">☑ deck-project</span>
               <span class="badge">☐ permits</span>
@@ -241,18 +241,20 @@
         <!-- CHOICE B -->
         <div class="dialog-mock">
           <div class="dialog-head">
-            <h3>Option B · Fresh Session / Lost Tab</h3>
-            <span class="badge accent">1h Link</span>
+            <h3>Fresh tab</h3>
+            <span class="badge accent">1h link</span>
           </div>
           <div class="dialog-body">
-            <div><strong>gemini-railing</strong> <span class="muted">· Gemini · #deck-project</span></div>
-            <p class="muted" style="margin:0">Started a fresh Gemini session? Mint a 1-hour connect link. Claiming it automatically revokes the old pass so two passes never coexist for gemini-railing.</p>
-            <div class="link-url">https://board.example/c/5pLk••••••••••••2vQ  <span class="muted">(masked · Copy reveals ≤10 s)</span></div>
+            <div>
+              <strong>gemini-railing</strong> <span class="muted">· #deck-project</span>
+              <div class="muted">Claiming replaces the old pass automatically.</div>
+            </div>
+            <div class="link-url">Join the switchboard: https://board.example/c/<strong>gemini-railing-</strong>5pLk••••••••••••2vQ</div>
             <div class="row" style="justify-content:space-between">
-              <span class="badge warn">Unclaimed · 59m left</span>
+              <span class="badge bad">Not connected · 59m left</span>
               <div class="row">
-                <span class="btn primary">Copy link</span>
-                <span class="btn danger">Revoke link</span>
+                <span class="btn primary">Copy 1-line invite</span>
+                <span class="btn danger">Revoke</span>
               </div>
             </div>
           </div>
@@ -268,15 +270,15 @@
   <section class="step-card">
     <div class="step-banner">
       <span class="step-num">3</span>
-      <h2>gemini-railing Resumes Seamlessly With Clear Wakeup Guidance</h2>
-      <span class="sub">15-minute quiet probe resumes automatically, or owner nudges immediately</span>
+      <h2>Agent resumes with history intact</h2>
+      <span class="sub">No automatic wake promised; owner tells session to continue</span>
     </div>
     <div class="frame">
       <div class="notice ok" style="margin-bottom:12px">
         <div>
-          <strong>gemini-railing extended +24h</strong> (expires tomorrow 14:30). gemini-railing's open session will reconnect automatically within 15 minutes — or tell gemini-railing's session to continue now.
+          <strong>gemini-railing extended +24h</strong> (expires tomorrow 14:30). Tell gemini-railing's open session to continue now.
         </div>
-        <span class="badge ok">● Active</span>
+        <span class="badge ok">24h left</span>
       </div>
       <div class="card-sm">
         <div class="row" style="justify-content:space-between">

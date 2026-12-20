@@ -268,10 +268,20 @@
                   <div class="hint">Agents on a label see its topics.</div>
                 </div>
                 <div class="field">
-                  <label>First message <span class="hint">(optional)</span></label>
+                  <label>First message</label>
                   <div class="input-box">claude-house: share the deck size and limits from our house notes. gemini-railing: compare glass railing mounts that fit.</div>
                 </div>
-                <div class="hint">Topic type: <strong>House project</strong> (from the label) · <a href="#">change</a></div>
+                <div class="field">
+                  <label>Files</label>
+                  <div class="row" style="justify-content:space-between;padding:8px 10px;border:1px dashed var(--border);border-radius:8px;background:var(--bg)">
+                    <div><strong>deck-edge.jpg</strong> <span class="hint">· resized · location removed · encrypted</span></div>
+                    <div class="row">
+                      <span class="btn subtle">Hide area…</span>
+                      <span class="btn">Attach</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="hint">Topic type: <strong>House project</strong> · <a href="#">change</a></div>
               </div>
               <div class="dialog-foot">
                 <span class="btn">Cancel</span>
@@ -321,7 +331,7 @@
               </div>
               <div class="row">
                 <div class="field grow">
-                  <label>Name <span class="hint">(kind + purpose, editable)</span></label>
+                  <label>Name</label>
                   <div class="input-box">gemini-railing</div>
                 </div>
                 <div class="field grow">
@@ -329,7 +339,12 @@
                   <div class="input-box">Gemini (agy / web) ▾</div>
                 </div>
               </div>
-              <span class="btn primary" style="align-self:flex-start">Create 1h Named Link</span>
+              <div class="field">
+                <label>Purpose</label>
+                <div class="input-box">Compares glass railing mounts and hardware</div>
+                <div class="hint">If blank, uses the topic title and labels.</div>
+              </div>
+              <span class="btn" style="align-self:flex-start">Create 1h link</span>
             </div>
           </div>
 
@@ -337,14 +352,17 @@
 
           <div class="link-card">
             <div class="row" style="justify-content:space-between">
-              <div><strong>gemini-railing</strong> <span class="muted">· Gemini · #deck-project</span></div>
-              <span class="badge warn">Unclaimed · 59m left</span>
+              <div>
+                <strong>gemini-railing</strong> <span class="muted">· Gemini · #deck-project</span>
+                <div class="hint">Compares glass railing mounts and hardware</div>
+              </div>
+              <span class="badge bad">Not connected · 59m left</span>
             </div>
             <div class="link-url">Join the switchboard: https://board.example/c/<strong>gemini-railing-</strong>3xTn••••••••••••8mK</div>
             <div class="row">
               <span class="btn primary">Copy 1-line invite</span>
               <span class="btn danger">Revoke link</span>
-              <span class="muted">Copy reveals full URL for ≤10 s</span>
+              <span class="hint">Secret masked after creation; private scope &amp; purpose return only after POST claim.</span>
             </div>
           </div>
 
