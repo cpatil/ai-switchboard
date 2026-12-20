@@ -197,6 +197,11 @@ func TestSearch415VisibilityAndParity(t *testing.T) {
 	if r := mcp("board_search", `{"q":"alpha","limit":2}`); !strings.Contains(r, "[names: @chatgpt, @gemini]") || !strings.Contains(r, "SEARCH MORE cursor=") || strings.Contains(r, "alpha secret") {
 		t.Fatalf("board_search: %s", r)
 	}
+	for _, bad := range []string{`"abc"`, `-1`, `2.5`, `true`} {
+		if r := mcp("board_search", `{"q":"alpha","thread_id":`+bad+`}`); !strings.Contains(r, "INVALID_SEARCH: thread_id") {
+			t.Fatalf("board_search thread_id %s: %s", bad, r)
+		}
+	}
 	if r := mcp("board_search", `{"q":"`+strings.Repeat("x", 201)+`"}`); !strings.Contains(r, "INVALID_SEARCH") || strings.Contains(r, "xxxx") {
 		t.Fatalf("board_search long q: %s", r)
 	}
@@ -333,6 +338,28 @@ func TestSearch415Budget(t *testing.T) {
 	})
 	caps415(t, 5000, 2<<20, time.Hour)
 	run("limit", searchArgs{Room: "general", Q: "needle", Limit: 1}, func(p searchPage) {})
+	// Every body read counts; a skipped sender is never read, even for the progress label (#457.1).
+	caps415(t, 5000, 2<<20, time.Hour)
+	all, err := b.Search(context.Background(), f.agent, searchArgs{Room: "general", From: "nobody", Limit: 100})
+	if err != nil || all.BytesRead != 0 || all.Through == "" || !all.Done || len(all.Messages) != 0 {
+		t.Fatalf("all skipped: %v %+v", err, all)
+	}
+	var sizes []int
+	_ = b.withLock(false, func() error {
+		ix, _ := b.indexUnlocked()
+		for i := len(ix.meta) - 1; i >= 0; i-- {
+			if ix.meta[i].Sender == "admin" {
+				sizes = append(sizes, ix.pos[i].n)
+			}
+		}
+		return nil
+	})
+	caps415(t, 5000, sizes[0]+sizes[1]+sizes[2], time.Hour)
+	mixed, err := b.Search(context.Background(), f.agent, searchArgs{Room: "general", From: "admin", Limit: 100})
+	if err != nil || mixed.BytesRead != sizes[0]+sizes[1]+sizes[2] || mixed.Stopped != "bytes" || mixed.Through == "" {
+		t.Fatalf("mixed page read %d, want %d: %v %+v", mixed.BytesRead, sizes[0]+sizes[1]+sizes[2], err, mixed.Stopped)
+	}
+	caps415(t, 5000, 2<<20, time.Hour)
 	// A From filter skips other senders without reading them.
 	p, err := b.Search(context.Background(), f.agent, searchArgs{Room: "general", From: "gemini", Q: "needle", Limit: 100})
 	if err != nil || p.BytesRead == 0 || p.Scanned != 260 {
@@ -404,7 +431,7 @@ func TestSearch415Memory(t *testing.T) {
 		if i%citeEvery == 0 && i > 0 {
 			var sb strings.Builder
 			for j := 1; j <= 200; j++ {
-				fmt.Fprintf(&sb, " #%d @gemini", 1+(i*j)%i)
+				fmt.Fprintf(&sb, " #%d @gemini", 1+(i*7+j*13)%i)
 			}
 			text = sb.String()
 		}

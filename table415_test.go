@@ -163,6 +163,11 @@ func TestTable415PageShape(t *testing.T) {
 		"if (r.kind!==\"held\" && !cachedPosts.has(r.id)) {",
 		// #453: the thread chip ends a search; no Load older under results; a sign-in pause gets the gate.
 		"chip.onclick=function(){endSearch();",
+		// #457: a sort invalidates the page in flight; drafts stay local; 200-character limit.
+		"searchSeq++;st.search.seq=-1;",
+		`st.tid!=="0" && statusFilter!=="pending"`,
+		"q.maxLength=200;",
+		"if (status===400) s.done=true;",
 		"if (!srch) historyButton(fWrap);",
 		`if (status===429 && d && d.code==="AUTH_RATE_LIMITED") {if (live()) showGate(authPausedText(d.retry_after_s || retry));return;}`,
 	} {

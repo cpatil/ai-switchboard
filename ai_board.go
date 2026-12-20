@@ -6034,8 +6034,10 @@ type messageHeader struct {
 	ID, ThreadID              int
 	Room, Status, ThreadTopic string
 	AllowedAgents             []string
-	// 4.15.0: a From filter or a cited author needs no decrypt (#450).
+	// 4.15.0: a From filter or a cited author needs no decrypt (#450), and search reports how far
+	// back it looked without reading a post it skipped (#457.1). Unix seconds; 0 if unparsable.
 	Sender string
+	At     int64
 }
 type messageIndex struct {
 	byWriter   map[string][]int
@@ -6166,7 +6168,7 @@ func (b *Board) indexUnlocked() (*messageIndex, error) {
 		if slices.Contains(m.Flags, "open_question") || slices.Contains(m.Flags, "action_needed") {
 			itemOwner = m.TokenID
 		}
-		ix.add(messageHeader{ResolvesID: m.ResolvesID, ItemOwner: itemOwner, Priority: priority, PriorityWriter: writer, DueAt: m.DueAt, FlagMask: flagBits(m.Flags), PriorityCount: uint8(priorityCount(m.Flags)), Summary: m.Summary, ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents, Sender: m.Sender}, pos)
+		ix.add(messageHeader{ResolvesID: m.ResolvesID, ItemOwner: itemOwner, Priority: priority, PriorityWriter: writer, DueAt: m.DueAt, FlagMask: flagBits(m.Flags), PriorityCount: uint8(priorityCount(m.Flags)), Summary: m.Summary, ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents, Sender: m.Sender, At: unixAt(m.CreatedAt)}, pos)
 		if len(ix.meta)%indexGroup == 0 {
 			b.checkpoint(ix, fi)
 		}
@@ -6472,6 +6474,14 @@ func derivedRecipients(m Message, known func(string) bool, author func(int) (str
 	return out
 }
 
+func unixAt(ts string) int64 {
+	t, err := time.Parse(time.RFC3339, ts)
+	if err != nil {
+		return 0
+	}
+	return t.Unix()
+}
+
 func (ix *messageIndex) slotOf(id int) int {
 	i := sort.Search(len(ix.meta), func(i int) bool { return ix.meta[i].ID >= id })
 	if i < len(ix.meta) && ix.meta[i].ID == id {
@@ -6724,7 +6734,7 @@ func (b *Board) Search(ctx context.Context, cred *AgentCredential, a searchArgs)
 			}
 		}()
 		der := b.newDeriver(ix, pol, cred, a.Room)
-		last, lastRead, through := -1, -1, ""
+		last := -1
 		for i := hi - 1; i >= lo; i-- {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -6760,7 +6770,7 @@ func (b *Board) Search(ctx context.Context, cred *AgentCredential, a searchArgs)
 			}
 			page.BytesRead += ix.pos[s].n
 			page.Scanned++
-			last, lastRead, through = i, i, m.CreatedAt
+			last = i
 			if exact > 0 {
 				if m.ID != exact {
 					continue
@@ -6778,12 +6788,12 @@ func (b *Board) Search(ctx context.Context, cred *AgentCredential, a searchArgs)
 				break
 			}
 		}
-		if last >= 0 && last != lastRead {
-			if m, err := b.readIndexed(ix, pol, slot(last), &f); err == nil {
-				through = m.CreatedAt
+		// From the index, never a read outside the budget; left out when unknown.
+		if last >= 0 {
+			if at := ix.meta[slot(last)].At; at > 0 {
+				page.Through = time.Unix(at, 0).UTC().Format(time.RFC3339)
 			}
 		}
-		page.Through = through
 		if page.Stopped == "" || last < 0 {
 			page.Done = true
 		} else {
@@ -6830,7 +6840,7 @@ func (b *Board) checkpointPath(start int) string {
 }
 func indexDomain(fi os.FileInfo) string {
 	st := fi.Sys().(*syscall.Stat_t)
-	return fmt.Sprintf("offsets-v7-%d-%d", st.Dev, st.Ino)
+	return fmt.Sprintf("offsets-v8-%d-%d", st.Dev, st.Ino)
 }
 func (b *Board) checkpoint(ix *messageIndex, fi os.FileInfo) {
 	n := len(ix.meta)
@@ -9560,6 +9570,17 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 			return toolResult(idVal, text+fmt.Sprintf("NEXT since_id=%d", next), false)
 
 		case "board_search":
+			// A thread_id that is not a whole number is refused, never read as "whole room" (#457.3).
+			if v, ok := p.Arguments["thread_id"]; ok && v != nil {
+				n, isNum := v.(float64)
+				if sv, isStr := v.(string); isStr {
+					parsed, err := strconv.Atoi(strings.TrimSpace(sv))
+					n, isNum = float64(parsed), err == nil
+				}
+				if !isNum || n < 0 || n != float64(int(n)) {
+					return toolResult(idVal, "INVALID_SEARCH: thread_id must be 0 or a thread number", true)
+				}
+			}
 			a := searchArgs{Room: strArg("room", "general"), Q: strArg("q", ""), From: strArg("from", ""), To: strArg("to", ""), ThreadID: intArg("thread_id", 0), Cursor: strArg("cursor", ""), Limit: intArg("limit", 25)}
 			if err := a.normalize(); err != nil {
 				return toolResult(idVal, err.Error(), true)
@@ -18353,13 +18374,19 @@ function visibilityChanged() {
   endSearch();
   try {if (backState && backState.table) clearBack();} catch (e) {}
 }
-function canSearch(st) {return !!(st && (st.q.trim() || st.from || st.to));}
+// Drafts are not searchable on the server: "New thread (needs OK)" and Needs Your OK stay local (#457.3).
+function canSearch(st) {return !!(st && (st.q.trim() || st.from || st.to) && st.tid!=="0" && statusFilter!=="pending");}
 async function runTableSearch(more) {
   const st=tableState;
   if (!st || feedView!=="table") return;
   if (!more) {
     if (!canSearch(st)) return;
     endSearch();
+    if (st.q.trim().length>200) {
+      st.search={scope:tableScope(),args:{},msgs:[],seen:new Set(),cursor:"",done:true,through:"",loading:false,error:"Search text is limited to 200 characters.",seq:0,ctrl:null};
+      redrawTable();
+      return;
+    }
     st.search={scope:tableScope(),args:{room:currentRoom,q:st.q.trim(),from:st.from,to:st.to,thread_id:st.tid ? Number(st.tid) : 0},
       msgs:[],seen:new Set(),cursor:"",done:false,through:"",loading:false,error:"",seq:0,ctrl:null};
   }
@@ -18382,7 +18409,10 @@ async function runTableSearch(more) {
   if (!live()) return;
   s.loading=false;s.ctrl=null;
   if (!d || !d.ok) {
-    s.error=status===429 ? "Search is busy. Try again in a moment." : status===403 || status===404 ? "This search is not available here." : "The search did not finish. Try again.";
+    // A request the server refuses as invalid will not succeed on More either.
+    if (status===400) s.done=true;
+    s.error=status===429 ? "Search is busy. Try again in a moment." : status===403 || status===404 ? "This search is not available here." :
+      status===400 ? "This search cannot run: "+String((d && d.error)||"invalid search").replace(/^INVALID_\w+:\s*/,"") : "The search did not finish. Try again.";
     redrawTable();
     return;
   }
@@ -18404,7 +18434,7 @@ function sortTable(col,flip) {
   else if (st.col===col || flip) {st.dir=st.dir==="asc" ? "desc" : "asc";st.col=col;}
   else {st.col=col;st.dir="asc";}
   // A page of results in flight was asked for in the old order; drop it, keep what came.
-  if (st.search && st.search.loading) {searchSeq++;if (st.search.ctrl) st.search.ctrl.abort();st.search.loading=false;st.search.ctrl=null;}
+  if (st.search && st.search.loading) {searchSeq++;st.search.seq=-1;if (st.search.ctrl) st.search.ctrl.abort();st.search.loading=false;st.search.ctrl=null;}
   redrawTable();
 }
 function toWho(h) {return h==="admin" ? "owner" : h;}
@@ -18444,8 +18474,9 @@ async function backToTable(b) {
   }
   let best=null, gap=Infinity;
   document.querySelectorAll("#feed tr.t415-row").forEach(function(r){const g=Math.abs(Number(r.dataset.ms)-t.ms);if (g<gap) {gap=g;best=r;}});
-  toast(t.search ? "Search results are not kept. Showing the nearest loaded post." : "That post is no longer here. Showing the nearest one.");
   const x=best && best.querySelector('[data-t="expand"]');
+  toast(x ? (t.search ? "Search results are not kept. Showing the nearest loaded post." : "That post is no longer here. Showing the nearest one.") :
+    (t.search ? "Search results are not kept, and no loaded post matches these filters." : "That post is no longer here, and no loaded post matches these filters."));
   if (x) {best.scrollIntoView({block:"center"});x.focus({preventScroll:true});}
   else {const c=document.getElementById("t415-count");if (c) c.focus({preventScroll:true});}
 }
@@ -18477,7 +18508,7 @@ function tableBar() {
   const sel=function(id,label){const s=document.createElement("select");s.id=id;return field(label,s);};
   const from=sel("t415-from","From"), to=sel("t415-to","To"), th=sel("t415-thread","Thread");
   const q=document.createElement("input");
-  q.type="search";q.id="t415-q";q.placeholder="text, thread title or #N";q.autocomplete="off";
+  q.type="search";q.id="t415-q";q.placeholder="text, thread title or #N";q.autocomplete="off";q.maxLength=200;
   q.title="Filters the posts already loaded on this page (text, thread title or post #N). Load older posts to search further back.";
   field("Filter loaded posts",q);
   const srch=tableButton("btn","Search all","search");srch.id="t415-search";srch.hidden=true;bar.appendChild(srch);
