@@ -392,6 +392,8 @@ out.manual=UX412.requests(msgs,{known,now:t0+20*M,done:new Set([key])}).stats.al
 // An answer stamped before its request (a clock error) is not a sample.
 const skew=[m(1,"claude-1","EXPECTED\n- @chatgpt-3 review",10),m(2,"chatgpt-3","AGREE on #1.",4)];
 out.skew=UX412.requests(skew,{known,now:t0+20*M,done:new Set()}).stats.all.n;
+// An open request with no parsable time shows no age (#487 note).
+out.noAge=String(UX412.requests([{id:1,tid:1,sender:"claude-1",content:"EXPECTED\n- @chatgpt-3 review",createdMs:0}],{known,now:t0,done:new Set()}).stats.all.oldestOpenMs);
 console.log(JSON.stringify(out));`
 	cmd := exec.Command(node, "-e", script)
 	cmd.Env = append(os.Environ(), "TZ=America/Los_Angeles")
@@ -421,6 +423,7 @@ console.log(JSON.stringify(out));`
 		"byGemini":   "1,0,,15",
 		"manual":     float64(0),
 		"skew":       float64(0),
+		"noAge":      "null",
 	}
 	for k, w := range want {
 		if fmt.Sprint(got[k]) != fmt.Sprint(w) {

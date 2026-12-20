@@ -165,6 +165,9 @@ func TestTable415PageShape(t *testing.T) {
 		"chip.onclick=function(){endSearch();",
 		// #457: a sort invalidates the page in flight; drafts stay local; 200-character limit.
 		"searchSeq++;st.search.seq=-1;",
+		// #487: a visibility change drops the pulse; edge ticks stay inside the strip.
+		"function visibilityChanged() {\n  endSearch();\n  // Counts drawn for the old access are dropped, so the next draw fetches afresh (#487.1).\n  stopPulse(true);",
+		".p415-bar:last-child .p415-tick {justify-content:flex-end;}",
 		`st.tid!=="0" && statusFilter!=="pending"`,
 		"q.maxLength=200;",
 		"if (status===400) s.done=true;",

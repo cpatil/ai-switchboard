@@ -13584,7 +13584,9 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .p415-bar:hover {background:var(--surface-2);}
   .p415-bar:focus-visible {outline:2px solid var(--accent);outline-offset:1px;}
   .p415-bar[aria-pressed="true"] {background:var(--surface-2);box-shadow:inset 0 -2px 0 var(--accent);}
-  .p415-tick {font-size:11px;line-height:16px;color:var(--muted);text-align:center;white-space:nowrap;overflow:visible;}
+  .p415-tick {display:flex;justify-content:center;font-size:11px;line-height:16px;color:var(--muted);white-space:nowrap;overflow:visible;}
+  .p415-bar:first-child .p415-tick {justify-content:flex-start;}
+  .p415-bar:last-child .p415-tick {justify-content:flex-end;}
   .p415-sent {fill:var(--tx-info);}
   .p415-stop {fill:var(--tx-bad);}
   .p415-thr {fill:var(--tx-good);}
@@ -14688,7 +14690,7 @@ const UX412=(function(){
       const d=(r.closedAt||0)-(r.created||0);
       into(r).forEach(function(g){g.closed++;if (r.created>0 && r.closedAt>0 && d>=0 && isFinite(d)) g.samples.push(d);});
     });
-    function out(g){return {open:g.open,closed:g.closed,n:g.samples.length,p50Ms:median(g.samples),oldestOpenMs:g.open ? g.oldestMs : null};}
+    function out(g){return {open:g.open,closed:g.closed,n:g.samples.length,p50Ms:median(g.samples),oldestOpenMs:g.oldestMs>0 ? g.oldestMs : null};}
     const per={};
     Object.keys(by).sort().forEach(function(k){per[k]=out(by[k]);});
     return {all:out(all),by:per};
@@ -18822,6 +18824,8 @@ function endSearch() {
 }
 function visibilityChanged() {
   endSearch();
+  // Counts drawn for the old access are dropped, so the next draw fetches afresh (#487.1).
+  stopPulse(true);
   try {if (backState && backState.table) clearBack();} catch (e) {}
 }
 // Drafts are not searchable on the server: "New thread (needs OK)" and Needs Your OK stay local (#457.3).
