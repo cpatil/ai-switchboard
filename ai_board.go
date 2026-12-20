@@ -82,7 +82,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.14.1"
+	boardVersion         = "4.14.2"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -1580,6 +1580,24 @@ func (l *AuthLimiter) Allow(ip string) bool {
 		return true
 	}
 	return false
+}
+
+// RetryAfter is how long the address stays blocked (0 when not blocked).
+func (l *AuthLimiter) RetryAfter(ip string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if d := time.Until(l.banned[ip]); d > 0 {
+		return d
+	}
+	return 0
+}
+
+// writeAuthBlocked answers a blocked address with 429, Retry-After and a reason the dashboard can show.
+func writeAuthBlocked(w http.ResponseWriter, l *AuthLimiter, ip string) {
+	secs := int(l.RetryAfter(ip).Seconds()) + 1
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "code": "AUTH_RATE_LIMITED", "retry_after_s": secs,
+		"error": "sign-in paused for this network after repeated failed sign-ins (often an AI retrying an old pass)"})
 }
 
 func (l *AuthLimiter) RecordFailure(ip string) {
@@ -3422,6 +3440,18 @@ func (b *Board) RedeemSealedProxy(cred *AgentCredential, handle, method, targetU
 	}, nil
 }
 
+// inactiveTokenError means the token matched a real credential that has expired or been
+// revoked. Only someone who once held the pass can present it, so it is not a guessing
+// attempt and does not count toward the per-address sign-in limit (4.15.0).
+type inactiveTokenError string
+
+func (e inactiveTokenError) Error() string { return string(e) }
+
+func isInactiveToken(err error) bool {
+	var e inactiveTokenError
+	return errors.As(err, &e)
+}
+
 func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 	tok := strings.TrimSpace(rawToken)
 	if !strings.HasPrefix(tok, "ab_") {
@@ -3432,7 +3462,7 @@ func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 	}
 	candidate := []byte(hashTokenHex(tok))
 	var matched *AgentCredential
-	wasExpired := false
+	wasExpired, wasRevoked := false, false
 	err := b.withLock(false, func() error {
 		list, err := b.loadAgentsUnlocked()
 		if err != nil {
@@ -3442,6 +3472,7 @@ func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 			c := list[i]
 			if subtle.ConstantTimeCompare([]byte(c.TokenHash), candidate) == 1 {
 				if c.Revoked {
+					wasRevoked = true
 					continue
 				}
 				if isCredentialExpired(c) {
@@ -3460,7 +3491,10 @@ func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 	}
 	if matched == nil {
 		if wasExpired {
-			return nil, errors.New("temporary session pass expired — click '+ Invite AI' on your switchboard for a fresh pass")
+			return nil, inactiveTokenError("temporary session pass expired — click '+ Invite AI' on your switchboard for a fresh pass")
+		}
+		if wasRevoked {
+			return nil, inactiveTokenError("session pass revoked by the board owner")
 		}
 		return nil, errors.New("invalid or revoked session token")
 	}
@@ -9367,10 +9401,6 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 
 	resolveAndAuthenticate := func(w http.ResponseWriter, r *http.Request, urlBoardID, pathToken string, mutating bool) (*Board, *TenantEntry, *AgentCredential, bool, bool) {
 		ip := clientIP(r)
-		if !limiter.Allow(ip) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "IP temporarily auto-banned after repeated failed authentication attempts"})
-			return nil, nil, nil, false, false
-		}
 		tok := strings.TrimSpace(pathToken)
 		viaCookie := false
 		if tok == "" {
@@ -9385,6 +9415,12 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		if viaCookie && strings.HasPrefix(tok, "sess1|") {
 			sessBoardID, sessOwner, valid := hub.verifyBrowserSession(tok)
 			if !valid {
+				// On a blocked address an invalid session gets the same 429 as everything else, so
+				// the sign-in screen explains the pause and a forged cookie learns nothing (#410).
+				if !limiter.Allow(ip) {
+					writeAuthBlocked(w, limiter, ip)
+					return nil, nil, nil, false, false
+				}
 				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "expired session"})
 				return nil, nil, nil, false, false
 			}
@@ -9400,6 +9436,13 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				return nil, nil, nil, false, false
 			}
 			return b, entry, &AgentCredential{ID: "human-" + targetID, BoardID: targetID, Agent: "admin", Role: "admin"}, sessOwner || entry.IsOwner, true
+		}
+
+		// The limiter guards token guessing only. A signed owner session is checked above it,
+		// so an AI retrying an old pass from the same address can't lock the owner out.
+		if !limiter.Allow(ip) {
+			writeAuthBlocked(w, limiter, ip)
+			return nil, nil, nil, false, false
 		}
 
 		// Case 2: Bearer / Path / Cookie `ab_...` cryptographic token
@@ -9420,11 +9463,14 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		}
 		cred, err := b.VerifyToken(tok)
 		if err != nil {
-			if tok != "" {
+			msg := "verified session token required"
+			if isInactiveToken(err) {
+				msg = err.Error()
+			} else if tok != "" {
 				limiter.RecordFailure(ip)
 			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="ai-board-pq"`)
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "verified session token required"})
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": msg})
 			return nil, nil, nil, false, false
 		}
 		b.noteRequest(cred, r)
@@ -9468,7 +9514,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			ip := clientIP(r)
 			if !limiter.Allow(ip) {
-				writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "IP banned for 30 minutes"})
+				writeAuthBlocked(w, limiter, ip)
 				return
 			}
 			var in struct {
@@ -9513,7 +9559,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			ip := clientIP(r)
 			if !limiter.Allow(ip) {
-				writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "IP banned for 30 minutes"})
+				writeAuthBlocked(w, limiter, ip)
 				return
 			}
 			var in struct {
@@ -9541,8 +9587,13 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			cred, err := b.VerifyToken(tok)
 			if err != nil {
-				limiter.RecordFailure(ip)
-				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "invalid or revoked token"})
+				msg := "invalid or revoked token"
+				if isInactiveToken(err) {
+					msg = err.Error()
+				} else {
+					limiter.RecordFailure(ip)
+				}
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": msg})
 				return
 			}
 			if cred.Role == "admin" {
@@ -13375,6 +13426,9 @@ const UX412=(function(){
   }
   // 4.14.1: the one reminder form. "Reminder:" or "Still waiting:" at the start of a line.
   const REMINDER=/^\s*(?:[-*\u2022]\s*)?(?:reminder|still waiting)\s*:/i;
+  // 4.14.2 (#407): only a bare "@handle #N" reminder refreshes an older request; one that adds a
+  // new ask ("after #10 please check …") stays its own request.
+  const LINKED_REMINDER=/^\s*@[A-Za-z0-9](?:[\w.-]*[A-Za-z0-9])?\s+(?:still need your review of\s+)?(?:#|msg:)[1-9]\d*\.?\s*$/i;
   // Statements of plain text (quotes and code removed), split at line ends and sentence ends.
   function statements(text){
     const out=[];
@@ -13460,7 +13514,7 @@ const UX412=(function(){
       // that assignee in this conversation. Anything else is an ordinary line. A labeled message is
       // always its own request.
       const plain=lines.map(function(l){
-        if (flagged || !REMINDER.test(l)) return l;
+        if (flagged || !REMINDER.test(l) || !LINKED_REMINDER.test(l.replace(REMINDER,""))) return l;
         const hs=names(l,author,known), ids=citedIds(l);
         if (hs.length!==1 || ids.length!==1) return l;
         const cand=[];
@@ -15327,7 +15381,7 @@ function initGoogleSignInButton() {
       });
       const d = await r.json();
       if (!r.ok) {
-        document.getElementById("login-err").textContent = d.error || "Sign-in was not approved for that email.";
+        document.getElementById("login-err").textContent = r.status === 429 ? authPausedText(d.retry_after_s) : (d.error || "Sign-in was not approved for that email.");
         return;
       }
       if (d.redirect && window.location.pathname !== d.redirect) {
@@ -15341,8 +15395,38 @@ function initGoogleSignInButton() {
   window.google.accounts.id.renderButton(document.getElementById("google-btn-slot"), { theme: "filled_blue", size: "large", width: 360 });
 }
 
-function showGate() {
+/*AUTH415-BEGIN*/
+function authPausedText(secs) {
+  const mins = Math.max(1, Math.ceil((Number(secs) || 0) / 60));
+  const at = new Date(Date.now() + Math.max(0, Number(secs) || 0) * 1000);
+  const hm = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return "Sign-in is paused for this network for about " + mins + (mins === 1 ? " minute" : " minutes") +
+    " (until " + hm + ") after repeated failed sign-ins. This is often an AI retrying an old pass. " +
+    "Stop or re-invite that AI, then sign in again.";
+}
+function signedOutPill() {
+  const who = document.getElementById("whoami-pill");
+  if (!who) return;
+  who.textContent = "Sign in";
+  who.title = "Sign in";
+  who.setAttribute("role", "button");
+  who.setAttribute("tabindex", "0");
+  who.setAttribute("aria-label", "Sign in");
+  who.onclick = function () { showGate(); };
+  who.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showGate(); } };
+}
+function signedInPill(who) {
+  who.removeAttribute("role");
+  who.removeAttribute("tabindex");
+  who.onclick = null;
+  who.onkeydown = null;
+}
+/*AUTH415-END*/
+function showGate(reason) {
   clearMap();closeMap();
+  signedOutPill();
+  const err = document.getElementById("login-err");
+  if (err) err.textContent = reason || "";
   document.getElementById("auth-gate").classList.add("visible");
   initGoogleSignInButton();
 }
@@ -15365,6 +15449,7 @@ async function submitLogin(e) {
     body: JSON.stringify({token: tok})
   });
   const data = await res.json();
+  if (res.status === 429) { document.getElementById("login-err").textContent = authPausedText(data.retry_after_s); return; }
   if (!res.ok) { document.getElementById("login-err").textContent = "That key didn't match this space. Make sure you autofilled or copied 'password' from your own 1Password card."; return; }
   document.getElementById("token-input").value = "";
   if (data.redirect && window.location.pathname !== data.redirect) {
@@ -16978,7 +17063,7 @@ async function jumpToThread(tid) {
   if (!box) {toast("This conversation is no longer available.");return;}
   const header=document.querySelector("header").getBoundingClientRect();
   window.scrollBy(0,box.getBoundingClientRect().top-header.bottom-12);
-  box.querySelector('[data-act="collapse"]').focus({preventScroll:true});
+  focusThreadBox(tid);
 }
 let revealThread=0;
 // 4.12.0: replies start from the + button, so the old footer reply target stays hidden.
@@ -17220,11 +17305,12 @@ const HIST4141={
     if (scope.held) t+=" \u00b7 "+scope.held+" held (all shown)";
     return t;
   },
-  // What a run added, per conversation, largest first; ids already loaded never count.
-  added:function(beforeIds,after){
+  // What a run added, per conversation, largest first; ids already loaded never count, and
+  // neither does anything at or above the oldest post loaded when the run started (live arrivals).
+  added:function(beforeIds,after,startOldest){
     const by=new Map();
     after.forEach(function(m){
-      if (beforeIds.has(m.id)) return;
+      if (beforeIds.has(m.id) || (startOldest>0 && m.id>=startOldest)) return;
       const tid=m.thread_id||m.id;
       by.set(tid,(by.get(tid)||0)+1);
     });
@@ -17247,6 +17333,8 @@ async function runOlder(pages,btn) {
   if (olderRun) return;
   const run={page:0,pages:pages,cancel:false,room:currentRoom,thread:focusedThreadId,filter:statusFilter,api:API_PREFIX};
   const beforeIds=new Set(cachedPosts.keys());
+  let startOldest=0;
+  cachedPosts.forEach(function(m){if (!startOldest || m.id<startOldest) startOldest=m.id;});
   const same=function(){return olderRunHere(run);};
   olderRun=run;olderNote=null;
   try {
@@ -17260,7 +17348,7 @@ async function runOlder(pages,btn) {
     }
   } finally {olderRun=null;}
   if (!same()) return; // the owner moved on: nothing to report here
-  const add=HIST4141.added(beforeIds,Array.from(cachedPosts.values()));
+  const add=HIST4141.added(beforeIds,Array.from(cachedPosts.values()),startOldest);
   olderNote={key:API_PREFIX+"|"+currentRoom+"|"+focusedThreadId,run:run,add:add,capped:run.page>=pages && pages>1 && hasOlder && !run.cancel};
   await refreshState();
   // Focus goes back to the button only if the owner did not move it meanwhile.
@@ -17269,6 +17357,28 @@ async function runOlder(pages,btn) {
     const again=document.querySelector('#feed [data-older="'+(pages>1 ? "many" : "one")+'"]:not([hidden])') || document.querySelector('#feed .older-status') ;
     if (again) again.focus({preventScroll:true});
   }
+}
+// 4.14.2: Open from the older-history summary unfolds the thread in this view with its history
+// open, so the rows just loaded stay loaded and visible (switching to the thread's own view would
+// reload only its newest page).
+async function openOlderHere(tid) {
+  historyOpen.add(API_PREFIX+"|"+currentRoom+"|"+tid);saveHistoryOpen();
+  collapsedThreads.delete(tid);saveFolds();
+  await refreshState();
+  await jumpToThread(tid);
+  if (loadingFeed) await loadingFeed;
+  // A redraw after the jump may restore focus to the summary; the owner asked for this thread.
+  focusThreadBox(tid);
+}
+// Focus a thread's first usable control: its fold button, else (a thread with drafts awaiting OK
+// cannot fold) its history toggle, else the box itself.
+function focusThreadBox(tid) {
+  const box=document.getElementById("conversation-"+tid);
+  if (!box) return;
+  const el=box.querySelector('[data-act="collapse"]:not(:disabled)') || box.querySelector(".history-toggle:not(:disabled)");
+  if (el) {el.focus({preventScroll:true});return;}
+  if (!box.hasAttribute("tabindex")) box.tabIndex=-1;
+  box.focus({preventScroll:true});
 }
 // A run belongs to the room, conversation and filter it started in, and shows only there.
 function olderRunHere(run) {return !!run && run.room===currentRoom && run.thread===focusedThreadId && run.filter===statusFilter && run.api===API_PREFIX;}
@@ -17303,7 +17413,7 @@ function historyButton(container) {
       status.append(document.createTextNode((i ? ", " : "")+p.n+" to "+convName(p.tid)+(folded ? " (folded)" : "")+" "));
       const open=document.createElement("button");open.type="button";open.className="older-open";open.textContent="Open";
       open.setAttribute("aria-label","Open "+convName(p.tid));
-      open.onclick=function(){selectThread(p.tid,"");};
+      open.onclick=function(){openOlderHere(p.tid);};
       status.appendChild(open);
     });
     if (a.parts.length>6) status.append(document.createTextNode(", and "+(a.parts.length-6)+" more conversations."));
@@ -17348,6 +17458,7 @@ async function loadFeedPage(older) {
     const key = backward ? "before_id" : "since_id";
     const res = await apiFetch("/api/messages?pins=1&room=" + encodeURIComponent(room) + "&thread_id="+feedThread+"&limit=" + size + "&" + key + "=" + cursor);
     if (res.status === 401 || res.status === 403) { showGate(); return; }
+    if (res.status === 429) { showGate(authPausedText(res.headers.get("Retry-After"))); return; }
     if (seq!==feedSeq || room!==currentRoom || feedThread!==focusedThreadId) {reloadFeed=true;return;}
     if (res.status===404 && feedThread) {
       toast("Conversation #"+feedThread+" is unavailable. Choose another conversation.");
@@ -17381,6 +17492,7 @@ async function loadFeedPage(older) {
     API_PREFIX = "/b/" + d.board_id;
   }
   const who = document.getElementById("whoami-pill");
+  signedInPill(who);
   who.textContent = d.bound_email ? d.bound_email.trim().charAt(0).toUpperCase() : "\u2713";
   who.title = d.bound_email ? "Signed in as " + d.bound_email : "Signed in";
   who.setAttribute("aria-label", who.title);
@@ -18627,6 +18739,12 @@ async function boot() {
   renderWizard();
   const who = await fetch((API_PREFIX || "") + "/api/auth/whoami", { credentials: "same-origin" });
   if (who.status === 401 || who.status === 403) { showGate(); return; }
+  if (who.status === 429) {
+    let secs = parseInt(who.headers.get("Retry-After") || "0", 10);
+    try { const j = await who.json(); if (j && j.retry_after_s) secs = j.retry_after_s; } catch (e) {}
+    showGate(authPausedText(secs));
+    return;
+  }
   const wData = await who.json();
   if (wData.google_client_id) GOOGLE_CLIENT_ID = wData.google_client_id;
   if (wData.board_id && window.location.pathname === "/") {
