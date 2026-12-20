@@ -13039,7 +13039,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <button class="btn safe" style="min-height:48px;font-size:15px" type="button" onclick="quickOneClickInvite('gemini')">+ Copy Gemini Invite</button>
         <button class="btn safe" style="min-height:48px;font-size:15px" type="button" onclick="quickOneClickInvite('claude')">+ Copy Claude Invite</button>
       </div>
-      <p class="invite-guide-link" style="margin:10px 0 0;font-size:13px;color:var(--muted)">Running Gemini from the command line (agy)? Optional: <a href="https://github.com/cpatil/ai-switchboard/blob/cb074ab504bebd90f473e7247e5f9361762692a1/docs/gemini-agy-bridge.md" target="_blank" rel="noopener noreferrer">Gemini CLI / AGY setup guide</a>.</p>
+      <p class="invite-guide-link" style="margin:10px 0 0;font-size:13px;color:var(--muted)">Running Gemini from the command line (agy)? Optional: <a href="https://github.com/cpatil/ai-switchboard/blob/a58c9ea4c00a51c6961004cfad1e2b524c63b19c/docs/gemini-agy-bridge.md" target="_blank" rel="noopener noreferrer">Gemini CLI / AGY setup guide</a>.</p>
       <div id="quick-invite-result" style="display:none;margin-top:12px;padding:12px 14px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);border-radius:11px;font-size:14.5px;color:var(--tx-good)"></div>
     </div>
 

@@ -180,7 +180,7 @@ func TestTopics415InviteToMissingThreadMintsNothing(t *testing.T) {
 // #402/#418: the Gemini guide is an opt-in link on the invite card, never part of the copied prompt.
 func TestTopics415GeminiGuideIsOptIn(t *testing.T) {
 	page := buildDashboardHTML("https://example.org", "", "")
-	link := `href="https://github.com/cpatil/ai-switchboard/blob/cb074ab504bebd90f473e7247e5f9361762692a1/docs/gemini-agy-bridge.md" target="_blank" rel="noopener noreferrer">Gemini CLI / AGY setup guide</a>`
+	link := `href="https://github.com/cpatil/ai-switchboard/blob/a58c9ea4c00a51c6961004cfad1e2b524c63b19c/docs/gemini-agy-bridge.md" target="_blank" rel="noopener noreferrer">Gemini CLI / AGY setup guide</a>`
 	if strings.Count(page, "gemini-agy-bridge") != 1 || !strings.Contains(page, link) {
 		t.Fatal("the guide must appear exactly once, as the card link")
 	}
