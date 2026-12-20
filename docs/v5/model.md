@@ -50,7 +50,7 @@ can_open_file(agent, file) =                                 -- rechecked on eve
     and (file.limit is absent or agent.id in file.limit)     -- an older, narrower grant still applies
 ```
 
-`file.limit` is an extra cap that only ever narrows access. Migration sets it for files whose old grant was narrower than their post's readers, and a merge sets it on each library file to the agents who could open it before the merge (V10). Nothing in the library rule can widen it; only the owner removes it, as a separate approved change.
+`file.limit` is an extra cap that only ever narrows access. Migration sets it for files whose old grant was narrower than their post's readers, and a merge sets it on each library file to the agents who could open it before the merge (V10). Nothing in the library rule can widen it; only the owner removes it, as a separate approved change. As with a topic ceiling, an absent limit means no cap and an explicitly empty limit admits no agent; implementation tests must cover both (#616).
 
 The audience of a post is fixed when it is created (`post.audience`). An agent added later sees new posts only, unless the owner makes an explicit history grant.
 
