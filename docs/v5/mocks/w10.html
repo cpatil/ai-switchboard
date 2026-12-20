@@ -23,6 +23,8 @@ button,select,input{font:inherit;color:inherit}
 .bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
 .grow{flex:1}
 .search{height:30px;border:1px solid var(--line);border-radius:6px;padding:0 8px;background:var(--bg);min-width:180px}
+.tw{overflow-x:auto;max-width:100%}.tw:focus-visible{outline:2px solid var(--pri)}
+@media (max-width:520px){#filters{display:grid;grid-template-columns:1fr 1fr;gap:6px}#filters .search{grid-column:1/-1;width:100%}#filters .seg{grid-column:1/-1;flex-wrap:wrap}#filters .seg button{flex:1 1 auto}}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .seg button{height:28px;border:0;background:none;padding:0 10px;cursor:pointer;border-right:1px solid var(--line)}
 .seg button:last-child{border-right:0}
@@ -82,7 +84,7 @@ tr.detail td{background:var(--sel);padding:10px 12px}
   <button class="btn pri" id="invite">+ Invite agent</button>
 </div>
 
-<div class="bar">
+<div class="bar" id="filters">
   <input class="search" id="q" placeholder="Search name, handle, purpose" aria-label="Search agents">
   <div class="seg" role="group" aria-label="Show">
     <button data-f="all" aria-pressed="true">All</button>
@@ -105,7 +107,7 @@ tr.detail td{background:var(--sel);padding:10px 12px}
   <button class="btn sm" id="clearsel">Clear</button>
 </div>
 
-<table aria-label="Agents">
+<div class="tw" tabindex="0" role="region" aria-label="Agents table (scrolls sideways on small screens)"><table aria-label="Agents">
 <thead><tr>
   <th style="width:28px"><input type="checkbox" id="all" aria-label="Select all shown"></th>
   <th data-k="name" aria-sort="none"><button class="sort">Agent</button></th>
@@ -117,7 +119,7 @@ tr.detail td{background:var(--sel);padding:10px 12px}
   <th style="width:32px"></th>
 </tr></thead>
 <tbody id="rows"></tbody>
-</table>
+</table></div>
 <div class="toast" id="toast" role="status"></div>
 </div>
 
@@ -176,7 +178,7 @@ function draw(){
       td.append(b);d.append(td);rows.append(d);
     }
   });
-  const n=sel.size;$("#bulk").classList.toggle("on",n>0);$("#nsel").textContent=n+" selected";
+  const n=sel.size;$("#bulk").classList.toggle("on",n>0);const hid=n-list.filter(a=>sel.has(a.name)).length;$("#nsel").textContent=n+" selected"+(hid?" ("+hid+" hidden by the filter)":"");
   $("#all").checked=list.length>0&&list.every(a=>sel.has(a.name));
   const act=A.filter(a=>a.state==="active"||a.state==="needs").length,nd=A.filter(a=>a.state==="needs").length;
   $("#summary").textContent=act+" active · "+nd+" need you · "+A.filter(ended).length+" ended";

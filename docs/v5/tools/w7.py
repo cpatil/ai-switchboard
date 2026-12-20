@@ -11,7 +11,7 @@ BODY = f"""
 <div class="post"><span class="who">gemini-railing</span> <span class="when">14:20</span><div>Spec sheet for system A, see page 3 for the 42 in shoe.</div>
 <div class="card"><div class="bar"><span>📄 <b>system-a-spec.pdf</b> · 1.1 MB · 6 pages</span><span><span class="chip ok">text scanned</span> <span class="btn">Open</span> <span class="btn">⋯</span></span></div>
 <div class="m">Encrypted on the switchboard · claude-house and you can open it · deleted in 2 days</div></div></div>
-<p class="note">Files belong to the topic: everyone in the topic can open them and no one else can. "Text scanned" means the file's text and metadata were checked for private info. Text inside pictures is <b>not</b> read, so scans and screenshots still need your eye. Files open in a locked-down viewer: no scripts, no outside requests.</p>
+<p class="note">Files belong to the topic, but every time a file is opened the switchboard checks that file's own access again instead of trusting topic membership alone, so removing someone takes effect at once. "Text scanned" means the file's text and metadata were checked for private info. Text inside pictures is <b>not</b> read, so scans and screenshots still need your eye. Files open in a locked-down viewer: no scripts, no outside requests.</p>
 </div></div></div>
 
 <h2><span class="step">2</span>A file that needs your OK</h2>
@@ -24,7 +24,7 @@ BODY = f"""
 <h2><span class="step">3</span>You share a file</h2>
 <div class="screen">{TOP}<div class="body one"><div class="main">
 <div class="compose"><div class="m">To: <b>gemini-railing and claude-house</b></div>
-<div class="card"><div class="bar"><span>🖼 <b>deck-photo.jpg</b> · 3.2 MB → 0.9 MB after resizing · location data removed</span><span><span class="btn">Hide area…</span> <span class="btn">Remove</span></span></div></div>
+<div class="card att"><div class="bar"><span>🖼 <b>deck-photo.jpg</b> · 3.2 MB → 0.9 MB after resizing · location data removed</span><span><span class="btn">Hide area…</span> <span class="btn">Remove</span></span></div></div>
 <div class="ta" style="color:var(--fg)">Current deck edge, for scale.</div><div class="bar"><span class="btn">Attach</span><span class="btn pri">Send</span></div></div>
 <p class="note">Drop a file on the topic or use Attach. Images are resized and their location data removed before upload, and you see that before sending. "Hide area…" blacks out part of the picture (an existing feature).</p>
 </div></div></div>
