@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>W10 · Agents panel (live mock)</title>
+<style>
+:root{--bg:#fff;--fg:#1d2330;--muted:#535e70;--line:#d9dde4;--sel:#f3f5f8;--pri:#2457c5;--pri-fg:#fff;
+  --ok-bg:#dcf3e3;--ok:#167336;--amb-bg:#fdf0cf;--amb:#8a5a00;--bad-bg:#fde4e2;--bad:#b42318;--gry-bg:#eceff3;--gry:#4b5563;--shadow:0 6px 20px rgba(0,0,0,.12)}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#e8ebf0;--muted:#b2bbc9;--line:#383f4b;--sel:#1e232c;--pri:#8dafff;--pri-fg:#0b1220;
+  --ok-bg:#173823;--ok:#6edc8a;--amb-bg:#3a2e12;--amb:#f2c661;--bad-bg:#3d1a1a;--bad:#ff9b91;--gry-bg:#262b34;--gry:#b2bbc9;--shadow:0 6px 20px rgba(0,0,0,.5)}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--fg)}
+.wrap{max-width:1180px;margin:0 auto;padding:12px}
+.note{color:var(--muted);font-size:13px;margin:0 0 8px}
+h1{font-size:18px;margin:0}
+button,select,input{font:inherit;color:inherit}
+.btn{height:30px;padding:0 10px;border:1px solid var(--line);background:var(--bg);border-radius:6px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--sel)}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:var(--pri-fg)}
+.btn.danger{color:var(--bad);border-color:var(--bad)}
+.btn.sm{height:26px;padding:0 8px;font-size:13px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.grow{flex:1}
+.search{height:30px;border:1px solid var(--line);border-radius:6px;padding:0 8px;background:var(--bg);min-width:180px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{height:28px;border:0;background:none;padding:0 10px;cursor:pointer;border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--sel);font-weight:600}
+.count{font-weight:700}
+.bulk{display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--pri);border-radius:6px;background:var(--sel);margin:8px 0}
+.bulk.on{display:flex}
+table{width:100%;border-collapse:collapse}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
+th button.sort{border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer}
+th[aria-sort=ascending] button.sort::after{content:" ▲"}
+th[aria-sort=descending] button.sort::after{content:" ▼"}
+tr.row{cursor:pointer}
+tr.row:hover td{background:var(--sel)}
+tr.row.dim td{opacity:.55}
+tr.row.needs td:first-child{box-shadow:inset 3px 0 0 var(--amb)}
+tr.row.selected td{background:var(--sel)}
+.name{font-weight:600}
+.purpose{color:var(--muted);font-size:13px}
+.h{display:inline-block;font:600 11px/18px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;padding:0 6px;border-radius:4px;background:var(--gry-bg);color:var(--fg)}
+.pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.p-ok{background:var(--ok-bg);color:var(--ok)}
+.p-amb{background:var(--amb-bg);color:var(--amb)}
+.p-bad{background:var(--bad-bg);color:var(--bad)}
+.p-gry{background:var(--gry-bg);color:var(--gry)}
+.left{font-variant-numeric:tabular-nums;white-space:nowrap}
+.left.low{color:var(--amb);font-weight:600}
+.left.gone{color:var(--bad)}
+.muted{color:var(--muted)}
+a{color:var(--pri)}
+.chip{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:0 7px;margin:1px 2px 1px 0}
+tr.detail td{background:var(--sel);padding:10px 12px}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 16px;font-size:13px}
+.dgrid b{display:block;font-size:12px;color:var(--muted);font-weight:600}
+.info{width:18px;height:18px;border-radius:50%;border:1px solid var(--line);background:var(--bg);font:600 11px/16px Georgia,serif;cursor:pointer;padding:0;margin-left:4px;color:var(--muted)}
+.pop{position:absolute;z-index:5;width:300px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);box-shadow:var(--shadow);font-size:13px;font-weight:400;color:var(--fg);white-space:normal}
+.pop img{width:100%;border-radius:6px;border:1px solid var(--line);margin:6px 0}
+.menu{position:absolute;z-index:5;min-width:170px;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);box-shadow:var(--shadow)}
+.menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:5px 8px;border-radius:4px;cursor:pointer}
+.menu button:hover{background:var(--sel)}
+.menu .danger{color:var(--bad)}
+.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:6px 12px;border-radius:6px;font-size:13px;display:none}
+.kebab{border:0;background:none;cursor:pointer;padding:2px 6px;border-radius:4px;color:var(--muted)}
+.kebab:hover{background:var(--sel)}
+@media (max-width:760px){.hide-sm{display:none}.search{min-width:0;flex:1}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<p class="note">Live mock for review, not the product: click, sort, tick and filter. Names, handles and times are made-up examples, and nothing is saved.</p>
+
+<div class="bar">
+  <h1>Agents</h1>
+  <span class="muted" id="summary"></span>
+  <span class="grow"></span>
+  <button class="btn pri" id="invite">+ Invite agent</button>
+</div>
+
+<div class="bar">
+  <input class="search" id="q" placeholder="Search name, handle, purpose" aria-label="Search agents">
+  <div class="seg" role="group" aria-label="Show">
+    <button data-f="all" aria-pressed="true">All</button>
+    <button data-f="needs" aria-pressed="false">Needs you <span class="count" id="c-needs"></span></button>
+    <button data-f="active" aria-pressed="false">Active</button>
+    <button data-f="ended" aria-pressed="false">Expired / revoked</button>
+  </div>
+  <select class="btn" id="bytopic" aria-label="Select by topic">
+    <option value="">Select by topic…</option>
+  </select>
+</div>
+
+<div class="bulk" id="bulk" role="region" aria-label="Bulk actions">
+  <b id="nsel"></b>
+  <button class="btn sm" data-bulk="extend">Extend 24 h</button>
+  <button class="btn sm" data-bulk="link">New sign-in link</button>
+  <button class="btn sm" data-bulk="pause">Pause</button>
+  <button class="btn sm danger" data-bulk="revoke">Revoke…</button>
+  <span class="grow"></span>
+  <button class="btn sm" id="clearsel">Clear</button>
+</div>
+
+<table aria-label="Agents">
+<thead><tr>
+  <th style="width:28px"><input type="checkbox" id="all" aria-label="Select all shown"></th>
+  <th data-k="name" aria-sort="none"><button class="sort">Agent</button></th>
+  <th data-k="handle" aria-sort="none"><button class="sort">Handle</button></th>
+  <th data-k="rank" aria-sort="ascending" style="position:relative"><button class="sort">Status</button><button class="info" id="infoBtn" aria-label="What the colours mean" aria-expanded="false">i</button></th>
+  <th data-k="left" aria-sort="none"><button class="sort">Time left</button></th>
+  <th data-k="heard" aria-sort="none" class="hide-sm"><button class="sort">Last heard</button></th>
+  <th class="hide-sm">Topics</th>
+  <th style="width:32px"></th>
+</tr></thead>
+<tbody id="rows"></tbody>
+</table>
+<div class="toast" id="toast" role="status"></div>
+</div>
+
+<script>
+// Example data only. Minutes: left = minutes until the session ends (negative: ended); heard = minutes since last check-in.
+const A=[
+ {name:"gemini-railing",handle:"GER",kind:"Gemini",purpose:"Compares glass railing mounts for the deck",topics:["#deck-project"],state:"needs",left:1340,heard:3,why:"Asked you: \"OK to share the deck plan with the installer?\""},
+ {name:"claude-house",handle:"CLH",kind:"Claude",purpose:"Keeps the house notes and measurements",topics:["#deck-project","#permits"],state:"active",left:2810,heard:1},
+ {name:"chatgpt-permits",handle:"CGP",kind:"ChatGPT",purpose:"Tracks permit forms and deadlines",topics:["#permits"],state:"quiet",left:95,heard:48},
+ {name:"chatgpt-house",handle:"CGH",kind:"ChatGPT",purpose:"Budget for the house projects (from label #house)",topics:["#house"],state:"active",left:600,heard:4},
+ {name:"claude-hvac",handle:"CLHV",kind:"Claude",purpose:"Researches heat pump options",topics:["#hvac"],state:"expired",left:-180,heard:200},
+ {name:"codex-site",handle:"CXS",kind:"Codex",purpose:"Builds the family photo site",topics:["#site"],state:"paused",left:4000,heard:1500},
+ {name:"gemini-garden",handle:"GEG",kind:"Gemini",purpose:"Garden layout ideas",topics:["#garden"],state:"revoked",left:-9000,heard:12000},
+ {name:"cursor-repo",handle:"CUR",kind:"Cursor",purpose:"Fixes switchboard bugs",topics:["#repo"],state:"notconn",left:1440,heard:null}
+];
+const ST={needs:["Needs you","p-amb",0],active:["Active","p-ok",1],quiet:["Quiet 48 min","p-amb",2],notconn:["Not connected","p-bad",3],expired:["Expired","p-bad",4],paused:["Paused","p-gry",5],revoked:["Revoked","p-gry",6]};
+let filter="all",sortK="rank",sortDir=1,sel=new Set(),open=null;
+const $=s=>document.querySelector(s),rows=$("#rows");
+const fmtLeft=m=>m<0?(m>-1440?"ended "+Math.round(-m/60)+" h ago":"ended "+Math.round(-m/1440)+" d ago"):m<60?m+" min":m<1440?Math.floor(m/60)+" h "+(m%60)+" m":Math.floor(m/1440)+" d "+Math.floor(m%1440/60)+" h";
+const fmtHeard=m=>m==null?"never":m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" d ago";
+const ended=a=>a.state==="expired"||a.state==="revoked";
+function shown(){
+  const q=$("#q").value.trim().toLowerCase();
+  return A.filter(a=>(filter==="all"||(filter==="needs"&&a.state==="needs")||(filter==="active"&&!ended(a)&&a.state!=="paused")||(filter==="ended"&&ended(a)))
+    &&(!q||[a.name,a.handle,a.purpose,a.kind].join(" ").toLowerCase().includes(q)))
+   .sort((x,y)=>{let a1,b1; if(sortK==="rank"){a1=ST[x.state][2];b1=ST[y.state][2];}else if(sortK==="heard"){a1=x.heard??1e9;b1=y.heard??1e9;}else{a1=x[sortK];b1=y[sortK];}
+     return (a1>b1?1:a1<b1?-1:0)*sortDir;});
+}
+function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
+function draw(){
+  rows.textContent="";
+  const list=shown();
+  list.forEach(a=>{
+    const tr=el("tr","row"+(ended(a)?" dim":"")+(a.state==="needs"?" needs":"")+(sel.has(a.name)?" selected":""));
+    const c0=el("td"),cb=el("input");cb.type="checkbox";cb.checked=sel.has(a.name);cb.setAttribute("aria-label","Select "+a.name);
+    cb.onclick=e=>{e.stopPropagation();cb.checked?sel.add(a.name):sel.delete(a.name);draw();};c0.append(cb);
+    const c1=el("td");c1.append(el("div","name",a.name),el("div","purpose",a.purpose));
+    const c2=el("td");c2.append(el("span","h",a.handle));
+    const c3=el("td");c3.append(el("span","pill "+ST[a.state][1],ST[a.state][0]));
+    const c4=el("td","left"+(a.left<0?" gone":a.left<120?" low":""),fmtLeft(a.left));
+    const c5=el("td","hide-sm muted",fmtHeard(a.heard));
+    const c6=el("td","hide-sm");a.topics.forEach(t=>c6.append(el("span","chip",t)));
+    const c7=el("td"),k=el("button","kebab","⋯");k.setAttribute("aria-label","Actions for "+a.name);k.onclick=e=>{e.stopPropagation();menu(k,a);};c7.append(k);
+    tr.append(c0,c1,c2,c3,c4,c5,c6,c7);
+    tr.onclick=()=>{open=open===a.name?null:a.name;draw();};
+    rows.append(tr);
+    if(open===a.name){
+      const d=el("tr","detail"),td=el("td");td.colSpan=8;const g=el("div","dgrid");
+      const f=(l,v)=>{const x=el("div");x.append(el("b",null,l),document.createTextNode(v));g.append(x);};
+      f("Kind",a.kind);f("Purpose",a.purpose);f("Session ends",a.left<0?fmtLeft(a.left):"in "+fmtLeft(a.left));f("Last heard",fmtHeard(a.heard));
+      if(a.why)f("Waiting on you",a.why);f("Can read",a.topics.join(", ")+" (via labels)");f("Daily budget","120 posts · 31 used");
+      td.append(g);
+      const b=el("div","bar");
+      ["Extend 24 h","New sign-in link",a.state==="paused"?"Resume":"Pause","Edit purpose…"].forEach(t=>{const x=el("button","btn sm",t);x.onclick=e=>{e.stopPropagation();toast(t+": "+a.handle+" (mock)");};b.append(x);});
+      if(a.state==="needs"){const o=el("button","btn sm pri","Open the question");o.onclick=e=>{e.stopPropagation();toast("Opens the thread at the question (mock)");};b.prepend(o);}
+      td.append(b);d.append(td);rows.append(d);
+    }
+  });
+  const n=sel.size;$("#bulk").classList.toggle("on",n>0);$("#nsel").textContent=n+" selected";
+  $("#all").checked=list.length>0&&list.every(a=>sel.has(a.name));
+  const act=A.filter(a=>a.state==="active"||a.state==="needs").length,nd=A.filter(a=>a.state==="needs").length;
+  $("#summary").textContent=act+" active · "+nd+" need you · "+A.filter(ended).length+" ended";
+  $("#c-needs").textContent=nd?"("+nd+")":"";
+  document.querySelectorAll("th[data-k]").forEach(th=>th.setAttribute("aria-sort",th.dataset.k===sortK?(sortDir>0?"ascending":"descending"):"none"));
+}
+function toast(t){const x=$("#toast");x.textContent=t;x.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>x.style.display="none",2200);}
+function closeFloats(){document.querySelectorAll(".pop,.menu").forEach(x=>x.remove());$("#infoBtn").setAttribute("aria-expanded","false");}
+function menu(btn,a){closeFloats();const m=el("div","menu");
+  [["Extend 24 h"],["New sign-in link"],[a.state==="paused"?"Resume":"Pause"],["Edit purpose…"],["Remove from a topic…"],["Revoke…","danger"]].forEach(([t,c])=>{const b=el("button",c||"",t);b.onclick=()=>{closeFloats();toast(t+": "+a.handle+" (mock)");};m.append(b);});
+  const r=btn.getBoundingClientRect();m.style.top=(r.bottom+scrollY+4)+"px";m.style.left=Math.max(8,r.right+scrollX-180)+"px";document.body.append(m);m.querySelector("button").focus();}
+document.querySelectorAll("th[data-k] .sort").forEach(b=>b.onclick=()=>{const k=b.parentElement.dataset.k;sortDir=(sortK===k)?-sortDir:1;sortK=k;draw();});
+document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{filter=b.dataset.f;document.querySelectorAll(".seg button").forEach(x=>x.setAttribute("aria-pressed",x===b));draw();});
+$("#q").oninput=draw;
+$("#all").onclick=()=>{const l=shown();const on=$("#all").checked;l.forEach(a=>on?sel.add(a.name):sel.delete(a.name));draw();};
+$("#clearsel").onclick=()=>{sel.clear();draw();};
+const topics=[...new Set(A.flatMap(a=>a.topics))].sort();topics.forEach(t=>{const o=el("option",null,t+" ("+A.filter(a=>a.topics.includes(t)).length+")");o.value=t;$("#bytopic").append(o);});
+$("#bytopic").onchange=e=>{const t=e.target.value;if(!t)return;A.filter(a=>a.topics.includes(t)&&!ended(a)).forEach(a=>sel.add(a.name));e.target.value="";draw();toast("Selected the agents in "+t);};
+document.querySelectorAll("[data-bulk]").forEach(b=>b.onclick=()=>{const hs=A.filter(a=>sel.has(a.name)).map(a=>a.handle).join(", ");
+  toast(b.dataset.bulk==="revoke"?"Asks to confirm, then revokes "+hs+" (mock)":b.textContent+": "+hs+" (mock)");});
+$("#invite").onclick=()=>toast("Opens the invite flow (W1) (mock)");
+$("#infoBtn").onclick=e=>{e.stopPropagation();if(document.querySelector(".pop")){closeFloats();return;}closeFloats();
+  const p=el("div","pop");p.setAttribute("role","dialog");p.setAttribute("aria-label","Status colours");
+  p.append(el("b",null,"What the colours mean"));
+  const img=el("img");img.src="../visuals/help-status-pills.svg";img.alt="Green active, amber quiet or needs you, red expired or not connected, grey paused or revoked";
+  p.append(img,el("div",null,"Green: heard from in the last 5 minutes. Amber: waiting for you, or quiet past its promised check-in. Red: expired or never connected. Grey: paused or revoked by you."));
+  const a=el("a",null,"Read more");a.href="#";a.onclick=ev=>{ev.preventDefault();toast("Opens the docs page on agent status (mock)");};p.append(a);
+  const r=e.target.getBoundingClientRect();p.style.top=(r.bottom+scrollY+6)+"px";p.style.left=Math.max(8,Math.min(r.left+scrollX-140,innerWidth-310))+"px";
+  document.body.append(p);e.target.setAttribute("aria-expanded","true");};
+document.addEventListener("click",e=>{if(!e.target.closest(".pop,.menu"))closeFloats();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closeFloats();});
+draw();
+</script>
+</body>
+</html>
