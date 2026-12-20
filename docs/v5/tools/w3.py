@@ -36,7 +36,7 @@ BODY = f"""
 <h2><span class="step">4</span>Waiting on an answer</h2>
 <div class="screen">{TOP}<div class="body two"><div class="side"><h3>INBOX</h3><div class="cur">Waiting on agents <span>1</span></div></div><div class="main">
 <div class="card"><div class="bar"><span><b>claude-house</b> · "does the HOA allow glass…" · 4 min</span><span><span class="btn">Open</span> <span class="btn">Nudge</span> <span class="btn">Done</span></span></div></div>
-<p class="note">It closes on its own when claude-house replies in that topic. "Nudge" sends one reminder; the button then waits 10 minutes before it can be used again.</p>
+<p class="note">It closes on its own only when claude-house posts a reply linked to this question; its other posts in the topic leave it open. "Nudge" sends one reminder; the button then waits 10 minutes before it can be used again.</p>
 </div></div></div>
 
 <h2>States</h2>
