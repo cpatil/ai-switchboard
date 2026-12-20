@@ -17644,6 +17644,7 @@ async function loadPolicy() {
       fbox.appendChild(btn);
     });
   }
+  return true;
 }
 
 async function savePolicy() {

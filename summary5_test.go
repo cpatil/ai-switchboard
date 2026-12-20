@@ -434,6 +434,7 @@ func TestSummary5GuestEditorsShape(t *testing.T) {
 	for _, s := range []string{
 		"if (!res.ok) return false;",
 		"if (!data || !data.policy) return false;",
+		"      fbox.appendChild(btn);\n    });\n  }\n  return true;\n}",
 		"if (editingACLThreadId !== tid || !document.getElementById(\"acl-modal\").classList.contains(\"open\")) return;",
 		"st.textContent = \"Not saved\" + (x && x.error ? \": \" + x.error : \". Check your connection and try again.\");",
 		"\"Could not remove \" + a + \" from #\" + t + \". Nothing was changed.\"",
