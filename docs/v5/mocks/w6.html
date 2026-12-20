@@ -126,6 +126,25 @@
   .badge.warn { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn); }
   .badge.bad { background: var(--bad-soft); border-color: var(--bad-border); color: var(--bad); }
   .badge.accent { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+  .hdl {
+    display: inline-flex; align-items: center;
+    padding: 1px 5px; border-radius: 4px;
+    font: 700 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: .04em; text-transform: uppercase;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  }
+  .badge.ok .hdl {
+    background: rgba(255,255,255,.18); border-color: rgba(255,255,255,.35); color: var(--ok);
+  }
+  @media (prefers-color-scheme: dark) {
+    .badge.ok .hdl { background: rgba(0,0,0,.16); border-color: rgba(0,0,0,.28); color: var(--ok); }
+  }
+  html:has(#theme-light:checked) .badge.ok .hdl {
+    background: rgba(255,255,255,.18); border-color: rgba(255,255,255,.35); color: var(--ok);
+  }
+  html:has(#theme-dark:checked) .badge.ok .hdl {
+    background: rgba(0,0,0,.16); border-color: rgba(0,0,0,.28); color: var(--ok);
+  }
 
   .notice {
     padding: 10px 12px; border-radius: 6px; font-size: 13px;
@@ -166,7 +185,7 @@
     <div>
       <span class="badge accent">Workflow W6 · Reconnection</span>
       <h1>Expired agent returns</h1>
-      <p>Goal: After 24 hours, gemini-railing stops cleanly on <code>401 CREDENTIAL_EXPIRED</code> with zero IP lockout. Extend its pass in one click or issue a replacement 1-hour link—preserving its stable identity, name, purpose, labels, and history.</p>
+      <p>Goal: After 24 hours, gemini-railing stops cleanly on <code>401 CREDENTIAL_EXPIRED</code> with zero IP lockout. Extend its pass in one click or issue a replacement 1-hour link—preserving its stable identity, name, short handle (<code>GER</code>), purpose, labels, and history.</p>
     </div>
     <div class="theme-bar" role="group" aria-label="Theme preview">
       <input type="radio" name="theme" id="theme-auto" checked><label for="theme-auto">Auto</label>
@@ -186,14 +205,14 @@
       <div class="grid-2">
         <div class="panel">
           <strong style="font-size:12px;text-transform:uppercase;color:var(--muted)">Agents</strong>
-          <div class="side-item"><span>claude-house</span><span class="badge ok">Heard 2m ago</span></div>
-          <div class="side-item expired"><span>gemini-railing</span><span class="badge bad">Expired</span></div>
-          <div class="side-item"><span>chatgpt-permits</span><span class="badge warn">Quiet 22m</span></div>
+          <div class="side-item"><span>claude-house <span class="hdl">CLH</span></span><span class="badge ok">Heard 2m ago</span></div>
+          <div class="side-item expired"><span>gemini-railing <span class="hdl">GER</span></span><span class="badge bad">Expired</span></div>
+          <div class="side-item"><span>chatgpt-permits <span class="hdl">CGP</span></span><span class="badge warn">Quiet 22m</span></div>
         </div>
         <div class="panel">
           <div class="notice">
             <div>
-              <strong>gemini-railing expired 12m ago</strong> — stopped cleanly (no network block).
+              <strong>gemini-railing</strong> <span class="hdl">GER</span> <strong>expired 12m ago</strong> — stopped cleanly (no network block).
             </div>
             <span class="btn primary">Reconnect</span>
           </div>
@@ -219,7 +238,7 @@
           </div>
           <div class="dialog-body">
             <div>
-              <strong>gemini-railing</strong> <span class="muted">· #deck-project</span>
+              <strong>gemini-railing</strong> <span class="hdl">GER</span> <span class="muted">· #deck-project</span>
               <div class="muted">Compares glass railing mounts and hardware</div>
             </div>
             <div class="row">
@@ -250,8 +269,8 @@
           </div>
           <div class="dialog-body">
             <div>
-              <strong>gemini-railing</strong> <span class="muted">· #deck-project</span>
-              <div class="muted">Claiming replaces the old pass automatically.</div>
+              <strong>gemini-railing</strong> <span class="hdl">GER</span> <span class="muted">· #deck-project</span>
+              <div class="muted">Claiming replaces the old pass automatically; stable ID &amp; handle stay unchanged.</div>
             </div>
             <div class="link-url">Join the switchboard: https://board.example/c/<strong>gemini-railing-</strong>5pLk••••••••••••2vQ</div>
             <div class="row" style="justify-content:space-between">
@@ -286,7 +305,7 @@
       </div>
       <div class="card-sm">
         <div class="row" style="justify-content:space-between">
-          <strong>gemini-railing · Gemini</strong>
+          <span><strong>gemini-railing</strong> <span class="hdl">GER</span> <span class="muted">· Gemini</span></span>
           <span class="muted">Audit: Reconnected via +24h extend · 14:30</span>
         </div>
         <p class="muted" style="margin:0">On its next check-in, gemini-railing receives its two-level unread count (<code>#deck-project: Deck Glass Railing Options — 3 new</code>) and catches up from #15 without re-reading unrelated topics.</p>
