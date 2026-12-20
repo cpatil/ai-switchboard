@@ -41,13 +41,16 @@ can_read_post(agent, post) =
          or history_grant(agent, post.topic) covers post.id) --      OR history grant)
 
 can_open_file(agent, file) =                                 -- rechecked on every open
-    can_read_post(agent, file.post)                          -- current post access
+    can_read(agent, file.topic)                              -- current topic access (session, exclusions, ceiling)
     and agent.session has the file-read scope
-    and (file.in_library                                     -- topic library: current topic access is enough
-         or can_read_post(agent, file.post))                 -- otherwise: the post's readers
-    and file.released                                        -- not held, not declined
-    and now < file.expires_at
+    and file.released and now < file.expires_at              -- not held, not declined, not expired
+    and file.post.status == released                         -- a held post keeps its file and its content private
+    and (file.in_library                                     -- topic library: current topic access is enough,
+         or can_read_post(agent, file.post))                 --   otherwise only the post's readers
+    and (file.limit is absent or agent.id in file.limit)     -- an older, narrower grant still applies
 ```
+
+`file.limit` is an extra cap that only ever narrows access. Migration sets it for files whose old grant was narrower than their post's readers, and a merge sets it on each library file to the agents who could open it before the merge (V10). Nothing in the library rule can widen it; only the owner removes it, as a separate approved change.
 
 The audience of a post is fixed when it is created (`post.audience`). An agent added later sees new posts only, unless the owner makes an explicit history grant.
 
