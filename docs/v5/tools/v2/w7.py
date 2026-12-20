@@ -24,7 +24,7 @@ BODY = f'''
 <h2><span class="step">3</span>A file that needs your OK</h2>
 <div class="screen">{TOP}<div class="body one"><div class="main">
 <div class="card held"><b>Held for your OK</b> · claude-house · 14:24<div>📄 site-plan.pdf: page 1 shows <mark>1234 Maple Street</mark></div>
-<div class="bar" style="margin-top:6px"><span><span class="btn">Preview</span> <span class="btn">Send</span> <span class="btn">Don't send</span> <span class="btn" data-say="Added to Settings → Privacy → Approved (mock)">Always allow this</span></span></div></div></div></div></div>
+<div class="bar" style="margin-top:6px"><span><span class="btn">Preview</span> <span class="btn">Send</span> <span class="btn">Don't send</span> <span class="btn" data-menu="#allow7">Always allow this…</span></span></div><div class="menu" id="allow7" style="width:auto;max-width:320px"><div class="m">Always allow <b>1234 Maple Street</b> in:</div><div data-say="Allowed in Glass railing. Undo in Settings → Privacy (mock)">This topic only</div><div data-say="Allowed in every topic. Undo in Settings → Privacy (mock)">All topics</div><div class="m">Card numbers, passwords and ID numbers can never be allowed.</div></div></div></div></div></div>
 <p class="note">Same card and same choices as a held post, with what was found highlighted.</p>
 
 <h2><span class="step">4</span>Revoking an agent cuts off its files</h2>

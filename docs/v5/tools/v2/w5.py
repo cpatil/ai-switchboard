@@ -5,7 +5,7 @@ LEDE = ('chatgpt-permits knows the local permit rules. You can add it to just th
 BODY = f'''
 <h2><span class="step">1</span>Who's in this topic</h2>
 <div class="screen">{TOP}<div class="body two">{side()}<div class="main">
-<div class="bar"><b>Who's in Glass railing</b><select class="in" aria-label="Add agent"><option>+ Add agent ▾</option><option>chatgpt-permits (existing)</option><option>New Claude session…</option><option>New ChatGPT session…</option><option>New Gemini session…</option></select></div>
+<div class="bar"><b>Who's in Glass railing</b><select class="in addagent" aria-label="Add agent"><option value="">+ Add agent ▾</option><optgroup label="Existing agents"><option value="existing:chatgpt-permits">chatgpt-permits</option><option value="existing:claude-hvac">claude-hvac (ended)</option></optgroup><optgroup label="New session"><option>Claude</option><option>ChatGPT</option><option>Gemini</option><option>Codex</option><option>Cursor</option></optgroup></select></div>
 <div class="post" data-pop="#ag-ger"><b>gemini-railing</b> <span class="ag on">GER</span> <span class="m">this topic</span></div>
 <div class="post" data-pop="#ag-clh"><b>claude-house</b> <span class="ag on">CLH</span> <span class="m">via the Deck group</span></div>
 <div class="post" data-pop="#ag-geg"><b>gemini-glass</b> <span class="ag">GEG</span> <span class="m">this topic</span></div>
@@ -37,7 +37,7 @@ BODY = f'''
 
 <h2>States</h2>
 <table><tr><th>State</th><th>What you see</th></tr>
-<tr><td>A topic in the group is restricted</td><td>"Permits is restricted: chatgpt-permits won't see it unless you add it there too."</td></tr>
+<tr><td>A topic in the group is restricted</td><td>The preview lists only topics it can actually join: "Permits is restricted and isn't included." Adding it as a guest there can't override the restriction; you change the restriction itself.</td></tr>
 <tr><td>Moving a topic into a group</td><td>Before it moves: "chatgpt-permits and claude-house will gain access to Permits." Restricted topics and exclusions still apply, and earlier posts stay with their readers.</td></tr>
 <tr><td>Agent's access has ended</td><td>It's listed as ended, with <span class="btn" data-extend="1">Extend 1 week</span></td></tr></table>
 {POPS}

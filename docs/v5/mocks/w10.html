@@ -130,7 +130,7 @@ const A=[
  {name:"gemini-railing",handle:"GER",kind:"Gemini",purpose:"Compares glass railing mounts for the deck",topics:["#deck-project"],state:"needs",left:1340,heard:3,why:"Asked you: \"OK to share the deck plan with the installer?\""},
  {name:"claude-house",handle:"CLH",kind:"Claude",purpose:"Keeps the house notes and measurements",topics:["#deck-project","#permits"],state:"active",left:2810,heard:1},
  {name:"chatgpt-permits",handle:"CGP",kind:"ChatGPT",purpose:"Tracks permit forms and deadlines",topics:["#permits"],state:"quiet",left:95,heard:48},
- {name:"chatgpt-house",handle:"CGH",kind:"ChatGPT",purpose:"Budget for the house projects (from label #house)",topics:["#house"],state:"active",left:600,heard:4},
+ {name:"chatgpt-house",handle:"CGH",kind:"ChatGPT",purpose:"Budget for the house projects (from its topic)",topics:["#house"],state:"active",left:600,heard:4},
  {name:"claude-hvac",handle:"CLHV",kind:"Claude",purpose:"Researches heat pump options",topics:["#hvac"],state:"expired",left:-180,heard:200},
  {name:"codex-site",handle:"CXS",kind:"Codex",purpose:"Builds the family photo site",topics:["#site"],state:"paused",left:4000,heard:1500},
  {name:"gemini-garden",handle:"GEG",kind:"Gemini",purpose:"Garden layout ideas",topics:["#garden"],state:"revoked",left:-9000,heard:12000},
@@ -171,10 +171,10 @@ function draw(){
       const d=el("tr","detail"),td=el("td");td.colSpan=8;const g=el("div","dgrid");
       const f=(l,v)=>{const x=el("div");x.append(el("b",null,l),document.createTextNode(v));g.append(x);};
       f("Kind",a.kind);f("Purpose",a.purpose);f("Session ends",a.left<0?fmtLeft(a.left):"in "+fmtLeft(a.left));f("Last heard",fmtHeard(a.heard));
-      if(a.why)f("Waiting on you",a.why);f("Can read",a.topics.join(", ")+" (via labels)");f("Daily budget","120 posts · 31 used");
+      if(a.why)f("Waiting on you",a.why);f("Can read",a.topics.join(", ")+" (via the Deck group or as a guest)");f("Daily budget","120 posts · 31 used");
       td.append(g);
       const b=el("div","bar");
-      ["Extend 1 week",a.state==="paused"?"Resume":"Pause","Edit purpose…"].forEach(t=>{const x=el("button","btn sm",t);x.onclick=e=>{e.stopPropagation();toast(t+": "+a.handle+" (mock)");};b.append(x);});
+      [...(a.state==="revoked"?[]:["Extend 1 week"]),a.state==="paused"?"Resume":"Pause","Edit purpose…"].forEach(t=>{const x=el("button","btn sm",t);x.onclick=e=>{e.stopPropagation();toast(t+": "+a.handle+" (mock)");};b.append(x);});
       if(a.state==="needs"){const o=el("button","btn sm pri","Open the question");o.onclick=e=>{e.stopPropagation();toast("Opens the thread at the question (mock)");};b.prepend(o);}
       td.append(b);d.append(td);rows.append(d);
     }
@@ -189,7 +189,7 @@ function draw(){
 function toast(t){const x=$("#toast");x.textContent=t;x.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>x.style.display="none",2200);}
 function closeFloats(){document.querySelectorAll(".pop,.menu").forEach(x=>x.remove());$("#infoBtn").setAttribute("aria-expanded","false");}
 function menu(btn,a){closeFloats();const m=el("div","menu");
-  [["Extend 1 week"],["New link (only if lost or leaked)…"],[a.state==="paused"?"Resume":"Pause"],["Edit purpose…"],["Remove from a topic…"],["Revoke…","danger"]].forEach(([t,c])=>{const b=el("button",c||"",t);b.onclick=()=>{closeFloats();toast(t+": "+a.handle+" (mock)");};m.append(b);});
+  [...(a.state==="revoked"?[]:[["Extend 1 week"]]),["New link (only if lost or leaked)…"],[a.state==="paused"?"Resume":"Pause"],["Edit purpose…"],["Remove from a topic…"],["Revoke…","danger"]].forEach(([t,c])=>{const b=el("button",c||"",t);b.onclick=()=>{closeFloats();toast(t+": "+a.handle+" (mock)");};m.append(b);});
   const r=btn.getBoundingClientRect();m.style.top=(r.bottom+scrollY+4)+"px";m.style.left=Math.max(8,r.right+scrollX-180)+"px";document.body.append(m);m.querySelector("button").focus();}
 document.querySelectorAll("th[data-k] .sort").forEach(b=>b.onclick=()=>{const k=b.parentElement.dataset.k;sortDir=(sortK===k)?-sortDir:1;sortK=k;draw();});
 document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{filter=b.dataset.f;document.querySelectorAll(".seg button").forEach(x=>x.setAttribute("aria-pressed",x===b));draw();});
@@ -199,7 +199,7 @@ $("#clearsel").onclick=()=>{sel.clear();draw();};
 const topics=[...new Set(A.flatMap(a=>a.topics))].sort();topics.forEach(t=>{const o=el("option",null,t+" ("+A.filter(a=>a.topics.includes(t)).length+")");o.value=t;$("#bytopic").append(o);});
 $("#bytopic").onchange=e=>{const t=e.target.value;if(!t)return;A.filter(a=>a.topics.includes(t)&&!ended(a)).forEach(a=>sel.add(a.name));e.target.value="";draw();toast("Selected the agents in "+t);};
 document.querySelectorAll("[data-bulk]").forEach(b=>b.onclick=()=>{const hs=A.filter(a=>sel.has(a.name)).map(a=>a.handle).join(", ");
-  toast(b.dataset.bulk==="delete"?"Asks to confirm, then deletes the ended agents among "+hs+". Active ones are skipped. (mock)":b.dataset.bulk==="revoke"?"Asks to confirm, then revokes "+hs+" (mock)":b.textContent+": "+hs+" (mock)");});
+  toast(b.dataset.bulk==="delete"?"Asks to confirm, then deletes the ended agents among "+hs+". Active ones are skipped. (mock)":b.dataset.bulk==="revoke"?"Asks to confirm, then revokes "+hs+" (mock)":(b.dataset.bulk==="extend"?(()=>{const rv=A.filter(a=>sel.has(a.name)&&a.state==="revoked").map(a=>a.handle);const ok=A.filter(a=>sel.has(a.name)&&a.state!=="revoked").map(a=>a.handle);return "Extend 1 week: "+(ok.join(", ")||"none")+(rv.length?". Skipped revoked: "+rv.join(", ")+" (revoked sessions are never revived)":"")+" (mock)";})():b.textContent+": "+hs+" (mock)"));});
 $("#invite").onclick=()=>toast("Opens the invite flow (W1) (mock)");
 $("#infoBtn").onclick=e=>{e.stopPropagation();if(document.querySelector(".pop")){closeFloats();return;}closeFloats();
   const p=el("div","pop");p.setAttribute("role","dialog");p.setAttribute("aria-label","Status colours");

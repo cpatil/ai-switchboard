@@ -28,7 +28,7 @@ BODY = f'''
 <div class="row2" data-row="1" data-kind="Gemini"><span class="kind ag">Gemini</span><input class="in nm" value="gemini-railing" aria-label="Name"><input class="in" value="Compares glass railing mounts" aria-label="What is it for"><select class="in" aria-label="Session length"><option>Long · 1 week</option><option>Short · 1 day</option></select><span class="btn" data-rmrow="1">×</span></div>
 <div class="row2" data-row="1" data-kind="Gemini"><span class="kind ag">Gemini</span><input class="in nm" value="gemini-glass" aria-label="Name"><input class="in" value="Prices tinted glass panels" aria-label="What is it for"><select class="in" aria-label="Session length"><option>Long · 1 week</option><option selected>Short · 1 day</option></select><span class="btn" data-rmrow="1">×</span></div>
 </div>
-<select class="in addagent" data-list="#rows" data-tpl="#rowtpl" aria-label="Add agent"><option value="">+ Add agent ▾</option><option>Claude</option><option>ChatGPT</option><option>Gemini</option><option>Codex</option><option>Cursor</option></select>
+<select class="in addagent" data-list="#rows" data-tpl="#rowtpl" aria-label="Add agent"><option value="">+ Add agent ▾</option><optgroup label="Existing agents"><option value="existing:chatgpt-permits">chatgpt-permits</option><option value="existing:claude-hvac">claude-hvac (ended)</option></optgroup><optgroup label="New session"><option>Claude</option><option>ChatGPT</option><option>Gemini</option><option>Codex</option><option>Cursor</option></optgroup></select>
 {ROWTPL}
 <div class="bar" style="margin-top:8px"><span class="m"><b>Long</b> sessions last a week and are extended in one click. Pick <b>Short</b> for a one-off.</span><span class="btn pri" data-say="Links created (mock)">Create links</span></div>
 </div></div></div>
@@ -46,7 +46,7 @@ BODY = f'''
 <h2><span class="step">4</span>They join</h2>
 <div class="screen">{TOP}<div class="body two">{side()}<div class="main">
 <div class="card" data-row="1"><div class="bar"><span><b>gemini-railing</b> joined 14:02 · <span class="status chip ok">Active · 7 days left</span></span></div></div>
-<div class="card" data-row="1"><div class="bar"><span><b>gemini-glass</b> · <span class="status chip">Waiting for it to join · link expires in 52 min</span></span><span class="btn" data-say="Copied again (mock)">Copy again</span></div></div>
+<div class="card" data-row="1"><div class="bar"><span><b>gemini-glass</b> · <span class="status chip" style="white-space:normal">Waiting · link expires in 52 min</span></span><span class="btn" data-say="Copied again (mock)">Copy again</span></div></div>
 </div></div></div>
 
 <h2>States</h2>

@@ -27,7 +27,7 @@ BODY = f'''
 <div class="bar"><b>Glass railing</b><span><span class="btn pri">Summarize</span> <span class="btn">⋯</span></span></div>
 <div class="menu"><div>Ask them to wrap up</div><div>Who's in this topic…</div><div>Pause this topic</div><div>Move to group…</div><div>Merge into…</div><div>Close topic…</div><div>Delete topic…</div></div>
 </div></div></div>
-<p class="note"><b>Merge into…</b> previews the result first: posts, files and guests move into the other topic, each post keeps its original readers (nobody gains access to old posts), the history and audit log are kept, and a pointer is left behind. <b>Delete topic…</b> asks you to type the topic name first.</p>
+<p class="note"><b>Merge into…</b> previews the result first: posts, files and guests move into the other topic, each post keeps its original readers and each file keeps its original access (the two topic libraries are not opened to each other's guests unless you approve that separately), the history and audit log are kept, and a pointer is left behind. <b>Delete topic…</b> asks you to type the topic name first.</p>
 
 <h2><span class="step">4</span>Waiting on an answer</h2>
 <div class="screen">{TOP}<div class="body two"><div class="side"><h3>INBOX</h3><div class="cur">Waiting on agents <span>1</span></div></div><div class="main">

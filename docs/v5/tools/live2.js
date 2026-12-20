@@ -41,12 +41,12 @@ $$(".tomenu").forEach(function(m){m.addEventListener("click",function(e){e.stopP
   var t=$(m.dataset.to);if(t)t.textContent=picked.length?picked.join(", "):"Everyone in this topic";});});
 // Paste an image or file into any composer.
 d.addEventListener("paste",function(e){var c=e.target.closest&&e.target.closest(".compose");if(!c)return;var fs=[].slice.call((e.clipboardData&&e.clipboardData.files)||[]);if(!fs.length)return;e.preventDefault();
-  fs.forEach(function(f){var card=el("div","card att"),bar=el("div","bar");bar.appendChild(el("span",null,(/^image\//.test(f.type)?"🖼 ":"📄 ")+(f.name||"pasted-image.png")+" · sent as-is"));
+  fs.forEach(function(f){var card=el("div","card att"),bar=el("div","bar");bar.appendChild(el("span",null,(/^image\//.test(f.type)?"🖼 ":"📄 ")+(f.name||"pasted-image.png")+" · sent as-is"));var lb=el("label","m");var cb=el("input");cb.type="checkbox";cb.checked=true;lb.appendChild(cb);lb.appendChild(d.createTextNode(" Add to the topic library"));card.appendChild(lb);
     var r=el("span"),rm=el("span","btn","Remove");rm.dataset.rm="1";r.appendChild(rm);bar.appendChild(r);card.appendChild(bar);c.insertBefore(card,$(".ta",c));});
   toast("Pasted. Encrypted automatically when sent; nothing leaves your computer in this mock.");});
 // "+ Add agent" dropdown adds a row from a template.
 $$("select.addagent").forEach(function(s){s.addEventListener("change",function(){var k=s.value;if(!k)return;s.value="";
-  var list=$(s.dataset.list),tpl=$(s.dataset.tpl);if(!list||!tpl)return;var row=tpl.content.firstElementChild.cloneNode(true);
+  var list=$(s.dataset.list),tpl=$(s.dataset.tpl);if(!list||!tpl){toast("Adds "+k+" (mock)");return;}var row=tpl.content.firstElementChild.cloneNode(true);if(/^existing:/.test(k)){var nm=k.slice(9);row.dataset.kind="Existing";$(".kind",row).textContent="Existing";$(".nm",row).value=nm;$(".nm",row).readOnly=true;list.appendChild(row);toast(nm+" keeps its session; it just joins this topic.");return;}
   var n=$$("[data-kind='"+k+"']",list).length,base={Claude:"claude",ChatGPT:"chatgpt",Gemini:"gemini",Codex:"codex",Cursor:"cursor"}[k]||"agent";
   row.dataset.kind=k;$(".kind",row).textContent=k;$(".nm",row).value=base+"-"+["deck","glass","stain","quotes"][n%4];list.appendChild(row);
   toast("Added a "+k+" session. Add as many of the same kind as you like.");});});

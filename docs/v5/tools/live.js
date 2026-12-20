@@ -23,7 +23,7 @@ function send(compose){
     var w=$(".precheck",compose);if(w)return;
     w=el("div","card held precheck");w.appendChild(el("b",null,"Before sending: "));w.appendChild(document.createTextNode("this looks like a street address: \""));
     var mt=ADDR.exec(text),q=el("span");q.appendChild(document.createTextNode(text.slice(0,mt.index)));q.appendChild(el("mark",null,mt[0]));q.appendChild(document.createTextNode(text.slice(mt.index+mt[0].length)+"\" "));w.appendChild(q);
-    [["Hide it and send","hide"],["Send as written","asis"],["Always allow this","allow"],["Keep editing","edit"]].forEach(function(b){var x=el("span","btn",b[0]);x.dataset.pre=b[1];w.appendChild(x);w.appendChild(document.createTextNode(" "));});
+    [["Hide it and send","hide"],["Send as written","asis"],["Always allow this…","allow"],["Keep editing","edit"]].forEach(function(b){var x=el("span","btn",b[0]);x.dataset.pre=b[1];w.appendChild(x);w.appendChild(document.createTextNode(" "));});
     compose.insertBefore(w,compose.firstChild);return;}
   delete compose.dataset.ok;
   var p=post("You",text);att.forEach(function(a){a.classList.remove("att");$$(".btn",a).forEach(function(b){b.remove();});p.appendChild(a);});
@@ -31,8 +31,8 @@ function send(compose){
   var to=$(".m b",compose);toast("Sent to "+(to?to.textContent:"everyone in the topic")+" (mock)");}
 function attach(compose,name,size,isImg){
   var c=el("div","card att");var bar=el("div","bar");
-  var info=el("span",null,(isImg?"🖼 ":"📄 ")+name+" · "+size+(isImg?" → smaller after resizing · location data removed":""));
-  bar.appendChild(info);var r=el("span");var rm=el("span","btn","Remove");rm.dataset.rm="1";r.appendChild(rm);bar.appendChild(r);c.appendChild(bar);
+  var info=el("span",null,(isImg?"🖼 ":"📄 ")+name+" · "+size+" · sent as-is");
+  bar.appendChild(info);var r=el("span");var rm=el("span","btn","Remove");rm.dataset.rm="1";r.appendChild(rm);bar.appendChild(r);c.appendChild(bar);var lb=el("label","m");var cb=el("input");cb.type="checkbox";cb.checked=true;lb.appendChild(cb);lb.appendChild(document.createTextNode(" Add to the topic library (everyone in the topic, now and later)"));c.appendChild(lb);
   var t=$(".ta",compose);compose.insertBefore(c,t);}
 function fmt(n){return n>1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";}
 $$(".compose").forEach(function(c){
@@ -40,7 +40,7 @@ $$(".compose").forEach(function(c){
   c.addEventListener("dragleave",function(){c.style.outline="";});
   c.addEventListener("drop",function(e){e.preventDefault();c.style.outline="";
     Array.prototype.forEach.call(e.dataTransfer.files||[],function(f){attach(c,f.name,fmt(f.size),/^image\//.test(f.type));});
-    toast("Attached. Nothing leaves your computer in this mock.");});});
+    toast("Attached as-is. Nothing leaves your computer in this mock.");});});
 var EARLY=["gemini-railing: Two shoe-rail systems fit an 18 in drop.","claude-house: The plans call for a 42 in rail at the edge.","gemini-railing: Do you want tinted or clear glass?"];
 document.addEventListener("click",function(e){
   var x=e.target.closest(".btn,.earlier,.pill,[data-menu],a[href='#'],.side div,.menu div,.post,.m,td,.toast");if(!x)return;
@@ -49,7 +49,7 @@ document.addEventListener("click",function(e){
   if(x.dataset.pre){var c=x.closest(".compose"),t=$(".ta",c);x.closest(".precheck").remove();
     if(x.dataset.pre==="hide"){t.textContent=t.textContent.replace(ADDR,"[address hidden]");c.dataset.ok="1";send(c);}
     else if(x.dataset.pre==="asis"){c.dataset.ok="1";send(c);}
-    else if(x.dataset.pre==="allow"){c.dataset.ok="1";send(c);toast("Added to your approved list (Settings → Privacy); it won't ask again (mock)");}else t.focus();return;}
+    else if(x.dataset.pre==="allow"){var hit=(ADDR.exec(t.textContent)||[""])[0],cf=el("div","card held precheck");cf.appendChild(el("b",null,"Always allow "));cf.appendChild(el("mark",null,hit));cf.appendChild(document.createTextNode(" in: "));[["This topic only","allow-topic"],["All topics","allow-all"],["Cancel","edit"]].forEach(function(b){var y=el("span","btn",b[0]);y.dataset.pre=b[1];cf.appendChild(y);cf.appendChild(document.createTextNode(" "));});cf.appendChild(el("div","m","Undo any time in Settings → Privacy. Card numbers, passwords and ID numbers can never be allowed."));c.insertBefore(cf,c.firstChild);}else if(/^allow-/.test(x.dataset.pre)){c.dataset.ok="1";send(c);toast("Allowed in "+(x.dataset.pre==="allow-all"?"every topic":"this topic")+". Undo in Settings → Privacy (mock)");}else t.focus();return;}
   if(x.dataset.rm){x.closest(".card").remove();toast("Removed before sending");return;}
   if(x.matches(".menu div")){var m=x.closest(".menu");if(m.dataset.to){var to=$(m.dataset.to);if(to){to.textContent=txt;}m.hidden=true;toast("Now asking: "+txt);return;}
     if(/^Posted/.test(txt))return;m.hidden=true;
