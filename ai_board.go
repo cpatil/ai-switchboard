@@ -2609,7 +2609,13 @@ type agentChange struct {
 	IdleHours         int
 	Remaining         *int
 	Scopes            []string
+	// IfExpired makes "extend" a no-op when the session is already usable again, so a retried
+	// or duplicated Extend from the Summarize dialog never adds a second 24 hours (#549).
+	IfExpired bool `json:"if_expired"`
 }
+
+// errAlreadyActive answers an extend with if_expired for a session that no longer needs it.
+var errAlreadyActive = errors.New("session is already active")
 
 func (b *Board) manageAgent(owner *AgentCredential, in agentChange) (string, error) {
 	if owner == nil || owner.Role != "admin" {
@@ -2636,6 +2642,9 @@ func (b *Board) manageAgent(owner *AgentCredential, in agentChange) (string, err
 		case "extend":
 			if in.Hours <= 0 || in.Hours > 8760 {
 				return errors.New("enter 1 to 8760 hours")
+			}
+			if in.IfExpired && !isCredentialExpired(*a) {
+				return errAlreadyActive
 			}
 			expiry, _ := time.Parse(time.RFC3339, a.ExpiresAt)
 			if expiry.Before(now) {
@@ -11130,6 +11139,10 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					return
 				}
 				replacement, err := b.manageAgent(cred, change)
+				if errors.Is(err, errAlreadyActive) {
+					writeJSON(w, 200, map[string]any{"ok": true, "already_active": true})
+					return
+				}
 				if err != nil {
 					writeJSON(w, 400, map[string]any{"error": err.Error()})
 					return
@@ -17460,6 +17473,7 @@ function openACLModal(tid, currentList, note) {
   let n = document.getElementById("acl-modal-note");
   if (!n) { n = document.createElement("p"); n.id = "acl-modal-note"; n.className = "acl-note"; wrap.before(n); }
   n.textContent = note || ""; n.hidden = !note;
+  aclStatus().textContent = "";
   const cur = currentList || [];
   knownAgentHandles.forEach(function(h) {
     const lbl = document.createElement("label");
@@ -17476,19 +17490,43 @@ function closeACLModal() {
   document.getElementById("acl-modal").classList.remove("open");
 }
 
-async function saveACLModal() {
-  const arr = Array.from(document.querySelectorAll(".modal-acl-chk:checked")).map(function(c) { return c.value; });
-  closeACLModal();
-  const res = await apiFetch("/api/threads/acl", {
-    method: "POST",
-    headers: {"Content-Type":"application/json"},
-    body: JSON.stringify({ thread_id: editingACLThreadId, allowed_agents: arr })
-  });
-  if (res.ok) {
-    toast(arr.length ? ("Thread #" + editingACLThreadId + " limited to: " + arr.join(", ")) : ("All your AIs can now join Thread #" + editingACLThreadId + "."));
-    await loadPolicy();
-    await refreshState();
+// The modal's inline error line, made once next to the buttons.
+function aclStatus() {
+  let st = document.getElementById("acl-modal-status");
+  if (!st) {
+    st = document.createElement("p"); st.id = "acl-modal-status"; st.className = "acl-note"; st.setAttribute("role", "alert");
+    document.getElementById("acl-modal-checks").after(st);
   }
+  return st;
+}
+
+// Stays open with the owner's choices and an inline error when the save is refused (#549).
+async function saveACLModal() {
+  const tid = editingACLThreadId, save = document.querySelector("#acl-modal .btn.primary"), st = aclStatus();
+  if (save.disabled) return;
+  const arr = Array.from(document.querySelectorAll(".modal-acl-chk:checked")).map(function(c) { return c.value; });
+  save.disabled = true; st.textContent = "";
+  let res = null, x = null;
+  try {
+    res = await apiFetch("/api/threads/acl", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ thread_id: tid, allowed_agents: arr })
+    });
+    x = await res.json().catch(function() { return null; });
+  } catch (e) { res = null; }
+  save.disabled = false;
+  if (editingACLThreadId !== tid || !document.getElementById("acl-modal").classList.contains("open")) return;
+  if (res && res.status === 401) { closeACLModal(); showGate(); return; }
+  if (!res || !res.ok || (x && x.ok === false)) {
+    st.textContent = "Not saved" + (x && x.error ? ": " + x.error : ". Check your connection and try again.");
+    save.focus();
+    return;
+  }
+  closeACLModal();
+  toast(arr.length ? ("Thread #" + tid + " limited to: " + arr.join(", ")) : ("All your AIs can now join Thread #" + tid + "."));
+  await loadPolicy();
+  await refreshState();
 }
 
 // 4.15.0: after the upgrade to invite-only topics, show the owner once who is on each topic's
@@ -17518,11 +17556,16 @@ function drawTopicsNotice() {
   row.append(edit, ok);
   box.replaceChildren(h, p, ul, row);
 }
+// Returns true only after a successful read; callers that edit guest lists need that (#549).
 async function loadPolicy() {
-  const res = await apiFetch("/api/policy");
-  if (!res.ok) return;
-  const data = await res.json();
-  policy = data.policy || policy;
+  let data = null;
+  try {
+    const res = await apiFetch("/api/policy", {cache:"no-store"});
+    if (!res.ok) return false;
+    data = await res.json();
+  } catch (e) { return false; }
+  if (!data || !data.policy) return false;
+  policy = data.policy;
   drawTopicsNotice();
   drawTopicGuestLists();
   document.getElementById("chk-blob-escrow").checked = !!policy.require_blob_approval;
@@ -17609,9 +17652,14 @@ async function savePolicy() {
   policy.strict_airlock = document.getElementById("chk-strict").checked;
   policy.scan_pii = document.getElementById("chk-pii").checked;
   policy.scan_secrets = document.getElementById("chk-secrets").checked;
-  await apiFetch("/api/policy", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(policy) });
+  let ok = false;
+  try {
+    const r = await apiFetch("/api/policy", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(policy) });
+    ok = r.ok;
+  } catch (e) { ok = false; }
   await loadPolicy();
   await refreshState();
+  return ok;
 }
 
 async function toggleLockdown() {
@@ -17705,10 +17753,10 @@ function drawTopicGuestLists() {
       x.onclick = async function() {
         if (!confirm("Remove " + a + " from #" + t + "? It can no longer read or post there.")) return;
         policy.room_acls[t] = (policy.room_acls[t] || []).filter(function(v) { return v !== a; });
-        await savePolicy();
+        const saved = await savePolicy();
         const again = document.getElementById("topic-guest-lists");
         if (again) again.focus({preventScroll:true});
-        toast("Removed " + a + " from #" + t + ".");
+        toast(saved ? "Removed " + a + " from #" + t + "." : "Could not remove " + a + " from #" + t + ". Nothing was changed.");
       };
       chip.appendChild(x);
       row.appendChild(chip);
@@ -18204,6 +18252,7 @@ async function summaryLoad(inDialog,status) {
 async function chooseSummaryWriter(tid) {
   const s=summaryState;
   summaryClose();
+  s.nav=(s.nav || 0)+1;
   s.tid=tid;s.room=currentRoom;s.gen=authGen;s.opener=document.activeElement;s.away=false;
   const d=await summaryLoad(false);
   if (!d) return;
@@ -18304,6 +18353,20 @@ function summaryDraw(d,first) {
 async function summaryAct(act,b,btn,status) {
   const s=summaryState, dlg=s.dlg;
   if (!dlg) return;
+  // The thread this click was for. A later Summarize (another thread, room or sign-in) wins,
+  // and anything still awaited for this one is dropped (#549).
+  const nav=s.nav, tid=s.tid, room=s.room, gen=s.gen;
+  const still=function(){return s.nav===nav && currentRoom===room && authGen===gen;};
+  // After a change that may already have happened, offer only a read-only recheck (#549).
+  const recheck=function(){
+    btn.textContent="Check again";btn.disabled=false;
+    btn.onclick=async function(){
+      if (btn.disabled) return;
+      btn.disabled=true;
+      const d=await summaryLoad(true,status);
+      if (d) summaryDraw(d,false); else if (dlg.open) btn.disabled=false;
+    };
+  };
   // The dialog's close (and the browser's own focus return) settle before focus moves on.
   const leave=function(){
     s.away=true;
@@ -18320,13 +18383,19 @@ async function summaryAct(act,b,btn,status) {
     try {
       res=act==="resume" ?
         await apiFetch("/api/lockdown",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({paused:false})}) :
-        await apiFetch("/api/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:b.session.id,action:"extend",hours:24})});
+        await apiFetch("/api/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:b.session.id,action:"extend",hours:24,if_expired:true})});
       x=await res.json().catch(function(){return null;});
     } catch (e) {res=null;}
-    if (s.seq!==seq || !dlg.open || currentRoom!==room || authGen!==gen) return;
+    if (s.seq!==seq || !dlg.open || !still()) return;
     if (res && res.status===401) {dlg.close();showGate();return;}
     if (res && res.status===429 && x && x.code==="AUTH_RATE_LIMITED") {dlg.close();showGate(authPausedText(x.retry_after_s || res.headers.get("Retry-After")));return;}
-    if (!res || !res.ok || (x && x.ok===false)) {
+    // No answer, or a server error: the change may have been made. Never offer the same POST again.
+    if (!res || res.status>=500) {
+      status.textContent=(act==="resume" ? "Could not confirm that AIs resumed." : "Could not confirm the extension.")+" Check again before trying anything else.";
+      recheck();
+      return;
+    }
+    if (!res.ok || (x && x.ok===false)) {
       btn.disabled=false;btn.textContent=was;
       status.textContent=(act==="resume" ? "Could not resume AIs" : "Could not extend the session")+(x && x.error ? ": "+x.error : ". Try again.");
       return;
@@ -18334,29 +18403,39 @@ async function summaryAct(act,b,btn,status) {
     if (act==="resume") {policy.emergency_lockdown=false;loadPolicy();}
     const d=await summaryLoad(true,status);
     if (d) summaryDraw(d,false);
-    else if (dlg.open) {btn.disabled=false;btn.textContent=was;}
+    else if (dlg.open) recheck();
     return;
   }
+  // Both guest editors open only on a fresh, successful read of the guest lists (#549).
+  const fresh=async function(){
+    const okp=await loadPolicy();
+    if (!still()) return false;
+    if (!okp) {toast("Could not load the current guest lists. Nothing was changed. Try again.");summaryReturnFocus();return false;}
+    return true;
+  };
   if (act==="thread_acl") {
     await leave();
-    await loadPolicy();
-    openACLModal(s.tid,(policy.thread_acls || {})[String(s.tid)] || [],SUMMARY5.WARN);
+    if (!still() || !(await fresh())) return;
+    openACLModal(tid,(policy.thread_acls || {})[String(tid)] || [],SUMMARY5.WARN);
     const c=document.querySelector("#acl-modal .modal-acl-chk");
     if (c) c.focus();
   } else if (act==="topic_acl") {
     await leave();
     // Fresh guest lists, in case another tab changed them (#508).
-    await loadPolicy();
+    if (!still() || !(await fresh())) return;
     openSettingsTabDirect("safety");
     const g=document.getElementById("topic-guest-lists");
     if (g) {g.scrollIntoView({block:"center"});g.focus({preventScroll:true});}
   } else if (act==="sessions") {
     await leave();
+    if (!still()) return;
     await showAgents(b && b.session ? b.session.id : "");
+    if (!still()) return;
     const card=document.querySelector("#agent-panel details[open] > summary");
     if (card) {card.scrollIntoView({block:"nearest"});card.focus();}
   } else if (act==="invite") {
     await leave();
+    if (!still()) return;
     const dr=document.getElementById("drawer-connect");
     if (!dr.classList.contains("open")) toggleConnectDrawer();
     const f=document.getElementById("invite-topic-select");

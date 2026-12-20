@@ -228,6 +228,42 @@ func TestSummary5Blockers(t *testing.T) {
 			t.Fatalf("after extend: %s", p.raw)
 		}
 	})
+	// #549: a retried or duplicated Extend from Summarize adds 24 hours once, never twice.
+	t.Run("extend with if_expired applies once", func(t *testing.T) {
+		f := setup(t)
+		f.eachAgent(t, func(a *AgentCredential) {
+			if a.ID == f.agent.ID {
+				a.ExpiresAt = expired
+			}
+		})
+		body := fmt.Sprintf(`{"id":%q,"action":"extend","hours":24,"if_expired":true}`, f.agent.ID)
+		first := f.request(t, "admin", "POST", "/api/agents", body, 200)
+		if strings.Contains(first, "already_active") {
+			t.Fatalf("first extend skipped: %s", first)
+		}
+		var after1 string
+		f.eachAgent(t, func(a *AgentCredential) {
+			if a.ID == f.agent.ID {
+				after1 = a.ExpiresAt
+			}
+		})
+		again := f.request(t, "admin", "POST", "/api/agents", body, 200)
+		if !strings.Contains(again, `"already_active":true`) {
+			t.Fatalf("second extend not recognised: %s", again)
+		}
+		f.eachAgent(t, func(a *AgentCredential) {
+			if a.ID == f.agent.ID && a.ExpiresAt != after1 {
+				t.Fatalf("second extend moved expiry %s -> %s", after1, a.ExpiresAt)
+			}
+		})
+		// Without the flag the owner's own panel still extends an active session.
+		f.request(t, "admin", "POST", "/api/agents", fmt.Sprintf(`{"id":%q,"action":"extend","hours":24}`, f.agent.ID), 200)
+		f.eachAgent(t, func(a *AgentCredential) {
+			if a.ID == f.agent.ID && a.ExpiresAt == after1 {
+				t.Fatal("plain extend did nothing")
+			}
+		})
+	})
 	t.Run("errors", func(t *testing.T) {
 		f := setup(t)
 		tid := f.post(t, 0).ThreadID
@@ -358,13 +394,17 @@ func TestSummary5PageShape(t *testing.T) {
 	}
 	for _, s := range []string{
 		`apiFetch("/api/lockdown",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({paused:false})})`,
-		`body:JSON.stringify({id:b.session.id,action:"extend",hours:24})`,
+		`body:JSON.stringify({id:b.session.id,action:"extend",hours:24,if_expired:true})`,
 		"if (btn.disabled) return;",
-		"if (s.seq!==seq || !dlg.open || currentRoom!==room || authGen!==gen) return;",
+		"if (s.seq!==seq || !dlg.open || !still()) return;",
+		"const still=function(){return s.nav===nav && currentRoom===room && authGen===gen;};",
+		"if (!res || res.status>=500) {",
+		"else if (dlg.open) recheck();",
+		"if (!okp) {toast(\"Could not load the current guest lists. Nothing was changed. Try again.\");summaryReturnFocus();return false;}",
 		`if (r && r.status===429 && d && d.code==="AUTH_RATE_LIMITED")`,
-		`openACLModal(s.tid,(policy.thread_acls || {})[String(s.tid)] || [],SUMMARY5.WARN);`,
+		`openACLModal(tid,(policy.thread_acls || {})[String(tid)] || [],SUMMARY5.WARN);`,
 		"add(SUMMARY5.override(d.thread_guest_list || []),null);",
-		"await loadPolicy();\n    openSettingsTabDirect(\"safety\");",
+		"if (!still() || !(await fresh())) return;\n    openSettingsTabDirect(\"safety\");",
 		`if (f) {f.scrollIntoView({block:"center"});f.focus({preventScroll:true});}`,
 		"if (!dr.classList.contains(\"open\")) toggleConnectDrawer();",
 		"if (!s.away) summaryReturnFocus();",
@@ -385,5 +425,28 @@ func TestSummary5PageShape(t *testing.T) {
 		if !strings.Contains(page, s) {
 			t.Errorf("missing %q", s)
 		}
+	}
+}
+
+// #549: guest-list editors need a fresh read, and a refused save keeps the editor open with an error.
+func TestSummary5GuestEditorsShape(t *testing.T) {
+	page := buildDashboardHTML("https://example.org", "", "")
+	for _, s := range []string{
+		"if (!res.ok) return false;",
+		"if (!data || !data.policy) return false;",
+		"if (editingACLThreadId !== tid || !document.getElementById(\"acl-modal\").classList.contains(\"open\")) return;",
+		"st.textContent = \"Not saved\" + (x && x.error ? \": \" + x.error : \". Check your connection and try again.\");",
+		"\"Could not remove \" + a + \" from #\" + t + \". Nothing was changed.\"",
+		"s.nav=(s.nav || 0)+1;",
+	} {
+		if !strings.Contains(page, s) {
+			t.Errorf("missing %q", s)
+		}
+	}
+	i := strings.Index(page, "async function saveACLModal()")
+	j := strings.Index(page[i:], "closeACLModal();\n  toast(")
+	k := strings.Index(page[i:], "if (!res || !res.ok || (x && x.ok === false))")
+	if i < 0 || j < 0 || k < 0 || j < k {
+		t.Error("saveACLModal closes before it knows the save worked")
 	}
 }
