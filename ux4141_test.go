@@ -96,7 +96,7 @@ console.log(JSON.stringify(out));`
 		"here":              "active here just now|active here 10m ago|quiet here 4h|not seen here yet",
 		"initials":          "CGOZ",
 		"roomCount":         "Loaded 150 of 363 released and stopped · 2 held (all shown)",
-		"convCount":         "40 loaded here · older messages may exist|40 loaded here",
+		"convCount":         "40 loaded here · older posts may exist|40 loaded here",
 		"liveOver":          "Loaded 12 of 12 released and stopped",
 		"added":             "4:226=2,1=1,4=1",
 		"progress":          "Loading page 3 of up to 10…",

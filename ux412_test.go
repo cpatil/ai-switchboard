@@ -34,7 +34,9 @@ func TestUX412NamesAreConsistent(t *testing.T) {
 	f := setup(t)
 	page := f.request(t, "admin", "GET", "/", "", 200)
 	markup, script := dashboardParts(t, page)
-	old := regexp.MustCompile(`(?i)\b(threads?|topics?|posts?|posted|workspaces?)\b`)
+	// 4.15.0 (#389): the owner's words are Topic, Thread and Post. Room, conversation and message
+	// are wire names only and never appear in what people read.
+	old := regexp.MustCompile(`(?i)\b(rooms?|conversations?|messages?|messaged|workspaces?)\b`)
 	text := regexp.MustCompile(`<[^>]+>`).ReplaceAllString(markup, " ")
 	attrs := regexp.MustCompile(`(?:title|aria-label|placeholder)="([^"]*)"`).FindAllStringSubmatch(markup, -1)
 	seen := []string{}
@@ -49,6 +51,8 @@ func TestUX412NamesAreConsistent(t *testing.T) {
 	sentence := regexp.MustCompile(`[A-Za-z]+ [A-Za-z]+ `)
 	for _, l := range regexp.MustCompile(`"((?:[^"\\\n]|\\.)*)"`).FindAllStringSubmatch(script, -1) {
 		s := regexp.MustCompile(`<[^>]+>`).ReplaceAllString(l[1], " ") // markup built in script: check its text only
+		// Tool calls and parameters agents type keep their wire names: board_context(room, ...), room="x".
+		s = regexp.MustCompile(`\b\w+\([^)]*\)|\broom=`).ReplaceAllString(s, " ")
 		if sentence.MatchString(s) && !strings.HasPrefix(s, ".") && !strings.HasPrefix(s, "#") && old.MatchString(s) {
 			seen = append(seen, "script: "+s)
 		}
@@ -56,7 +60,7 @@ func TestUX412NamesAreConsistent(t *testing.T) {
 	if len(seen) > 0 {
 		t.Fatalf("old names in the UI: %q", seen)
 	}
-	for _, want := range []string{"Conversation #", "New conversation in #", "Reply in #", "Open requests"} {
+	for _, want := range []string{"Thread #", "New thread in #", "Reply in #", "Open requests", "Topics are invite-only"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("missing %q", want)
 		}

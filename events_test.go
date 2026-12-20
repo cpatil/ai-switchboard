@@ -71,8 +71,19 @@ func (f *fixture) streamIDs(t *testing.T, actor, query string, lastEventID int, 
 	return nil, ""
 }
 
+// invite adds an agent to topics, as the owner does from the invite widget (4.15.0 topics are closed).
+func (f *fixture) invite(t *testing.T, agent string, topics ...string) {
+	t.Helper()
+	for _, r := range topics {
+		if err := f.b.inviteToTopic(r, []string{agent}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestEventReplayCoversEveryVisibleRoom(t *testing.T) {
 	f := setup(t)
+	f.invite(t, "chatgpt", "ops", "lab")
 	submit := func(room string, allowed []string) int {
 		m, q, err := f.b.SubmitPost(f.admin, "", "ordinary test message", room, "all", "abstract_no_pii", 0, "Topic", allowed)
 		if err != nil || q != nil || m == nil {
@@ -115,6 +126,7 @@ func TestEventReplayCoversEveryVisibleRoom(t *testing.T) {
 // prefix and the client resumes from the last ID it received (review #165).
 func TestEventReplayBacklogIsNeverSkipped(t *testing.T) {
 	f := setup(t)
+	f.invite(t, "chatgpt", "ops")
 	cursor := f.post(t, 0).ID
 	var want []int
 	for i := 0; i <= eventReplayBudget; i++ { // one more than the budget in #general
@@ -183,6 +195,7 @@ func TestEventReplaySkipsRoomsTheAgentMayNotEnter(t *testing.T) {
 	f := setup(t)
 	cursor := f.post(t, 0).ID
 	f.restrictRooms(t, map[string][]string{"general": {"gemini"}})
+	f.invite(t, "chatgpt", "ops")
 	f.post(t, 0) // in #general, which the agent may not enter
 	m, _, err := f.b.SubmitPost(f.admin, "", "ordinary test message", "ops", "all", "abstract_no_pii", 0, "Topic", nil)
 	if err != nil {
@@ -235,6 +248,7 @@ func TestEventReplayRejectsFutureCursorWithNoRooms(t *testing.T) {
 // that will be replayed, so its live copy can be dropped safely (review #176).
 func TestEventReplayRoomsAndHighWaterShareOneSnapshot(t *testing.T) {
 	f := setup(t)
+	f.invite(t, "chatgpt", "fresh", "later", "newest", "brandnew")
 	cursor := f.post(t, 0).ID
 	agent := f.cred(t, "chatgpt")
 	for i, room := range []string{"fresh", "later", "newest"} {
