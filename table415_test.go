@@ -115,6 +115,12 @@ func TestTable415PageShape(t *testing.T) {
 		"#feed tr.t415-row,#feed tr.t415-detail",
 		"function roomChanged() {\n  resetTableState();",
 		"if (st.room !== currentRoom) resetTableState();",
+		// #436: focusing a thread leaves the table; the header order button is Threads-only;
+		// sign-out clears the table; state vars are hoisted for calls during page load.
+		"if (tid > 0) leaveTable();",
+		"ord.disabled=feedView===\"table\";",
+		"clearMap();closeMap();clearTableView();",
+		"var feedView=\"threads\", tableState=null,",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page missing %q", want)

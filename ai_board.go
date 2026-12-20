@@ -15517,6 +15517,7 @@ function itemOrder(a, b) {
 }
 function threadLatest(t) { let m = ""; t.items.forEach(function(i) { const x = itemTime(i); if (x > m) m = x; }); return m; }
 function toggleFeedOrder() {
+  if (feedView === "table") return;
   feedNewestFirst = !feedNewestFirst;
   try { localStorage.setItem("ab_newest_first", feedNewestFirst ? "1" : "0"); } catch (e) {}
   refreshState();
@@ -15656,7 +15657,7 @@ function signedInPill(who) {
 }
 /*AUTH415-END*/
 function showGate(reason) {
-  clearMap();closeMap();
+  clearMap();closeMap();clearTableView();
   signedOutPill();
   const err = document.getElementById("login-err");
   if (err) err.textContent = reason || "";
@@ -15839,6 +15840,9 @@ function renderReferences(body,refMs) {
 }
 
 function selectThread(tid, topic) {
+  // Opening one thread (peek Open, a request, a summary pin, a typing card) shows it in the
+  // Threads view; the Table view filters threads with its own Thread menu (#436.1).
+  if (tid > 0) leaveTable();
   focusedThreadId = tid || 0;
   document.getElementById("btn-show-all-threads").style.display = focusedThreadId > 0 ? "inline-flex" : "none";
   noteConversation(focusedThreadId, topic || "");
@@ -17743,7 +17747,9 @@ const TABLE415=(function(){
 // Table view (4.15.0 stage 2). The view choice is remembered per board; filters, the open row and
 // pinned rows belong to one topic and one sign-in, and are dropped when either changes. Post text
 // is set with textContent and #N references go through renderReferences, as in the Threads view.
-let feedView="threads", tableState=null, lastTable=null, tableOwner=false, tableFocus=null, viewLoadedFor=null, tableQTimer=0;
+// var, not let: selectThread and roomChanged read these and can run while the page is still loading,
+// before this line; a hoisted var then reads as "not the table" instead of throwing.
+var feedView="threads", tableState=null, lastTable=null, tableOwner=false, tableFocus=null, viewLoadedFor=null, tableQTimer=0;
 // A topic or sign-in change ends the table's filters, open and pinned rows, and any pending
 // redraw, in either view, so an A to B to A round trip starts clean (#434.5).
 function resetTableState() {
@@ -17759,6 +17765,9 @@ function loadFeedView() {
 }
 function paintViewSwitch() {
   ["threads","table"].forEach(function(v){const b=document.getElementById("view-"+v);if (b) b.setAttribute("aria-pressed",String(feedView===v));});
+  // The View menu's order button sorts Threads; the table sorts by its Date header (#436.2).
+  const ord=document.getElementById("flt-order");
+  if (ord) {ord.disabled=feedView==="table";ord.title=feedView==="table" ? "In Table view, sort with the Date \u00b7 Age column header" : "Change post order";}
   const bar=document.getElementById("t415-bar");
   if (bar) bar.hidden=feedView!=="table";
 }
@@ -17769,6 +17778,24 @@ function setFeedView(v) {
     paintViewSwitch();
   }
   return refreshState();
+}
+// Switch to Threads without a refresh of its own, for callers that refresh next.
+function leaveTable() {
+  if (feedView!=="table") return;
+  feedView="threads";
+  try {localStorage.setItem(viewKey(),"threads");} catch (e) {}
+  paintViewSwitch();
+}
+// Signed out: nothing of the last session's table stays on the page or in memory (#436.3).
+function clearTableView() {
+  resetTableState();
+  tableFocus=null;
+  const bar=document.getElementById("t415-bar");
+  if (bar) bar.hidden=true;
+  ["t415-from","t415-to","t415-thread"].forEach(function(id){const el=document.getElementById(id);if (el) {el.replaceChildren();el.dataset.sig="";}});
+  const count=document.getElementById("t415-count");
+  if (count) count.textContent="";
+  document.querySelectorAll("#feed .t415-wrap").forEach(function(w){w.remove();});
 }
 function tableScope() {return API_PREFIX+"|"+currentRoom+"|"+(tableOwner ? "owner" : "guest");}
 function freshTableState() {return {scope:tableScope(),order:feedNewestFirst ? "desc" : "asc",from:"",to:"",tid:"",q:"",open:"",pinned:new Set()};}
