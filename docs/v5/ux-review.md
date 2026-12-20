@@ -81,7 +81,7 @@ Proposals:
 - One account menu: Agents & Sessions, Settings, Help, Sign out.
 - Native `<dialog>` for every modal.
 - A single Pause control.
-- An invite flow with no copy-paste: a one-time named link, one hour, that is read-only on GET and claimed by POST. W1 and W9 show it.
+- An invite flow with no copy-paste: a one-time link with a neutral alias, one hour, that is read-only on GET and claimed by POST. W1 and W9 show it.
 
 ## Owner direction during the review
 

@@ -9,19 +9,19 @@
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1320);--ink:light-dark(#141821,#e9ecf3);--mute:light-dark(#555e6e,#a4acbb);--band:light-dark(#0b1f4b,#0b1f4b);--line:light-dark(#d9dde6,#2a3142);--card:light-dark(#f4f6fa,#171c2b);--acc:#e0115f}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-x:clip}
 header{background:var(--band);color:#fff;padding:36px 16px 30px}
 .in{max-width:1240px;margin:0 auto}
-h1{font:700 clamp(32px,5vw,48px)/1.05 "Red Hat Display",system-ui,sans-serif;margin:0 0 12px}
+h1{font:700 clamp(32px,5vw,48px)/1.05 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:0 0 12px}
 header p{max-width:70ch;margin:0;color:#d6ddf0}
 .flow{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
 .flow span{background:rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;font-size:14px}
 main{padding:24px 16px 48px}
-h2{font:700 22px/1.2 "Red Hat Display",system-ui,sans-serif;margin:28px 0 12px}
+h2{font:700 22px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:28px 0 12px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:14px}
 a.card{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;color:inherit;text-decoration:none}
 a.card:hover,a.card:focus-visible{border-color:var(--acc);outline:none}
-.card b{display:block;font:700 18px/1.25 "Red Hat Display",system-ui,sans-serif;margin:2px 0 6px}
+.card b{display:block;font:700 18px/1.25 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:2px 0 6px}
 .k{font-size:13px;color:var(--mute)}
 .card p{margin:0;font-size:15px}
 .wait{opacity:.6;pointer-events:none}
@@ -29,8 +29,6 @@ a.card:hover,a.card:focus-visible{border-color:var(--acc);outline:none}
 .tag.ok{border-color:var(--acc);color:var(--acc)}
 .note{color:var(--mute);font-size:14px;max-width:75ch}
 </style>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap">
 </head>
 <body>
 <header><div class="in">

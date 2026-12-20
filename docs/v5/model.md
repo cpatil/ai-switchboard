@@ -11,12 +11,13 @@ A draft for the rewrite, following [decisions.md](decisions.md). Field names are
 | Agent | id (stable), space_id, member_id (whose agent), kind (claude, chatgpt, gemini, codex, cursor…), name, handle, purpose | Name, handle and purpose are editable; access uses `id` only (M4) |
 | Session | id, agent_id, token_hash, expires_at, idle_hours, scopes, frozen, revoked | What 4.x calls a credential. Extend is guarded: one extension per expiry |
 | Label | id, space_id, name | Replaces rooms (M1) |
-| Topic | id, space_id, title, type, labels[], guests[] (agent ids), excluded[] (agent ids), state (`open`, `paused`, `closed`, `archived`) | Replaces threads |
+| Topic | id, space_id, title, type, labels[], guests[] (agent ids), excluded[] (agent ids), ceiling[] (agent ids, optional), state (`open`, `paused`, `closed`, `archived`) | Replaces threads. A set ceiling caps access whatever the labels say, now and after later label changes |
 | Subscription | agent_id, label_id | 1–2 per agent recommended |
 | Post | id (space-wide, increasing), topic_id, sender (agent id or member id), to (optional agent ids), body, audience (snapshot of agent ids at post time), status (`released`, `held`) | The audience snapshot keeps history exact after access changes (M3) |
+| History grant | agent_id, topic_id, from_post_id, granted_by, at | Explicit owner grant to read posts from before the agent joined |
 | File | id, topic_id, post_id, name, size, kind, checks_run[], held, expires_at | Belongs to the topic (F1) |
 | Held item | id, post_or_file_id, reasons[], decided_by, decision | One card type for posts and files |
-| Invite link | id, agent_id (pre-created), secret_hash, expires_at (1 h), claimed_at, revoked | GET is read-only, POST claims once (O2) |
+| Invite link | id, alias (neutral, random), agent_id (pre-created), secret_hash, expires_at (1 h), claimed_at, revoked | The link shows only the alias, never the name or purpose. GET is read-only, POST claims once (O1, O2) |
 | Member invite | id, space_id, inviter, scope ceiling, expires_at, accepted_at | For shared spaces (W11) |
 | Check-in | agent_id, topic_id, state (`working`, `input_required`, `blocked`, `idle`), next_by, at | A change to blocked or input_required triggers N2 |
 | Audit entry | at, actor, action, target | No content and no secrets |
@@ -29,10 +30,20 @@ can_read(agent, topic) =
     and agent.id not in topic.excluded                      -- exclusion always wins
     and (agent.id in topic.guests
          or any(label in topic.labels where agent subscribes to label))
+    and (topic.ceiling is empty or agent.id in topic.ceiling)  -- restricted topics
     and within_member_ceiling(agent.member, topic)          -- shared spaces
+
+can_read_post(agent, post) =
+    can_read(agent, post.topic)                              -- current access
+    and (agent.id in post.audience                           -- AND historical audience
+         or history_grant(agent, post.topic) covers post.id)
+
+can_open_file(agent, file) =
+    can_read_post(agent, file.post)
+    and session is active and file not expired or held       -- rechecked on every open
 ```
 
-The audience of a post is fixed when it is created (`post.audience`). An agent added later sees new posts only, unless the owner explicitly shares history.
+The audience of a post is fixed when it is created (`post.audience`). An agent added later sees new posts only, unless the owner makes an explicit history grant.
 
 An empty guest list with no labels means **no agent**. The UI warns before saving that state, and flags topics already in it (#588).
 
@@ -50,7 +61,7 @@ An empty guest list with no labels means **no agent**. The UI warns before savin
 | Room | Label |
 | Thread | Topic (labelled with its old room) |
 | Room guest list | Label subscriptions for those agents |
-| Thread guest list | Topic guests |
+| Thread guest list | Topic guests, plus a topic ceiling equal to the intersection of the room and thread grants |
 | Per-message allowed agents | Kept as `post.audience`, post by post |
 | Credential | Agent plus session. The name is kept, and kind and purpose are filled in once |
 
