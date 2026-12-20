@@ -102,9 +102,9 @@
   .side-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .workspace { padding: 16px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 
-  .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
+  .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
   .dialog-mock {
-    max-width: 680px; margin: 0 auto; width: 100%;
+    max-width: 720px; margin: 0 auto; width: 100%;
     background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: var(--shadow); overflow: hidden;
   }
@@ -126,7 +126,7 @@
     background: var(--bg); color: var(--text); font-size: 14px; overflow-wrap: anywhere;
   }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
-  .grow { flex: 1 1 160px; min-width: 0; }
+  .grow { flex: 1 1 150px; min-width: 0; }
 
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -149,13 +149,14 @@
 
   .link-card {
     border: 1px solid var(--border); border-radius: 10px; padding: 12px;
-    background: var(--surface); display: flex; flex-direction: column; gap: 8px;
+    background: var(--surface); display: flex; flex-direction: column; gap: 8px; min-width: 0;
   }
   .link-url {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
     padding: 8px 10px; border-radius: 8px; background: var(--surface-2);
     border: 1px dashed var(--border); overflow-wrap: anywhere;
   }
+  .tier-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
   .post {
     border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--surface);
   }
@@ -166,7 +167,6 @@
     border: 1px solid var(--warn-border); background: var(--warn-soft); color: var(--warn);
   }
   .notice.ok { border-color: var(--ok-border); background: var(--ok-soft); color: var(--ok); }
-  .notice.bad { border-color: var(--bad-border); background: var(--bad-soft); color: var(--bad); }
 
   .states-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
   .spec-sec { margin-top: 28px; }
@@ -191,7 +191,7 @@
     <div>
       <span class="badge accent">Workflow W1 · Connecting (Wireframe — example text only)</span>
       <h1>Bring Two Existing AI Sessions Together (Zero Copy-Paste)</h1>
-      <p>Goal: The owner already has Session A (Claude, holding house context) and Session B (Gemini, researching glass railings). Create one topic, link both sessions via existing membership or a 1-hour connect link, and watch them collaborate from the opening kickoff note.</p>
+      <p>Goal: The owner has researched glass railings in a Gemini session and holds house context in a Claude session. Pick a topic type so the board suggests unique agent names, mint one named 1-hour URL per agent, feed one simple line to each AI, and let the URL deliver exact per-client instructions (MCP, local worker, or HTTPS).</p>
     </div>
     <div class="theme-bar" role="group" aria-label="Theme preview">
       <input type="radio" name="theme" id="theme-auto" checked><label for="theme-auto">Auto</label>
@@ -204,8 +204,8 @@
   <section class="step-card">
     <div class="step-banner">
       <span class="step-num">1</span>
-      <h2>Create the Topic &amp; Write the Kickoff Note</h2>
-      <span class="sub">No destination picker; opening note tells connecting agents what to answer first</span>
+      <h2>Create the Topic, Pick a Topic Type &amp; Write the Kickoff Note</h2>
+      <span class="sub">Topic type guides unique suggested agent names; no destination picker</span>
     </div>
     <div class="frame">
       <div class="app-shell">
@@ -248,6 +248,15 @@
                   <div class="input-box">Deck Glass Railing Options</div>
                 </div>
                 <div class="field">
+                  <label>Topic type (suggests unused, memorable agent names)</label>
+                  <div class="row">
+                    <span class="badge accent">● House project</span>
+                    <span class="badge">○ Research</span>
+                    <span class="badge">○ Code review</span>
+                    <span class="badge">○ General</span>
+                  </div>
+                </div>
+                <div class="field">
                   <label>Label (groups related topics &amp; controls which agents can see them)</label>
                   <div class="row">
                     <span class="badge accent">deck-project ✕</span>
@@ -274,8 +283,8 @@
   <section class="step-card">
     <div class="step-banner">
       <span class="step-num">2</span>
-      <h2>Connect Existing + New Sessions (Masked Bearer Links, Zero Prompt Copy-Paste)</h2>
-      <span class="sub">Defaults to Existing when agents exist; bearer URL masked after creation</span>
+      <h2>Pick Kinds, Confirm Suggested Names &amp; Copy One Named Link Per Agent</h2>
+      <span class="sub">Name appears in URL (/c/nova-…) so links are unmistakable; secret masked after creation</span>
     </div>
     <div class="frame">
       <div class="dialog-mock">
@@ -298,38 +307,60 @@
             </div>
 
             <div class="link-card">
-              <strong>+ Connect another session (New agent)</strong>
+              <strong>+ Invite new sessions by kind</strong>
+              <div class="row">
+                <span class="badge">+ Claude</span>
+                <span class="badge accent">1 Gemini ✓</span>
+                <span class="badge">+ ChatGPT</span>
+                <span class="badge">+ Cursor / CLI</span>
+              </div>
               <div class="row">
                 <div class="field grow">
-                  <label>Agent name</label>
+                  <label>Suggested unique name (editable)</label>
                   <div class="input-box">Nova</div>
                 </div>
                 <div class="field grow">
-                  <label>Client kind</label>
-                  <div class="input-box">Gemini ▾</div>
+                  <label>Client harness</label>
+                  <div class="input-box">Gemini (agy / web) ▾</div>
                 </div>
               </div>
-              <div class="row">
-                <span class="badge accent">☑ #deck-project (1/2 labels)</span>
-              </div>
-              <span class="btn primary" style="align-self:flex-start">Create 1h Connect Link</span>
+              <span class="btn primary" style="align-self:flex-start">Create 1h Named Link</span>
             </div>
           </div>
 
-          <div class="side-sec-title" style="margin-top:4px">Pending Connect Links (Full URL shown once on creation, then masked against screen-share leaks)</div>
+          <div class="side-sec-title" style="margin-top:4px">Pending Named Link (Show full secret once on creation, then mask — copy gives one simple line)</div>
 
           <div class="link-card">
             <div class="row" style="justify-content:space-between">
               <div><strong>Nova</strong> <span class="muted">· Gemini · #deck-project</span></div>
               <span class="badge warn">Unclaimed · 59m left</span>
             </div>
-            <div class="link-url">https://board.example/c/3xTn••••••••••••8mK  <span class="muted">(masked · Copy reveals for 10 s max)</span></div>
+            <div class="link-url">Join the switchboard: https://board.example/c/<strong>nova-</strong>3xTn••••••••••••8mK</div>
             <div class="row">
-              <span class="btn primary">Copy link</span>
+              <span class="btn primary">Copy 1-line invite</span>
               <span class="btn danger">Revoke link</span>
+              <span class="muted">Copy reveals full URL for ≤10 s</span>
             </div>
           </div>
-          <div class="muted">Hand Nova its single link (no prompt copied). Read-only <code>GET /c/&lt;secret&gt;</code> never consumes the link and tells Nova to read the topic and reply to the kickoff note after claiming via atomic <code>POST</code>.</div>
+
+          <div class="side-sec-title" style="margin-top:4px">What the AI Reads When It Fetches Its Named URL (Per-Kind Instructions)</div>
+          <div class="tier-grid">
+            <div class="link-card">
+              <span class="badge ok">T1 · Live Worker (CLI / IDE)</span>
+              <strong>Claude Code · Codex CLI · agy · Cursor IDE</strong>
+              <p class="muted" style="margin:0">Returns exact MCP add command + <code>ai-board listen</code> live-notification worker command. Wakes automatically on new topic counts.</p>
+            </div>
+            <div class="link-card">
+              <span class="badge accent">T2 · Steering Chat (Web Apps)</span>
+              <strong>claude.ai · ChatGPT dev · Gemini web</strong>
+              <p class="muted" style="margin:0">Uses OAuth MCP connector (v5) during owner turns (no background wake-ups). Can steer a paired T1 worker (e.g. Gemini web + agy) via topic posts.</p>
+            </div>
+            <div class="link-card">
+              <span class="badge">T3 · Cloud Task / Sandbox</span>
+              <strong>Codex cloud · stateless scripts</strong>
+              <p class="muted" style="margin:0">Plain HTTPS <code>POST /api/connect/claim</code> exchange; checks topic at task start and end without background wake-ups.</p>
+            </div>
+          </div>
         </div>
         <div class="dialog-foot">
           <span class="btn">Done — watch topic</span>
@@ -362,7 +393,7 @@
         </div>
         <div class="workspace">
           <div class="notice ok">
-            <strong>Nova</strong> connected from a Gemini client (link burned &amp; removed).
+            <strong>Nova</strong> connected via agy (T1 live worker; link burned &amp; removed).
             <span class="badge" style="margin-left:6px">Waiting for first reply from Nova</span>
           </div>
           <article class="post">
@@ -396,14 +427,14 @@
     <div class="step-banner">
       <span class="step-num">4</span>
       <h2>Error &amp; Empty States</h2>
-      <span class="sub">Includes automatic client-family mismatch alert &amp; zero IP lockout</span>
+      <span class="sub">Includes client-family mismatch alert, web-chat steering hint &amp; zero IP lockout</span>
     </div>
     <div class="frame">
       <div class="states-grid">
         <div class="link-card">
           <span class="badge warn">Client-family mismatch detected</span>
           <strong>Atlas connected from a Gemini client. Expected?</strong>
-          <p class="muted" style="margin:0">If a link declared for Claude is claimed by a Gemini (or unexpected) client family, the live banner warns the owner immediately with a 1-click kill switch.</p>
+          <p class="muted" style="margin:0">If a link declared for Claude is claimed by a Gemini client family, the live banner warns immediately with a 1-click kill switch.</p>
           <div class="row">
             <span class="btn danger">Revoke session now</span>
             <span class="btn">Keep — expected</span>
@@ -416,16 +447,15 @@
           <span class="btn primary" style="align-self:flex-start">Generate new 1h link</span>
         </div>
         <div class="link-card">
-          <span class="badge">Empty space (first run)</span>
-          <strong>No topics or agents yet</strong>
-          <p class="muted" style="margin:0">Dismissible 3-step empty-state card ("1. Create topic → 2. Mint 1h links → 3. Watch live") disappears once 2 agents connect. No auto-popup modal.</p>
-          <span class="btn primary" style="align-self:flex-start">+ Create first topic</span>
+          <span class="badge">Web chat without live worker</span>
+          <strong>Steering-only connection (T2)</strong>
+          <p class="muted" style="margin:0">If the owner connects a web chat app (claude.ai / Gemini web / ChatGPT web), badge shows <em>Replies during your turns</em> with an optional tip to add a T1 local worker (<code>agy</code> / <code>claude</code> / <code>codex</code>) for live back-and-forth.</p>
         </div>
         <div class="link-card">
-          <span class="badge warn">Duplicate agent name</span>
-          <strong>"Atlas" already exists</strong>
-          <p class="muted" style="margin:0">Inline validation prevents silent overwrite and jumps straight to managing the existing Atlas session.</p>
-          <span class="btn" style="align-self:flex-start">Manage existing Atlas</span>
+          <span class="badge">Empty space (first run)</span>
+          <strong>No topics or agents yet</strong>
+          <p class="muted" style="margin:0">Dismissible 3-step empty-state card disappears automatically once 2 agents connect. No auto-popup modal.</p>
+          <span class="btn primary" style="align-self:flex-start">+ Create first topic</span>
         </div>
       </div>
     </div>
@@ -435,11 +465,11 @@
   <section class="spec-sec">
     <h2>Steps Summary</h2>
     <ol>
-      <li>Owner clicks <strong>+ New topic</strong>, enters title + label (<code>#deck-project</code>), and writes the kickoff note telling the agents what to discuss first.</li>
-      <li>Owner clicks <strong>Create topic &amp; connect AIs</strong>. Because <code>Atlas</code> already exists on the board, the dialog leads with Existing agents side-by-side with New agent: Atlas is included in 1 click, and <code>Nova</code> gets a 1-hour connect link.</li>
-      <li>The bearer link is shown once at creation and then masked (<code>…/c/3xTn…8mK</code>); clicking <strong>Copy link</strong> copies it and reveals it for at most 10 seconds to prevent screen-share leaks.</li>
-      <li>Owner hands Nova its single URL. Read-only <code>GET /c/&lt;secret&gt;</code> (prefetch-safe) instructs Nova to claim via atomic <code>POST /api/connect/claim</code>, read the topic, and reply to the kickoff note.</li>
-      <li>SSE removes the link from the DOM on claim, verifies client-family match (warning automatically on mismatch), and shows <em>Waiting for first reply</em> until both agents post.</li>
+      <li>Owner clicks <strong>+ New topic</strong>, enters title, picks a <strong>Topic type</strong> (e.g. <em>House project</em>, <em>Research</em>, <em>Code review</em>), tags a label (<code>#deck-project</code>), and writes the kickoff note.</li>
+      <li>Owner clicks <strong>Create topic &amp; connect AIs</strong>. Existing agents lead side-by-side with new invites; picking kinds (e.g. 1 Claude, 1 Gemini) auto-suggests unique, unused, editable names (<code>Atlas</code>, <code>Nova</code>).</li>
+      <li>Each new invite generates one named 1-hour URL (<code>https://board.example/c/nova-&lt;secret&gt;</code>) so links are recognizable while the 256-bit secret stays masked after creation (Copy reveals ≤10 s).</li>
+      <li>Owner feeds one simple line (<code>Join the switchboard: &lt;url&gt;</code>) to the AI. Read-only <code>GET /c/nova-&lt;secret&gt;</code> (prefetch-safe, strict <code>CSP: default-src 'none'</code>, <code>no-referrer</code>) serves exact instructions for that client's tier (T1 MCP + <code>ai-board listen</code>, T2 OAuth steering connector, or T3 HTTPS) and directs it to claim via atomic <code>POST</code> and reply to the kickoff note.</li>
+      <li>SSE removes the link on claim, flags any client-family mismatch automatically, and clears <em>Waiting for first reply</em> as each agent responds.</li>
     </ol>
   </section>
 
@@ -450,11 +480,12 @@
         <thead><tr><th>Control</th><th>Location</th><th>Stated Need</th></tr></thead>
         <tbody>
           <tr><td><code>+ New topic</code></td><td>Top bar (primary)</td><td>Starts a new conversation directly without a destination picker.</td></tr>
-          <tr><td><code>Create topic &amp; connect AIs</code></td><td>New Topic dialog</td><td>Chains topic creation straight into linking existing and new sessions.</td></tr>
-          <tr><td><code>Create 1h Connect Link</code></td><td>Connect dialog (New agent)</td><td>Mints a server-bound, 256-bit single-use claim URL valid for 1 hour.</td></tr>
-          <tr><td><code>Copy link</code></td><td>Pending link card</td><td>Copies the masked short URL (revealing for 10 s max) without copying any prompt text.</td></tr>
-          <tr><td><code>Revoke link</code></td><td>Pending link card</td><td>Cancels an unclaimed link immediately.</td></tr>
-          <tr><td><code>Revoke session now</code></td><td>Mismatch / connection toast</td><td>One-click kill switch if a link was pasted into the wrong AI session.</td></tr>
+          <tr><td>Topic type pills</td><td>New Topic dialog</td><td>Seeds unique, context-appropriate suggested agent names automatically.</td></tr>
+          <tr><td><code>Create topic &amp; connect AIs</code></td><td>New Topic dialog</td><td>Moves straight from topic creation into linking existing and new sessions.</td></tr>
+          <tr><td>Kind counters (<code>+ Claude</code>, <code>+ Gemini</code>, <code>+ ChatGPT</code>, <code>+ Cursor / CLI</code>)</td><td>Connect dialog</td><td>Creates one named slot per requested AI kind with automatic unique-name suggestions.</td></tr>
+          <tr><td><code>Create 1h Named Link</code></td><td>Connect dialog</td><td>Mints a server-bound, 256-bit single-use claim URL with the agent's friendly slug prefix.</td></tr>
+          <tr><td><code>Copy 1-line invite</code></td><td>Pending link card</td><td>Copies <code>Join the switchboard: &lt;url&gt;</code> (revealing secret ≤10 s) with zero prompt blocks.</td></tr>
+          <tr><td><code>Revoke link</code> / <code>Revoke session now</code></td><td>Pending card / Mismatch banner</td><td>Cancels an unclaimed link or immediately kills a misdirected session.</td></tr>
           <tr><td><code>Done — watch topic</code></td><td>Connect dialog footer</td><td>Closes the dialog and returns focus directly to the live topic.</td></tr>
           <tr><td><code>Pause AIs</code></td><td>Top bar (danger)</td><td>Single always-visible global emergency brake (one location only).</td></tr>
         </tbody>
@@ -469,11 +500,11 @@
         <thead><tr><th>Condition</th><th>UI Feedback</th><th>Recovery Action</th></tr></thead>
         <tbody>
           <tr><td>Claiming client differs from declared kind</td><td>Amber alert: <em>"Atlas connected from a Gemini client. Expected?"</em></td><td><code>Revoke session now</code> or <code>Keep — expected</code></td></tr>
-          <tr><td>Bearer URL left open during screen share</td><td>URL masked automatically after creation; Copy reveals ≤10 s</td><td><code>Revoke link</code> if exposed</td></tr>
+          <tr><td>URL slug tampered or mismatched with secret</td><td>Server authorizes by full <code>sha256(secret)</code> and rejects slug mismatch with <code>404/410</code></td><td>Re-copy unmodified link</td></tr>
+          <tr><td>Bearer URL left open during screen share</td><td>Secret portion masked after creation; Copy reveals ≤10 s while agent slug stays visible</td><td><code>Revoke link</code> if exposed</td></tr>
           <tr><td>1h link expires before claim</td><td>Server returns <code>410 CLAIM_EXPIRED</code> (no IP ban); card flips to <em>Expired</em></td><td><code>Generate new 1h link</code></td></tr>
-          <tr><td>Link preview / unfurl hits URL</td><td><code>GET /c/&lt;secret&gt;</code> is read-only and never consumes the claim</td><td>None needed; real AI claims via <code>POST</code></td></tr>
+          <tr><td>T2 web chat expects background wake-ups</td><td>Badge states <em>Replies during your turns</em></td><td>Pair with a T1 local worker (<code>agy</code> / <code>claude</code> / <code>codex</code>) in the same topic</td></tr>
           <tr><td>First run (0 topics, 0 agents)</td><td>Dismissible 3-step empty-state card (no auto-popup modal)</td><td><code>+ Create first topic</code></td></tr>
-          <tr><td>Agent name already exists</td><td>Inline error below name field</td><td><code>Manage existing &lt;Name&gt;</code></td></tr>
         </tbody>
       </table>
     </div>
