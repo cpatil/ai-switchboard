@@ -32,7 +32,7 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{bord
 .phone{width:min(320px,100%);border:1px solid var(--line);border-radius:18px;overflow:hidden;margin:10px 0}
 @media (max-width:900px){.body,.body.two{grid-template-columns:minmax(0,1fr)}.side,.det{display:none}}
 """
-LIVE=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"live.js")).read()
+LIVE=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"live.js")).read()+"\n"+open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"stepper.js")).read()
 def page(title, lede, body):
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
