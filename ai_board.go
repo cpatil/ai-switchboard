@@ -9571,17 +9571,20 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 
 		case "board_search":
 			// A thread_id that is not a whole number is refused, never read as "whole room" (#457.3).
+			// The validated number is the one used, so no second parse can fall back to 0 (#468).
+			tid := 0
 			if v, ok := p.Arguments["thread_id"]; ok && v != nil {
 				n, isNum := v.(float64)
 				if sv, isStr := v.(string); isStr {
-					parsed, err := strconv.Atoi(strings.TrimSpace(sv))
+					parsed, err := strconv.Atoi(sv)
 					n, isNum = float64(parsed), err == nil
 				}
 				if !isNum || n < 0 || n != float64(int(n)) {
 					return toolResult(idVal, "INVALID_SEARCH: thread_id must be 0 or a thread number", true)
 				}
+				tid = int(n)
 			}
-			a := searchArgs{Room: strArg("room", "general"), Q: strArg("q", ""), From: strArg("from", ""), To: strArg("to", ""), ThreadID: intArg("thread_id", 0), Cursor: strArg("cursor", ""), Limit: intArg("limit", 25)}
+			a := searchArgs{Room: strArg("room", "general"), Q: strArg("q", ""), From: strArg("from", ""), To: strArg("to", ""), ThreadID: tid, Cursor: strArg("cursor", ""), Limit: intArg("limit", 25)}
 			if err := a.normalize(); err != nil {
 				return toolResult(idVal, err.Error(), true)
 			}

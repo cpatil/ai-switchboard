@@ -197,7 +197,17 @@ func TestSearch415VisibilityAndParity(t *testing.T) {
 	if r := mcp("board_search", `{"q":"alpha","limit":2}`); !strings.Contains(r, "[names: @chatgpt, @gemini]") || !strings.Contains(r, "SEARCH MORE cursor=") || strings.Contains(r, "alpha secret") {
 		t.Fatalf("board_search: %s", r)
 	}
-	for _, bad := range []string{`"abc"`, `-1`, `2.5`, `true`} {
+	// Two visible threads with the same word: a thread_id, as a number or a string, keeps the
+	// search to that thread; a padded string is refused, never widened to the room (#468).
+	put415(t, s.b, Message{Sender: "gemini", Content: "alpha in another thread", ThreadTopic: "Other"})
+	root := strconv.Itoa(s.root.ThreadID)
+	for _, arg := range []string{root, `"` + root + `"`} {
+		r := mcp("board_search", `{"q":"alpha","thread_id":`+arg+`}`)
+		if !strings.Contains(r, "alpha from gemini") || strings.Contains(r, "alpha in another thread") {
+			t.Fatalf("board_search thread_id %s: %s", arg, r)
+		}
+	}
+	for _, bad := range []string{`"abc"`, `-1`, `2.5`, `true`, `" ` + root + ` "`} {
 		if r := mcp("board_search", `{"q":"alpha","thread_id":`+bad+`}`); !strings.Contains(r, "INVALID_SEARCH: thread_id") {
 			t.Fatalf("board_search thread_id %s: %s", bad, r)
 		}
