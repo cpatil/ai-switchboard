@@ -154,6 +154,24 @@
     .grid-2 { grid-template-columns: 1fr; }
     .step-banner .sub { margin-left: 0; }
   }
+
+  /* Owner feedback 2026-12-20: compact, and colour only on what needs you. */
+  .page { padding: 16px 12px 40px; }
+  .frame { padding: 8px; }
+  .topbar { padding: 6px 10px; }
+  .sidebar { padding: 8px; gap: 8px; }
+  .side-item { padding: 3px 6px; font-size: 13px; }
+  .side-item.active { background: var(--surface-2); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+  .workspace { padding: 10px; gap: 8px; }
+  .dialog-head { padding: 8px 12px; }
+  .dialog-body { padding: 10px 12px; gap: 8px; }
+  .dialog-foot { padding: 8px 12px; }
+  .input-box { padding: 5px 8px; font-size: 13.5px; }
+  .btn { padding: 3px 10px; min-height: 28px; font-size: 13px; }
+  .btn.danger { background: var(--surface); border-color: var(--border); color: var(--text); }
+  .link-card, .tier-card { padding: 8px; gap: 6px; }
+  .step-banner { padding: 8px 12px; }
+  @media (max-width: 600px) { .frame { padding: 0; } .workspace { padding: 6px; } .grid-2 { grid-template-columns: minmax(0,1fr); } }
 </style>
 </head>
 <body>
