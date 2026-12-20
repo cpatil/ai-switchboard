@@ -6497,7 +6497,8 @@ func (b *Board) newDeriver(ix *messageIndex, pol PrivacyPolicy, cred *AgentCrede
 	return &recipientDeriver{b: b, ix: ix, pol: pol, cred: cred, room: room, authors: map[int]string{}}
 }
 
-// Known: the owner, and active agents invited to this room.
+// Known: the owner, and active agents invited to this topic. Cited authors come only from posts
+// in this same topic that the viewer can read now.
 func (d *recipientDeriver) isKnown(h string) bool {
 	if d.known == nil {
 		d.known = map[string]bool{"admin": true}
@@ -6519,7 +6520,8 @@ func (d *recipientDeriver) author(id int) (string, bool) {
 	a := ""
 	if i := d.ix.slotOf(id); i >= 0 {
 		h := d.ix.meta[i]
-		if h.Sender != "" && (h.Status != "blocked" || d.cred.Role == "admin") && isAgentAllowedInRoom(d.pol, d.cred, h.Room) && isAgentAllowedInThread(d.pol, d.cred, h.Room, h.ThreadID, h.AllowedAgents) {
+		// Same topic only: a post in another topic is unavailable here, as in Peek (#453.2).
+		if h.Sender != "" && h.Room == d.room && (h.Status != "blocked" || d.cred.Role == "admin") && isAgentAllowedInThread(d.pol, d.cred, h.Room, h.ThreadID, h.AllowedAgents) {
 			a = h.Sender
 		}
 	}
@@ -6602,6 +6604,13 @@ func (a *searchArgs) normalize() error {
 	}
 	a.From = strings.TrimPrefix(strings.TrimSpace(a.From), "@")
 	a.To = strings.TrimPrefix(strings.TrimSpace(a.To), "@")
+	// "owner" names the owner in both directions (#453.4).
+	if a.From == "owner" {
+		a.From = "admin"
+	}
+	if a.To == "owner" {
+		a.To = "admin"
+	}
 	if len(a.From) > 64 || len(a.To) > 64 || len(a.Cursor) > 64 {
 		return fmt.Errorf("%w: from, to and cursor are limited to 64 characters", errSearchArgs)
 	}
@@ -6637,8 +6646,6 @@ func searchTo(m Message, to string) bool {
 		return true
 	case "all":
 		return m.Recipient == "" || m.Recipient == "all"
-	case "owner":
-		to = "admin"
 	}
 	return m.Recipient == to || slices.Contains(m.DerivedTo, to)
 }
@@ -18362,13 +18369,15 @@ async function runTableSearch(more) {
   s.seq=seq;s.loading=true;s.error="";s.ctrl=new AbortController();
   redrawTable();
   const live=function(){return tableState===st && st.search===s && s.seq===seq && s.scope===tableScope() && feedView==="table";};
-  let d=null, status=0;
+  let d=null, status=0, retry="";
   try {
     const res=await apiFetch("/api/search",{method:"POST",headers:{"Content-Type":"application/json"},signal:s.ctrl.signal,
       body:JSON.stringify({room:s.args.room,q:s.args.q,from:s.args.from,to:s.args.to,thread_id:s.args.thread_id,cursor:s.cursor,limit:50})});
-    status=res.status;
+    status=res.status;retry=res.headers.get("Retry-After")||"";
     if (status===401) {if (live()) showGate();return;}
     d=await res.json().catch(function(){return null;});
+    // A sign-in pause is not a busy search: it gets the sign-in screen, as every read does (#453.3).
+    if (status===429 && d && d.code==="AUTH_RATE_LIMITED") {if (live()) showGate(authPausedText(d.retry_after_s || retry));return;}
   } catch (e) {d=null;}
   if (!live()) return;
   s.loading=false;s.ctrl=null;
@@ -18710,7 +18719,7 @@ function drawTable(fWrap,topicsMap,d,focus) {
       const chip=tableButton("t415-chip",name,"filter");
       chip.title=r.tid ? "Show only "+name+" (Thread #"+r.tid+")" : "Show only drafts that start a new thread";
       chip.setAttribute("aria-pressed",String(st.tid===String(r.tid)));
-      chip.onclick=function(){st.tid=st.tid===String(r.tid) ? "" : String(r.tid);redrawTable();};
+      chip.onclick=function(){endSearch();st.tid=st.tid===String(r.tid) ? "" : String(r.tid);redrawTable();};
       const ob=tableButton("t415-open","Open","open");
       ob.setAttribute("aria-label","Open "+name+" in Threads view");
       ob.onclick=function(){tableOpenThreads(r,ob);};
@@ -18758,7 +18767,8 @@ function drawTable(fWrap,topicsMap,d,focus) {
     wrap.appendChild(table);
   }
   fWrap.appendChild(wrap);
-  historyButton(fWrap);
+  // Load older pages the loaded posts; under search results it has nothing to do (#453.1).
+  if (!srch) historyButton(fWrap);
   restoreTableFocus(focus);
 }
 /*TABLEUI415-END*/

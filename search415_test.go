@@ -156,6 +156,13 @@ func TestSearch415VisibilityAndParity(t *testing.T) {
 	want("owner to derived", idsOf("admin", `{"to":"claude"}`), s.mention)
 	want("agent to derived from a hidden post", idsOf("chatgpt", `{"to":"claude"}`))
 	want("to all is every broadcast", idsOf("chatgpt", `{"to":"all"}`), s.root, s.fromGemini, s.mention)
+	want("from owner is the owner", idsOf("chatgpt", `{"from":"owner","q":"alpha"}`), s.root, s.mention)
+	// A post in another topic adds no recipient here, even for a viewer who can read it (#453.2).
+	other := put415(t, s.b, Message{Room: "elsewhere", Sender: "gemini", Content: "other topic"})
+	cross := put415(t, s.b, Message{Sender: "admin", Content: fmt.Sprintf("beta cites #%d", other.ID)})
+	if got := msgs415(t, s.search(t, "admin", `{"q":"beta"}`, 200)["messages"]); len(got) != 1 || got[0].ID != cross.ID || got[0].DerivedTo != nil {
+		t.Fatalf("cross-topic citation: %+v", got)
+	}
 	s.search(t, "chatgpt", fmt.Sprintf(`{"q":"alpha","thread_id":%d}`, s.secret.ThreadID), 403)
 
 	// The same viewer-scoped recipients on a page read and in search results.

@@ -161,6 +161,10 @@ func TestTable415PageShape(t *testing.T) {
 		"armTableBack(captureSource(trigger));",
 		"if (d.visibility_key && visKey && d.visibility_key!==visKey) {visKey=d.visibility_key;visibilityChanged();resetFeed();reloadFeed=true;return;}",
 		"if (r.kind!==\"held\" && !cachedPosts.has(r.id)) {",
+		// #453: the thread chip ends a search; no Load older under results; a sign-in pause gets the gate.
+		"chip.onclick=function(){endSearch();",
+		"if (!srch) historyButton(fWrap);",
+		`if (status===429 && d && d.code==="AUTH_RATE_LIMITED") {if (live()) showGate(authPausedText(d.retry_after_s || retry));return;}`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page missing %q", want)
