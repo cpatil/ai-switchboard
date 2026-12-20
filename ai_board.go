@@ -2262,6 +2262,27 @@ func (b *Board) UpdatePolicy(cred *AgentCredential, next PrivacyPolicy) error {
 	return err
 }
 
+// SetLockdown sets the board-wide pause to the given state and touches no other policy field.
+// Setting the state it already has changes nothing (stage 5, #503).
+func (b *Board) SetLockdown(cred *AgentCredential, paused bool) error {
+	if cred == nil || cred.Role != "admin" {
+		return errors.New("board owner required")
+	}
+	changed := false
+	err := b.withLock(true, func() error {
+		pol := b.loadPolicyUnlocked()
+		if pol.EmergencyLockdown == paused {
+			return nil
+		}
+		pol.EmergencyLockdown, changed = paused, true
+		return b.savePolicyUnlocked(pol)
+	})
+	if err == nil && changed {
+		b.broadcast(SSEEvent{Type: "policy"})
+	}
+	return err
+}
+
 func (b *Board) SetThreadACL(cred *AgentCredential, threadID int, allowed []string) ([]string, error) {
 	if cred == nil || cred.Role != "admin" {
 		return nil, errors.New("only board admin can modify thread participant allowlists")
@@ -4301,6 +4322,122 @@ type summaryAgent struct {
 	Agent string `json:"agent"`
 }
 
+// Stage 5 (#500, #503): why no session can write a summary, for the owner only. One blocker per
+// cause: the board-wide pause alone; source posts with no common audience; else one per handle
+// that may read every source post, with its closest-to-eligible session; or no AI at all.
+type summaryBlocker struct {
+	Code     string        `json:"code"`
+	Handle   string        `json:"handle,omitempty"`
+	Session  *summaryAgent `json:"session,omitempty"`
+	Thread   int           `json:"thread,omitempty"`
+	Groups   [][]string    `json:"groups,omitempty"`
+	More     int           `json:"more,omitempty"`
+	Override bool          `json:"override,omitempty"`
+}
+
+var errSummaryNoReleased = errors.New("no released discussion to summarize")
+
+// The session reasons, in check order; a later one is closer to eligible.
+var summarySessionCodes = []string{"topic_excluded", "bound_elsewhere", "expired", "session_paused", "budget"}
+
+// summaryDisjoint lists the distinct audiences of the source posts summaryAudience reads, five at
+// most plus a count of the rest.
+func summaryDisjoint(ix *messageIndex, k threadKey, through int) summaryBlocker {
+	seen := map[string]bool{}
+	var groups [][]string
+	for _, slot := range ix.threads[k] {
+		h := ix.meta[slot]
+		if h.ID > through {
+			break
+		}
+		if h.Status != "released" || h.Summary != nil || len(h.AllowedAgents) == 0 {
+			continue
+		}
+		g := slices.Clone(h.AllowedAgents)
+		slices.Sort(g)
+		g = slices.Compact(g)
+		if key := strings.Join(g, ","); !seen[key] {
+			seen[key] = true
+			groups = append(groups, g)
+		}
+	}
+	bl := summaryBlocker{Code: "disjoint", Groups: groups}
+	if len(groups) > 5 {
+		bl.Groups, bl.More = groups[:5], len(groups)-5
+	}
+	return bl
+}
+
+// summaryBlockers explains an empty writer list. allow is summaryAudience's result: nil means an
+// open thread, where every handle on the board could write; override marks a thread guest list.
+func summaryBlockers(pol PrivacyPolicy, agents []AgentCredential, k threadKey, allow []string, override bool) []summaryBlocker {
+	if pol.EmergencyLockdown {
+		return []summaryBlocker{{Code: "board_paused"}}
+	}
+	byHandle := map[string][]AgentCredential{}
+	for _, a := range agents {
+		if a.Role != "admin" && !a.Revoked {
+			byHandle[a.Agent] = append(byHandle[a.Agent], a)
+		}
+	}
+	if len(byHandle) == 0 {
+		return []summaryBlocker{{Code: "none"}}
+	}
+	var handles []string
+	if allow == nil {
+		for h := range byHandle {
+			handles = append(handles, h)
+		}
+	} else {
+		for _, h := range allow {
+			if h = cleanToken(h, ""); h != "" {
+				handles = append(handles, h)
+			}
+		}
+	}
+	slices.Sort(handles)
+	handles = slices.Compact(handles)
+	var out []summaryBlocker
+	for _, h := range handles {
+		creds := byHandle[h]
+		if len(creds) == 0 {
+			out = append(out, summaryBlocker{Code: "no_session", Handle: h, Override: override})
+			continue
+		}
+		best := summaryBlocker{}
+		rank := -1
+		for _, a := range creds {
+			code, r := "", -1
+			switch {
+			case !isAgentAllowedInRoom(pol, &a, k.room):
+				code = "topic_excluded"
+			case a.BoundThread > 0 && a.BoundThread != k.id:
+				code = "bound_elsewhere"
+			case isCredentialExpired(a):
+				code = "expired"
+			case checkAgentActive(pol, &a) != nil:
+				code = "session_paused"
+			case a.Remaining != nil && *a.Remaining <= 0:
+				code = "budget"
+			default:
+				continue
+			}
+			r = slices.Index(summarySessionCodes, code)
+			if r > rank {
+				rank = r
+				best = summaryBlocker{Code: code, Handle: h, Session: &summaryAgent{a.ID, a.Agent}, Override: override}
+				if code == "bound_elsewhere" {
+					best.Thread = a.BoundThread
+				}
+			}
+		}
+		if rank >= 0 {
+			out = append(out, best)
+		}
+	}
+	return out
+}
+
 // Current explicit thread rules apply to every source. Legacy logs can also
 // have mixed per-message audiences. Intersect those once on request, never
 // on a polling read. An empty intersection is different from an open thread.
@@ -4355,7 +4492,7 @@ func (b *Board) prepareSummary(pol PrivacyPolicy, cred *AgentCredential, k threa
 	}
 	st := ix.threadInfo[k]
 	if st.lastID == 0 {
-		return nil, "", "", errors.New("no released discussion to summarize")
+		return nil, "", "", errSummaryNoReleased
 	}
 	cutoff := st.lastID
 	if cred.Role != "admin" && st.request != nil {
@@ -4434,6 +4571,10 @@ func (b *Board) validateHeldSummary(pol PrivacyPolicy, q *QuarantinedPost) error
 
 func (b *Board) serveSummary(w http.ResponseWriter, r *http.Request, cred *AgentCredential) {
 	fail := func(err error) {
+		if errors.Is(err, errSummaryNoReleased) {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error(), "code": "NO_RELEASED"})
+			return
+		}
 		if !writeMissingThread(w, err) {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
 		}
@@ -4451,7 +4592,8 @@ func (b *Board) serveSummary(w http.ResponseWriter, r *http.Request, cred *Agent
 	}
 	switch r.Method {
 	case http.MethodGet:
-		var writers []summaryAgent
+		writers := []summaryAgent{}
+		var blockers []summaryBlocker
 		err := b.withLock(false, func() error {
 			ix, e := b.indexUnlocked()
 			if e != nil {
@@ -4462,22 +4604,43 @@ func (b *Board) serveSummary(w http.ResponseWriter, r *http.Request, cred *Agent
 			if !ok {
 				return missingThread(room, id)
 			}
-			if ix.threadInfo[k].lastID == 0 {
-				return errors.New("no released discussion to summarize")
+			last := ix.threadInfo[k].lastID
+			if last == 0 {
+				return errSummaryNoReleased
 			}
 			pol := b.loadPolicyUnlocked()
-			allow, e := summaryAudience(ix, pol, k, ix.threadInfo[k].lastID)
+			allow, e := summaryAudience(ix, pol, k, last)
+			if e != nil {
+				// No handle may read every source post. Stage 5: say so instead of failing (#503).
+				if pol.EmergencyLockdown {
+					blockers = []summaryBlocker{{Code: "board_paused"}}
+				} else {
+					blockers = []summaryBlocker{summaryDisjoint(ix, k, last)}
+				}
+				return nil
+			}
+			eligible, e := b.writersUnlocked(pol, k, allow, true)
 			if e != nil {
 				return e
 			}
-			writers, e = b.writersUnlocked(pol, k, allow, true)
-			return e
+			if writers = append(writers, eligible...); len(writers) == 0 {
+				agents, e := b.loadAgentsUnlocked()
+				if e != nil {
+					return e
+				}
+				blockers = summaryBlockers(pol, agents, k, allow, len(pol.ThreadACLs[strconv.Itoa(id)]) > 0 && allow != nil)
+			}
+			return nil
 		})
 		if err != nil {
 			fail(err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "agents": writers})
+		out := map[string]any{"ok": true, "agents": writers}
+		if len(writers) == 0 {
+			out["blockers"] = blockers
+		}
+		writeJSON(w, 200, out)
 	case http.MethodPost:
 		var in struct {
 			SessionID string `json:"session_id"`
@@ -12023,6 +12186,35 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			return
 		}
 
+		if subPath == "/api/lockdown" {
+			r.Body = http.MaxBytesReader(w, r.Body, 4096)
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", true)
+			if !ok {
+				return
+			}
+			if cred.Role != "admin" {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "board owner required"})
+				return
+			}
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			var in struct {
+				Paused *bool `json:"paused"`
+			}
+			if json.NewDecoder(r.Body).Decode(&in) != nil || in.Paused == nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": `send {"paused": true} or {"paused": false}`})
+				return
+			}
+			if err := b.SetLockdown(cred, *in.Paused); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "paused": b.GetPolicy().EmergencyLockdown})
+			return
+		}
+
 		if subPath == "/api/policy" {
 			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyCap)
 			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", r.Method != http.MethodGet)
@@ -13029,6 +13221,12 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .summary-picker::backdrop { background:rgba(0,0,0,.6); }
   .summary-picker p { color:var(--muted); font-size:14px; line-height:1.5; }
   .summary-picker select { display:block; width:100%; margin:7px 0 18px; }
+  .summary-blockers {list-style:none;margin:12px 0;padding:0;display:flex;flex-direction:column;gap:12px;}
+  .summary-blockers li {display:flex;flex-direction:column;align-items:flex-start;gap:6px;font-size:14px;line-height:1.45;}
+  .summary-blockers small {color:var(--muted);font-size:13px;}
+  .summary-status:empty {display:none;}
+  #summary-title:focus-visible {outline:2px solid var(--accent, currentColor);outline-offset:2px;}
+  .acl-note {margin:0 0 12px;font-size:13px;color:var(--tx-bad);}
   .summary-picker form>div { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
   .collapsed-note { color: var(--muted); font-size: 12.5px; }
 
@@ -15875,16 +16073,19 @@ function drawRequests() {
     pop.appendChild(line);
   }
   openRequests.forEach(function(r){if (!reqOnly || r.assignee===reqOnly) row(r,false);});
-  if (doneRequests.length) {
+  // Stage 5 (#499): while filtered to one agent, the done list is that agent's too, so an Undo
+  // always lands on a row that shows.
+  const doneShown=doneRequests.filter(function(r){return !reqOnly || r.assignee===reqOnly;});
+  if (doneShown.length) {
     const t=document.createElement("button");
-    t.type="button";t.className="req-showdone";t.textContent=(showDone ? "Hide done" : "Show done")+" ("+doneRequests.length+")";
+    t.type="button";t.className="req-showdone";t.textContent=(showDone ? "Hide done" : "Show done")+" ("+doneShown.length+")";
     t.onclick=function(){
       showDone=!showDone;drawRequests();
       const again=pop.querySelector(".req-showdone");
       if (again) again.focus({preventScroll:true});
     };
     pop.appendChild(t);
-    if (showDone) doneRequests.forEach(function(r){row(r,true);});
+    if (showDone) doneShown.forEach(function(r){row(r,true);});
   }
   menu.open=keepOpen;
   // A hidden menu still reports its chip as focused until the next layout, so check that too.
@@ -16611,6 +16812,7 @@ function signedInPill(who) {
 }
 /*AUTH415-END*/
 function showGate(reason) {
+  authGen++;summaryClose();
   clearMap();closeMap();clearTableView();
   signedOutPill();
   const err = document.getElementById("login-err");
@@ -17240,11 +17442,15 @@ async function saveGoogleClientID() {
   }
 }
 
-function openACLModal(tid, currentList) {
+function openACLModal(tid, currentList, note) {
   editingACLThreadId = tid;
   document.getElementById("acl-modal-title").textContent = "Who Can Join Thread #" + tid + "?";
   const wrap = document.getElementById("acl-modal-checks");
   wrap.innerHTML = "";
+  // Stage 5: why the guest list matters here, when opened from Summarize (#503).
+  let n = document.getElementById("acl-modal-note");
+  if (!n) { n = document.createElement("p"); n.id = "acl-modal-note"; n.className = "acl-note"; wrap.before(n); }
+  n.textContent = note || ""; n.hidden = !note;
   const cur = currentList || [];
   knownAgentHandles.forEach(function(h) {
     const lbl = document.createElement("label");
@@ -17930,45 +18136,220 @@ function markPriority(box,tid) {
     (box.querySelector(".summary-pin") || box.querySelector(".thread-head")).after(bar);
   }
 }
+/*SUMMARY5-BEGIN*/
+// Stage 5 (#500, #503): the reason for each blocker the board reports, and the one fix that
+// matches it. Pure, so Node tests run it as served.
+const SUMMARY5=(function(){
+  function who(h){return "@"+h;}
+  function sid(x){return x && x.id ? " (session "+String(x.id).slice(-6)+")" : "";}
+  const WARN="A thread guest list replaces each post\u2019s own audience, including past posts: anyone you list can read every post in this thread.";
+  function row(b,topic) {
+    switch (b && b.code) {
+    case "board_paused": return {text:"All AIs are paused board-wide.",act:"resume",label:"Resume AIs"};
+    case "disjoint": {
+      const g=(b.groups||[]).map(function(x){return x.map(who).join(", ");}).join(" | ")+(b.more>0 ? " | "+b.more+" more" : "");
+      return {text:"Posts in this thread went to different audiences ("+g+"), so no AI may read all of them.",act:"thread_acl",label:"Set a thread guest list\u2026",warn:true};
+    }
+    case "no_session": return {text:who(b.handle)+" has no active session.",act:"invite",label:"Invite AI"};
+    case "topic_excluded": return {text:who(b.handle)+" is not on the #"+topic+" guest list.",act:"topic_acl",label:"Edit topic guest list"};
+    case "bound_elsewhere": return {text:who(b.handle)+"\u2019s session is limited to thread #"+b.thread+".",act:"invite",label:"Invite AI"};
+    case "expired": return {text:who(b.handle)+"\u2019s session expired"+sid(b.session)+".",act:"extend",label:"Extend 24 h"};
+    case "session_paused": return {text:who(b.handle)+"\u2019s session is paused"+sid(b.session)+".",act:"sessions",label:"Manage sessions"};
+    case "budget": return {text:who(b.handle)+" is out of posts"+sid(b.session)+".",act:"sessions",label:"Manage sessions"};
+    case "none": return {text:"No AI is connected to this board.",act:"invite",label:"Invite AI"};
+    }
+    return {text:"Something else is stopping a summary. Refresh and try again.",act:"",label:""};
+  }
+  // A thread guest list stands in for the posts' own audiences: shown once, with its editor.
+  function override(list) {
+    return {text:"This thread has its own guest list: "+(list.length ? list.map(who).join(", ") : "none")+".",act:"thread_acl",label:"Edit thread guest list",warn:true};
+  }
+  return {row:row,override:override,WARN:WARN};
+})();
+/*SUMMARY5-END*/
+// One summary dialog at a time. seq drops answers that arrive after the dialog closed, the topic
+// changed or the owner signed out (authGen); away skips returning focus when another panel opens.
+let summaryState={seq:0,dlg:null,tid:0,room:"",gen:0,opener:null,away:false};
+let authGen=0;
+function summaryPath() {return "/api/threads/summary?room="+encodeURIComponent(summaryState.room)+"&thread_id="+summaryState.tid;}
+function summaryClose() {const s=summaryState;if (s.dlg && s.dlg.open) s.dlg.close();}
+// The writers, or why there are none. inDialog: the answer only counts while the dialog is open.
+async function summaryLoad(inDialog,status) {
+  const s=summaryState, seq=++s.seq;
+  const live=function(){return s.seq===seq && currentRoom===s.room && authGen===s.gen && (!inDialog || !!(s.dlg && s.dlg.open));};
+  let r=null, d=null;
+  try {r=await apiFetch(summaryPath(),{cache:"no-store"});} catch (e) {r=null;}
+  if (!live()) return null;
+  if (r && r.status===401) {summaryClose();showGate();return null;}
+  if (r) d=await r.json().catch(function(){return null;});
+  if (!live()) return null;
+  if (r && r.status===429 && d && d.code==="AUTH_RATE_LIMITED") {summaryClose();showGate(authPausedText(d.retry_after_s || r.headers.get("Retry-After")));return null;}
+  if (!r || !r.ok || !d || !d.ok) {
+    const msg=!r ? "Could not reach the board. Try again." : d && d.code==="NO_RELEASED" ? "This thread has no sent posts yet." :
+      r.status===404 ? "This thread no longer exists." : "Could not check this thread"+(d && d.error ? ": "+d.error : "")+".";
+    if (inDialog && status) status.textContent=msg; else toast(msg);
+    return null;
+  }
+  return d;
+}
 async function chooseSummaryWriter(tid) {
-  const room = currentRoom;
-  const path = "/api/threads/summary?room="+encodeURIComponent(room)+"&thread_id="+tid;
-  const r = await apiFetch(path);
-  if (!r.ok) { toast("Only a thread with released posts can be summarized."); return; }
-  const agents = (await r.json()).agents || [];
-  if (currentRoom !== room) return;
-  if (!agents.length) { toast("No active AI with permission to reply. Invite one first."); return; }
-  const dialog = document.createElement("dialog");
-  dialog.className = "summary-picker";
-  dialog.setAttribute("aria-labelledby","summary-title");
-  dialog.innerHTML = '<form><strong id="summary-title">Summarize thread #'+tid+'</strong>' +
-    '<p>Ask an AI with access to this thread. Its reply will go through the usual privacy review. Only readers with access to the sources can see the summary. The request expires in one hour.</p>' +
-    '<label>Choose a session<select required></select></label>' +
-    '<div><button type="button" class="btn">Cancel</button><button class="btn primary" type="submit">Request summary</button></div></form>';
-  const select = dialog.querySelector("select");
-  agents.forEach(function(a) {
-    const repeated = agents.some(function(b) { return a.agent===b.agent && a.id!==b.id; });
-    select.add(new Option("@"+a.agent+(repeated ? " · "+a.id.slice(-6) : ""), a.id));
-  });
-  dialog.querySelector("button").onclick = function(){ dialog.close(); };
-  dialog.onclose = function(){ dialog.remove(); };
-  dialog.querySelector("form").onsubmit = async function(ev){
-    ev.preventDefault();
-    if (room!==currentRoom) { dialog.close(); return; }
-    const btn = dialog.querySelector("button[type=submit]");
-    btn.disabled=true;
-    try {
-      const res=await apiFetch(path,{method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({session_id:select.value})});
-      const d=await res.json();
-      if (!res.ok) { toast(d.error || "Could not request a summary."); return; }
-      dialog.close();
-      toast("Requested a summary from @"+d.message.recipient+".");
-      await refreshState();
-    } catch(e) { toast("Check the thread before requesting again."); }
-    finally { btn.disabled=false; }
+  const s=summaryState;
+  summaryClose();
+  s.tid=tid;s.room=currentRoom;s.gen=authGen;s.opener=document.activeElement;s.away=false;
+  const d=await summaryLoad(false);
+  if (!d) return;
+  const dlg=document.createElement("dialog");
+  dlg.className="summary-picker";dlg.setAttribute("aria-labelledby","summary-title");
+  dlg.onclose=function(){
+    s.seq++;dlg.remove();
+    if (s.dlg===dlg) s.dlg=null;
+    if (!s.away) summaryReturnFocus();
+    s.away=false;
   };
-  document.body.appendChild(dialog);
-  dialog.showModal();
+  s.dlg=dlg;
+  document.body.appendChild(dlg);
+  dlg.showModal();
+  summaryDraw(d,true);
+}
+// Back to Summarize, or to its thread's menu when the button was redrawn or its menu closed.
+function summaryReturnFocus() {
+  const s=summaryState, o=s.opener;
+  if (o && o.isConnected && o.getClientRects().length) {o.focus({preventScroll:true});return;}
+  const box=document.getElementById("conversation-"+s.tid);
+  const alt=box && (box.querySelector('[data-act="summary"]') || null);
+  if (alt && alt.getClientRects().length) {alt.focus({preventScroll:true});return;}
+  const menu=box && box.querySelector(".post-menu > summary");
+  if (menu) menu.focus({preventScroll:true});
+}
+function summaryButton(text,cls) {const b=document.createElement("button");b.type="button";b.className=cls || "btn";b.textContent=text;return b;}
+// first: focus the first control (on open); otherwise the heading (after a refetch).
+function summaryDraw(d,first) {
+  const s=summaryState, dlg=s.dlg;
+  if (!dlg) return;
+  const form=document.createElement("form");
+  const h=document.createElement("strong");h.id="summary-title";h.tabIndex=-1;
+  const status=document.createElement("p");status.className="summary-status";status.setAttribute("role","status");
+  const foot=document.createElement("div");
+  const agents=d.agents || [];
+  if (agents.length) {
+    h.textContent="Summarize thread #"+s.tid;
+    const p=document.createElement("p");
+    p.textContent="Ask an AI with access to this thread. Its reply will go through the usual privacy review. Only readers with access to the sources can see the summary. The request expires in one hour.";
+    const lab=document.createElement("label");lab.append("Choose a session");
+    const sel=document.createElement("select");sel.required=true;lab.appendChild(sel);
+    agents.forEach(function(a){
+      const repeated=agents.some(function(b){return a.agent===b.agent && a.id!==b.id;});
+      sel.add(new Option("@"+a.agent+(repeated ? " \u00b7 "+a.id.slice(-6) : ""),a.id));
+    });
+    const cancel=summaryButton("Cancel"), go=summaryButton("Request summary","btn primary");go.type="submit";
+    cancel.onclick=function(){dlg.close();};
+    foot.append(cancel,go);
+    form.append(h,p,lab,status,foot);
+    form.onsubmit=async function(ev){
+      ev.preventDefault();
+      if (go.disabled) return;
+      const seq=++s.seq, room=s.room, gen=s.gen;
+      const live=function(){return s.seq===seq && dlg.open && currentRoom===room && authGen===gen;};
+      go.disabled=true;
+      try {
+        const res=await apiFetch(summaryPath(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session_id:sel.value})});
+        if (!live()) return;
+        if (res.status===401) {dlg.close();showGate();return;}
+        const x=await res.json().catch(function(){return null;});
+        if (!live()) return;
+        if (res.status===429 && x && x.code==="AUTH_RATE_LIMITED") {dlg.close();showGate(authPausedText(x.retry_after_s || res.headers.get("Retry-After")));return;}
+        if (!res.ok || !x || !x.ok) {status.textContent=(x && x.error) || "Could not request a summary.";return;}
+        dlg.close();
+        toast("Requested a summary from @"+x.message.recipient+".");
+        await refreshState();
+      } catch (e) {if (live()) status.textContent="Check the thread before requesting again.";}
+      finally {go.disabled=false;}
+    };
+    dlg.replaceChildren(form);
+    sel.focus();
+    return;
+  }
+  h.textContent="No AI can summarize this thread yet";
+  const list=document.createElement("ul");list.className="summary-blockers";
+  const bl=d.blockers || [];
+  const add=function(v,b){
+    const li=document.createElement("li");
+    const t=document.createElement("span");t.textContent=v.text;li.appendChild(t);
+    if (v.warn) {const w=document.createElement("small");w.textContent=SUMMARY5.WARN;li.appendChild(w);}
+    if (v.act) {const btn=summaryButton(v.label);btn.dataset.act=v.act;btn.onclick=function(){summaryAct(v.act,b,btn,status);};li.appendChild(btn);}
+    list.appendChild(li);
+  };
+  if (bl.some(function(b){return b.override;})) add(SUMMARY5.override((policy.thread_acls || {})[String(s.tid)] || []),null);
+  bl.forEach(function(b){add(SUMMARY5.row(b,s.room),b);});
+  if (!bl.length) add(SUMMARY5.row(null,s.room),null);
+  const close=summaryButton("Close");close.onclick=function(){dlg.close();};
+  foot.appendChild(close);
+  form.append(h,list,status,foot);
+  form.onsubmit=function(ev){ev.preventDefault();};
+  dlg.replaceChildren(form);
+  if (first) (list.querySelector("button") || close).focus(); else h.focus();
+}
+// Each fix: Resume and Extend change state here, then the dialog asks again; the others close it
+// and put focus in the panel that holds the fix. Nothing is saved without the owner's own click.
+async function summaryAct(act,b,btn,status) {
+  const s=summaryState, dlg=s.dlg;
+  if (!dlg) return;
+  // The dialog's close (and the browser's own focus return) settle before focus moves on.
+  const leave=function(){
+    s.away=true;
+    return new Promise(function(done){
+      dlg.addEventListener("close",function(){requestAnimationFrame(function(){done();});},{once:true});
+      dlg.close();
+    });
+  };
+  if (act==="resume" || act==="extend") {
+    if (btn.disabled) return;
+    const was=btn.textContent, seq=++s.seq, room=s.room, gen=s.gen;
+    btn.disabled=true;btn.textContent=act==="resume" ? "Resuming\u2026" : "Extending\u2026";status.textContent="";
+    let res=null, x=null;
+    try {
+      res=act==="resume" ?
+        await apiFetch("/api/lockdown",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({paused:false})}) :
+        await apiFetch("/api/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:b.session.id,action:"extend",hours:24})});
+      x=await res.json().catch(function(){return null;});
+    } catch (e) {res=null;}
+    if (s.seq!==seq || !dlg.open || currentRoom!==room || authGen!==gen) return;
+    if (res && res.status===401) {dlg.close();showGate();return;}
+    if (res && res.status===429 && x && x.code==="AUTH_RATE_LIMITED") {dlg.close();showGate(authPausedText(x.retry_after_s || res.headers.get("Retry-After")));return;}
+    if (!res || !res.ok || (x && x.ok===false)) {
+      btn.disabled=false;btn.textContent=was;
+      status.textContent=(act==="resume" ? "Could not resume AIs" : "Could not extend the session")+(x && x.error ? ": "+x.error : ". Try again.");
+      return;
+    }
+    if (act==="resume") {policy.emergency_lockdown=false;loadPolicy();}
+    const d=await summaryLoad(true,status);
+    if (d) summaryDraw(d,false);
+    else if (dlg.open) {btn.disabled=false;btn.textContent=was;}
+    return;
+  }
+  if (act==="thread_acl") {
+    await leave();
+    await loadPolicy();
+    openACLModal(s.tid,(policy.thread_acls || {})[String(s.tid)] || [],SUMMARY5.WARN);
+    const c=document.querySelector("#acl-modal .modal-acl-chk");
+    if (c) c.focus();
+  } else if (act==="topic_acl") {
+    await leave();
+    openSettingsTabDirect("safety");
+    const g=document.getElementById("topic-guest-lists");
+    if (g) {g.scrollIntoView({block:"center"});g.focus({preventScroll:true});}
+  } else if (act==="sessions") {
+    await leave();
+    await showAgents(b && b.session ? b.session.id : "");
+    const card=document.querySelector("#agent-panel details[open] > summary");
+    if (card) {card.scrollIntoView({block:"nearest"});card.focus();}
+  } else if (act==="invite") {
+    await leave();
+    const dr=document.getElementById("drawer-connect");
+    if (!dr.classList.contains("open")) toggleConnectDrawer();
+    const f=document.getElementById("invite-topic-select");
+    if (f) {f.scrollIntoView({block:"nearest"});f.focus({preventScroll:true});}
+  }
 }
 
 async function openDigest(tid,topic) {
