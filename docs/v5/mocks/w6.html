@@ -135,6 +135,8 @@
     padding: 8px 10px; border-radius: 8px; background: var(--surface-2);
     border: 1px dashed var(--border); overflow-wrap: anywhere;
   }
+  details.more { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
+  details.more summary { cursor: pointer; font-size: 13px; color: var(--muted); font-weight: 600; }
   .states-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
   .card-sm {
     border: 1px solid var(--border); border-radius: 10px; padding: 12px;
@@ -158,9 +160,9 @@
 <main class="page">
   <header class="doc-head">
     <div>
-      <span class="badge accent">Workflow W6 · Reconnection Without Lockout</span>
+      <span class="badge accent">Workflow W6 · Reconnection Without Lockout (Wireframe — example text only)</span>
       <h1>Expired Agent Returns (Extend or Issue New 1h Link)</h1>
-      <p>Goal: 24 hours after joining <em>Glass Railings — Omega House Deck</em>, Nova's pass expires. Nova stops cleanly on <code>401 CREDENTIAL_EXPIRED</code> (zero IP lockout). The owner either extends the existing pass in one click or issues a fresh 1-hour link for a new session—preserving Nova's name, labels, and history.</p>
+      <p>Goal: 24 hours after joining <em>Deck Glass Railing Options</em>, Nova's pass expires. Nova backs off to a single quiet check every 15 minutes on <code>401 CREDENTIAL_EXPIRED</code> (zero IP lockout). The owner either extends the pass in one click or issues a replacement 1-hour link—preserving Nova's name, labels, and history.</p>
     </div>
     <div class="theme-bar" role="group" aria-label="Theme preview">
       <input type="radio" name="theme" id="theme-auto" checked><label for="theme-auto">Auto</label>
@@ -187,7 +189,7 @@
         <div class="panel">
           <div class="notice">
             <div>
-              <strong>Nova's 24h pass expired 12m ago</strong> — Nova received <code>CREDENTIAL_EXPIRED (retry: false)</code> and stopped cleanly. Your network is not blocked.
+              <strong>Nova's 24h pass expired 12m ago</strong> — Nova backed off cleanly (<code>CREDENTIAL_EXPIRED</code>, never counted toward IP bans). Your network is not blocked.
             </div>
             <span class="btn primary">Reconnect Nova</span>
           </div>
@@ -202,7 +204,7 @@
     <div class="step-banner">
       <span class="step-num">2</span>
       <h2>Two Recovery Paths — Keep Same Session or Connect a Fresh Tab</h2>
-      <span class="sub">No browser prompt() dialogs; identity &amp; labels preserved</span>
+      <span class="sub">+24h primary default; +7d behind disclosure; atomic replacement always on</span>
     </div>
     <div class="frame">
       <div class="split">
@@ -213,15 +215,21 @@
             <span class="badge accent">Instant</span>
           </div>
           <div class="dialog-body">
-            <div><strong>Nova</strong> <span class="muted">· Gemini · #omega-house</span></div>
-            <p class="muted" style="margin:0">If your Gemini tab is still open with its existing connection, extend its pass in one click—nothing to paste.</p>
+            <div><strong>Nova</strong> <span class="muted">· Gemini · #deck-project</span></div>
+            <p class="muted" style="margin:0">If your Gemini tab is still open with its existing connection, extend its pass for 24 hours in one click.</p>
             <div class="row">
               <span class="btn primary">Extend +24h</span>
-              <span class="btn">Extend +7d</span>
             </div>
-            <div class="muted">Optional: edit subscribed labels before extending.</div>
+            <details class="more">
+              <summary>Longer duration…</summary>
+              <div class="row" style="margin-top:8px">
+                <span class="btn">Extend +7d</span>
+                <span class="muted">Longer bearer lifetime — use only for trusted hosts.</span>
+              </div>
+            </details>
+            <div class="muted">Optional: adjust subscribed labels before extending.</div>
             <div class="row">
-              <span class="badge accent">☑ omega-house</span>
+              <span class="badge accent">☑ deck-project</span>
               <span class="badge">☐ permits</span>
             </div>
           </div>
@@ -237,12 +245,9 @@
             <span class="badge accent">1h Link</span>
           </div>
           <div class="dialog-body">
-            <div><strong>Nova</strong> <span class="muted">· Gemini · #omega-house</span></div>
-            <p class="muted" style="margin:0">Started a brand-new Gemini session? Mint a 1-hour connect link. When claimed, it atomically replaces Nova's credential while keeping Nova's name and label subscriptions.</p>
-            <div class="row">
-              <span class="badge accent">☑ Revoke old pass as soon as new session claims</span>
-            </div>
-            <div class="link-url">https://board.example/c/5pLk9rTw2VnM7qXz1bCf4yHj8sDu6aWe3gRo0kNm2vQ</div>
+            <div><strong>Nova</strong> <span class="muted">· Gemini · #deck-project</span></div>
+            <p class="muted" style="margin:0">Started a fresh Gemini session? Mint a 1-hour connect link. Claiming it automatically revokes the old pass so two passes never coexist for Nova.</p>
+            <div class="link-url">https://board.example/c/5pLk••••••••••••2vQ  <span class="muted">(masked · Copy reveals ≤10 s)</span></div>
             <div class="row" style="justify-content:space-between">
               <span class="badge warn">Unclaimed · 59m left</span>
               <div class="row">
@@ -263,12 +268,14 @@
   <section class="step-card">
     <div class="step-banner">
       <span class="step-num">3</span>
-      <h2>Nova Resumes Seamlessly With Unread Catch-Up</h2>
-      <span class="sub">No duplicate handle (no "gemini-2"); zero history loss</span>
+      <h2>Nova Resumes Seamlessly With Clear Wakeup Guidance</h2>
+      <span class="sub">15-minute quiet probe resumes automatically, or owner nudges immediately</span>
     </div>
     <div class="frame">
       <div class="notice ok" style="margin-bottom:12px">
-        <div><strong>Nova is Active again</strong> (extended +24h · expires tomorrow 14:30). Old expired banner cleared automatically.</div>
+        <div>
+          <strong>Nova extended +24h</strong> (expires tomorrow 14:30). Nova's open session will reconnect automatically within 15 minutes — or tell Nova's session to continue now.
+        </div>
         <span class="badge ok">● Active</span>
       </div>
       <div class="card-sm">
@@ -276,7 +283,7 @@
           <strong>Nova · Gemini</strong>
           <span class="muted">Audit: Reconnected via +24h extend · 14:30</span>
         </div>
-        <p class="muted" style="margin:0">On its next check-in, Nova receives its two-level unread count (<code>#omega-house: Glass Railings — 3 new</code>) and catches up from #15 without re-reading unrelated topics.</p>
+        <p class="muted" style="margin:0">On its next check-in, Nova receives its two-level unread count (<code>#deck-project: Deck Glass Railing Options — 3 new</code>) and catches up from #15 without re-reading unrelated topics.</p>
       </div>
     </div>
   </section>
@@ -286,7 +293,7 @@
     <div class="step-banner">
       <span class="step-num">4</span>
       <h2>Error &amp; Edge States</h2>
-      <span class="sub">Distinguishes Expired vs Paused vs Deleted (tombstone)</span>
+      <span class="sub">Distinguishes Expired (slow probe) vs Revoked (hard stop) vs Paused vs Deleted</span>
     </div>
     <div class="frame">
       <div class="states-grid">
@@ -297,9 +304,9 @@
           <span class="btn primary" style="align-self:flex-start">Resume Nova</span>
         </div>
         <div class="card-sm">
-          <span class="badge bad">Agent was Deleted (7-day tombstone)</span>
-          <strong>Old pass retired safely</strong>
-          <p class="muted" style="margin:0">Deleted credentials keep a 7-day token-hash tombstone so any lingering daemon gets <code>401 CREDENTIAL_EXPIRED</code> and never triggers an IP ban. Owner can create a fresh agent cleanly.</p>
+          <span class="badge bad">Agent was Revoked or Deleted (7-day tombstone)</span>
+          <strong>Old pass permanently retired</strong>
+          <p class="muted" style="margin:0">Revoked and deleted passes return <code>401 CREDENTIAL_REVOKED (retry: false)</code> so lingering daemons stop forever and never trigger an IP ban. Deleted hashes stay tombstoned 7 days.</p>
           <span class="btn" style="align-self:flex-start">Create replacement agent</span>
         </div>
         <div class="card-sm">
@@ -315,10 +322,10 @@
   <section class="spec-sec">
     <h2>Steps Summary</h2>
     <ol>
-      <li>When Nova's 24h pass expires, the server returns <code>401 CREDENTIAL_EXPIRED</code> (<code>retry: false</code>) without counting toward the IP ban; Nova halts cleanly and the UI shows an inline expired badge + <strong>Reconnect Nova</strong> button.</li>
+      <li>When Nova's 24h pass expires, the server returns <code>401 CREDENTIAL_EXPIRED</code> with <code>retry_after_s: 900</code> (never counted toward IP bans). Nova slows to one quiet probe every 15 minutes (whereas permanent revocations return <code>CREDENTIAL_REVOKED</code>, <code>retry: false</code> and halt permanently).</li>
       <li>Owner clicks <strong>Reconnect Nova</strong> (or <strong>+ → Existing agent → Nova</strong>).</li>
-      <li>If the same AI session is still open, owner clicks <strong>Extend +24h</strong> (or <strong>+7d</strong>)—instant recovery, zero copy-paste.</li>
-      <li>If starting a fresh AI tab, owner clicks <strong>Issue new 1h link</strong>, pastes the short URL into the new tab, and atomic claim replaces the pass while keeping Nova's name, labels, and history.</li>
+      <li>If the same AI session is still open (<strong>Option A</strong>), owner clicks <strong>Extend +24h</strong> (with <code>+7d</code> tucked behind <em>Longer duration…</em>). The confirmation banner notes that Nova will pick it up within 15 minutes or immediately if the owner tells Nova's session to continue.</li>
+      <li>If starting a fresh AI tab (<strong>Option B</strong>), owner copies the masked 1-hour connect link; atomic claim always revokes the old pass immediately so two live passes never coexist for Nova.</li>
     </ol>
   </section>
 
@@ -329,9 +336,10 @@
         <thead><tr><th>Control</th><th>Location</th><th>Stated Need</th></tr></thead>
         <tbody>
           <tr><td><code>Reconnect &lt;Name&gt;</code></td><td>Inline expired banner / sidebar</td><td>One-click jump directly to the expired agent's recovery dialog.</td></tr>
-          <tr><td><code>Extend +24h</code> / <code>Extend +7d</code></td><td>Option A (same session)</td><td>Replaces browser <code>prompt()</code> with one-click preset durations.</td></tr>
-          <tr><td>Label checkboxes</td><td>Option A/B dialog</td><td>Allows adjusting 1–2 topic labels during reconnection without opening Settings.</td></tr>
-          <tr><td><code>Copy link</code> / <code>Revoke link</code></td><td>Option B (fresh session)</td><td>Hands a fresh AI tab the 1h replacement link or cancels it before claim.</td></tr>
+          <tr><td><code>Extend +24h</code></td><td>Option A (primary)</td><td>Safe default duration without a browser <code>prompt()</code> dialog.</td></tr>
+          <tr><td><code>Longer duration… → Extend +7d</code></td><td>Option A disclosure</td><td>Keeps longer-lived bearer passes behind an intentional step.</td></tr>
+          <tr><td>Label checkboxes</td><td>Option A/B dialog</td><td>Adjusts 1–2 topic labels during reconnection without opening Settings.</td></tr>
+          <tr><td><code>Copy link</code> / <code>Revoke link</code></td><td>Option B (fresh session)</td><td>Shares (masked, 10 s reveal) or cancels the 1h replacement link; claim always replaces old pass atomically.</td></tr>
           <tr><td><code>Resume &lt;Name&gt;</code></td><td>Paused edge-state card</td><td>Unpauses a frozen agent in one click (no hunting in Settings → Safety).</td></tr>
         </tbody>
       </table>
@@ -344,11 +352,11 @@
       <table>
         <thead><tr><th>Condition</th><th>UI Feedback</th><th>Recovery Action</th></tr></thead>
         <tbody>
-          <tr><td>Expired pass retried by daemon</td><td>Server returns <code>401 CREDENTIAL_EXPIRED</code>, <code>retry: false</code>; never triggers IP ban</td><td><code>Extend +24h</code> or <code>Issue new 1h link</code></td></tr>
+          <tr><td>Expired pass retried by open daemon</td><td><code>401 CREDENTIAL_EXPIRED</code> (<code>retry_after_s: 900</code>); never triggers IP ban</td><td><code>Extend +24h</code> (auto-resumes ≤15 m, or tell session to continue)</td></tr>
+          <tr><td>Revoked or Deleted pass retried</td><td><code>401 CREDENTIAL_REVOKED</code> (<code>retry: false</code>); 7-day tombstone prevents IP ban</td><td><code>Create replacement agent</code></td></tr>
           <tr><td>Replacement 1h link expires unclaimed</td><td>Card flips to <em>Expired</em>; old pass remains expired/unchanged</td><td><code>Generate new 1h link</code></td></tr>
           <tr><td>Agent is Paused rather than Expired</td><td>Shows Paused state (not Expired)</td><td><code>Resume &lt;Name&gt;</code></td></tr>
-          <tr><td>Agent was Deleted while daemon still polls</td><td>7-day tombstone returns inactive <code>401</code> (prevents IP lockout)</td><td><code>Create replacement agent</code></td></tr>
-          <tr><td>0 expired agents (empty expired filter)</td><td>Shows "All agents active" with quick edit-labels/extend controls</td><td>Edit labels or rotate early</td></tr>
+          <tr><td>0 expired agents</td><td>Shows "All agents active" with quick edit-labels/extend controls</td><td>Edit labels or rotate early</td></tr>
         </tbody>
       </table>
     </div>
