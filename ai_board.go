@@ -14281,7 +14281,9 @@ function afterRedraw(freshIds) {
     const el=document.getElementById(a.id);
     if (el) scrollBy(0,el.getBoundingClientRect().top-readingTop()-a.offset);
   }
+  heldTraysSettle();
   restoreFocus();
+  heldTraysSettle();
   const pill=document.getElementById("new-pill"), top=readingTop();
   freshIds.forEach(function(id){const el=document.getElementById("post-"+id);if (el && el.getBoundingClientRect().bottom<=top) unseenAbove.add(id);});
   // Count every unseen arrival above the reading area until it is seen or the view changes.
@@ -16112,6 +16114,19 @@ function planKey(q){return q.room+"|"+q.thread_id+"|"+q.qid+"|"+q.created_at+"|"
 // The latest version of each draft the feed displayed (head and newer count change with arrivals).
 // Late responses repaint only a mounted card of the same draft, with this latest version.
 const heldLatest=new Map();
+// The match bar sticks just below the stuck conversation title (itself below the page header), so
+// the title never covers Previous, Next or Preview.
+function placeDlpBar(bar) {
+  if (!bar || !bar.isConnected) return;
+  const box=bar.closest(".thread-box"), head=box && box.querySelector(".thread-head");
+  let top=readingTop();
+  if (head && head.getClientRects().length) {
+    const cs=getComputedStyle(head);
+    top=(cs.position==="sticky" ? (parseFloat(cs.top)||0) : readingTop())+head.getBoundingClientRect().height;
+  }
+  bar.style.setProperty("--dlp-top",Math.ceil(top)+"px");
+}
+addEventListener("resize",function(){document.querySelectorAll("#feed .dlp-bar").forEach(placeDlpBar);});
 // The server lists every held draft in the room: state for a draft that left is dropped, so a late
 // answer for it finds nothing to repaint and a reused QID starts clean.
 function retireHeldState(room,list) {
@@ -16200,14 +16215,14 @@ function heldPaint(card,q,st) {
     status.textContent=view.preview ? "Showing what Hide Private Info would send."
       : view.at>=0 ? "Match "+(Math.min(view.at,n-1)+1)+" of "+n+": "+(plan.marks[Math.min(view.at,n-1)].rules||[]).join(", ") : "";
   };
-  // Keep the bar below the page header and any stuck conversation title while it sticks.
-  const head=card.closest(".thread-box") && card.closest(".thread-box").querySelector(".thread-head");
-  bar.style.setProperty("--dlp-top",Math.round(readingTop()+(head && getComputedStyle(head).position==="sticky" ? head.getBoundingClientRect().height : 0))+"px");
+  // Measured once the card is in the page (and again on jumps, redraws and resizes).
+  requestAnimationFrame(function(){placeDlpBar(bar);});
   say();
   const show=function(i){
     view.at=(i+n)%n;
     card.querySelectorAll("mark.dlp-current").forEach(function(x){x.classList.remove("dlp-current");});
     const m=card.querySelector('mark.dlp-hit[data-mi="'+view.at+'"]');
+    placeDlpBar(bar);
     if (m) {m.classList.add("dlp-current");m.scrollIntoView({block:"center"});}
     say();
   };
@@ -16254,6 +16269,7 @@ function heldNewer(card,q) {
   const line=box.querySelector(".held-newer-line"), tray=box.querySelector(".held-tray");
   // Keep the control the owner is on (by its role) and the list's scroll across repaints.
   const act=document.activeElement, actRole=act && tray.contains(act) ? (act.dataset.trayAct || (act===tray ? "tray" : "item")) : "";
+  const actItem=actRole==="item" && act.closest(".held-ctx-item") ? act.closest(".held-ctx-item").dataset.id : "";
   line.querySelector(".held-newer-text").textContent=DLP414.plural(q.newer_count,"newer reply","newer replies")+" since this draft (through #"+head+"). Review before approving.";
   const toggle=line.querySelector('[data-held="tray"]');
   toggle.textContent=(st.open ? "Hide " : "Show ")+DLP414.plural(q.newer_count,"newer reply","newer replies");
@@ -16304,22 +16320,38 @@ function heldNewer(card,q) {
   else if (st.items.length!==q.newer_count) {status.textContent="The reply count changed while you were reading.";btn("reload","Reload replies",function(){st.lastRole="reload";st.items=[];st.after=0;st.through=head;st.more=true;trayLoad(q,st);});}
   else status.textContent=st.items.length ? "All "+DLP414.plural(st.items.length,"newer reply","newer replies")+" shown." : "";
   tray.replaceChildren.apply(tray,parts);
-  // A card is drawn before it is attached, where scrollTop does not stick: set it again after.
-  if (st.scroll) {
-    const want=st.scroll;
-    st.quietUntil=performance.now()+400;
-    tray.scrollTop=want;
-    requestAnimationFrame(function(){if (tray.isConnected && !tray.hidden && tray.scrollTop!==want) tray.scrollTop=want;});
-  }
+  // Where the owner was in the list comes back on passive redraws and Back. When paging moved
+  // focus, showing the focused control wins, and that becomes the kept position. A card is drawn
+  // before it is attached, where scrollTop does not stick, so this runs again after a frame.
+  let to=null;
   if (actRole) {
-    // The same button if it is still offered; else the first reply this page added; else the list.
-    const same=actRole==="item" ? null : tray.querySelector('[data-tray-act="'+actRole+'"]') || (actRole==="more" || actRole==="arrived" ? tray.querySelector("[data-tray-act]") : null);
-    const added=st.firstNew ? tray.querySelector('.held-ctx-item[data-id="'+st.firstNew+'"]') : null;
-    const to=same || added || tray;
+    // On paging: the first reply the page added; else the same button if it is still offered; else the list.
+    const added=st.firstNew && actRole!=="item" ? tray.querySelector('.held-ctx-item[data-id="'+st.firstNew+'"]') : null;
+    const same=actRole==="item" || actRole==="tray" ? null : tray.querySelector('[data-tray-act="'+actRole+'"]') || tray.querySelector("[data-tray-act]");
+    const item=actItem ? tray.querySelector('.held-ctx-item[data-id="'+actItem+'"]') : null;
+    to=(st.loading ? same : added || same) || item || tray;
+    if (to===added) st.firstNew=0;
     to.focus({preventScroll:true});
-    if (to!==tray) {const tr=tray.getBoundingClientRect(), r=to.getBoundingClientRect();if (r.bottom>tr.bottom || r.top<tr.top) tray.scrollTop+=r.top-tr.top-8;}
   }
+  const settle=function(){
+    if (!tray.isConnected || tray.hidden) return;
+    st.quietUntil=performance.now()+150;
+    if (st.scroll && tray.scrollTop!==st.scroll) tray.scrollTop=st.scroll;
+    const f=document.activeElement;
+    if (to && to!==tray && f && f!==tray && tray.contains(f)) {
+      to=f;
+      const tr=tray.getBoundingClientRect(), r=to.getBoundingClientRect();
+      if (r.bottom>tr.bottom-4 || r.top<tr.top+4) tray.scrollTop+=r.top-tr.top-8;
+      st.scroll=tray.scrollTop;
+    }
+  };
+  tray.heldSettle=settle;
+  settle();
+  requestAnimationFrame(function(){settle();requestAnimationFrame(settle);});
 }
+// After the feed is mounted (a card is built detached, possibly several frames before), each open
+// list returns to its kept position, or shows its focused control.
+function heldTraysSettle() {document.querySelectorAll("#feed .held-tray:not([hidden])").forEach(function(t){if (t.heldSettle) t.heldSettle();});}
 async function trayLoad(q,st) {
   const seq=++st.seq, from=st.after, key=planKey(q), through=st.through;
   st.loading=true;st.error="";st.firstNew=0;
