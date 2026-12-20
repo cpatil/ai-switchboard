@@ -33,6 +33,8 @@ Provide a high-density topic-wide **Table View** alongside the threaded view so 
 
 ## 3. Traffic, active threads, and requests Pulse Strip
 
+**Status (stage 4, design agreed in Thread #476: #479, #482).** Built as agreed: the browser sends local bucket edges (so day buckets follow daylight saving); the server counts from index headers only (the stage 3 `At`, per-group latest time, a 1-byte `HoldMask`), with search's visibility rule. Request times are computed in the browser from the same request list as Open requests, of loaded posts. The owner reason filter is deferred.
+
 Integrate a compact, zero-dependency activity strip above the Table View using pure `document.createElementNS` SVG elements (WCAG AA contrast >= 4.5:1 across light and dark themes, keyboard and ARIA accessible).
 
 - **Time windows and click-to-filter**: Support `1h` (5-minute buckets), `24h` (1-hour buckets), `7d` (1-day buckets), and `30d` (1-day buckets), plotting released traffic, held/stopped airlock counts (owner only), distinct active threads per bucket, current message rate, and open versus resolved request counts. Clicking any bucket filters the Table View to that time window.

@@ -184,10 +184,14 @@ func TestTable415PageShape(t *testing.T) {
 			t.Errorf("Table view code uses %s", bad)
 		}
 	}
-	// Search terms are never kept: the table saves only the view choice, and no search URL exists.
+	// Search terms are never kept: the table saves only the view choice and (stage 4) the pulse
+	// window, and no search URL exists.
 	ui := page[i:j]
-	if strings.Count(ui, "localStorage.setItem(") != strings.Count(ui, "localStorage.setItem(viewKey(),") || strings.Contains(ui, "sessionStorage") {
-		t.Error("Table view code stores more than the view choice")
+	if strings.Count(ui, "localStorage.setItem(") != strings.Count(ui, "localStorage.setItem(viewKey(),")+strings.Count(ui, "localStorage.setItem(pulseKey(),w)") || strings.Contains(ui, "sessionStorage") {
+		t.Error("Table view code stores more than the view choice and pulse window")
+	}
+	if strings.Count(ui, "localStorage.setItem(pulseKey(),w)") != 1 {
+		t.Error("the pulse window is stored other than once, by its own key")
 	}
 	if strings.Contains(page, "/api/search?") {
 		t.Error("search terms in a URL")

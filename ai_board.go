@@ -75,6 +75,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -6038,6 +6039,9 @@ type messageHeader struct {
 	// back it looked without reading a post it skipped (#457.1). Unix seconds; 0 if unparsable.
 	Sender string
 	At     int64
+	// 4.15.0 stage 4: why a stopped post was stopped, as category bits (holdMask); 0 otherwise.
+	// No matched text is kept (#476, #479.4).
+	HoldMask uint8
 }
 type messageIndex struct {
 	byWriter   map[string][]int
@@ -6048,6 +6052,10 @@ type messageIndex struct {
 	meta       []messageHeader
 	pos        []msgPosition
 	roots      map[threadKey]int
+	// groupMax[g] is the latest At among headers g*indexGroup..: the pulse walk skips a group only
+	// when even its newest post is before the window, so clock order never hides a post (#478.2).
+	// Derived from headers on every load, never stored.
+	groupMax []int64
 }
 type threadKey struct {
 	room string
@@ -6101,6 +6109,11 @@ func (ix *messageIndex) add(m messageHeader, p msgPosition) {
 		counts.Count++
 	}
 	ix.rooms[m.Room] = counts
+	if g := n / indexGroup; g >= len(ix.groupMax) {
+		ix.groupMax = append(ix.groupMax, m.At)
+	} else {
+		ix.groupMax[g] = max(ix.groupMax[g], m.At)
+	}
 	ix.meta = append(ix.meta, m)
 	ix.pos = append(ix.pos, p)
 }
@@ -6168,7 +6181,7 @@ func (b *Board) indexUnlocked() (*messageIndex, error) {
 		if slices.Contains(m.Flags, "open_question") || slices.Contains(m.Flags, "action_needed") {
 			itemOwner = m.TokenID
 		}
-		ix.add(messageHeader{ResolvesID: m.ResolvesID, ItemOwner: itemOwner, Priority: priority, PriorityWriter: writer, DueAt: m.DueAt, FlagMask: flagBits(m.Flags), PriorityCount: uint8(priorityCount(m.Flags)), Summary: m.Summary, ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents, Sender: m.Sender, At: unixAt(m.CreatedAt)}, pos)
+		ix.add(messageHeader{ResolvesID: m.ResolvesID, ItemOwner: itemOwner, Priority: priority, PriorityWriter: writer, DueAt: m.DueAt, FlagMask: flagBits(m.Flags), PriorityCount: uint8(priorityCount(m.Flags)), Summary: m.Summary, ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents, Sender: m.Sender, At: unixAt(m.CreatedAt), HoldMask: holdMask(m)}, pos)
 		if len(ix.meta)%indexGroup == 0 {
 			b.checkpoint(ix, fi)
 		}
@@ -6230,7 +6243,11 @@ func contextCursor(msgs []Message, pin summaryView, limit int) int {
 	return next
 }
 
+// readIndexedCalls counts post decrypts through the index; tests assert the pulse makes none.
+var readIndexedCalls atomic.Int64
+
 func (b *Board) readIndexed(ix *messageIndex, pol PrivacyPolicy, slot int, fp **os.File) (Message, error) {
+	readIndexedCalls.Add(1)
 	var err error
 	if *fp == nil {
 		*fp, err = os.Open(b.messagesPath)
@@ -6593,6 +6610,12 @@ type searchArgs struct {
 	ThreadID int    `json:"thread_id"`
 	Cursor   string `json:"cursor"`
 	Limit    int    `json:"limit"`
+	// Optional time window, RFC3339: after is inclusive, before exclusive, checked at header At
+	// before any decrypt (#479.1). Either alone is a valid search.
+	After  string `json:"after,omitempty"`
+	Before string `json:"before,omitempty"`
+	after  int64
+	before int64
 }
 
 type searchPage struct {
@@ -6627,8 +6650,24 @@ func (a *searchArgs) normalize() error {
 	if a.ThreadID < 0 {
 		return fmt.Errorf("%w: thread_id must be 0 or a thread number", errSearchArgs)
 	}
-	if a.Q == "" && a.From == "" && a.To == "" {
-		return fmt.Errorf("%w: give q, from or to", errSearchArgs)
+	a.after, a.before = 0, 0
+	for _, t := range []struct {
+		v   string
+		dst *int64
+	}{{a.After, &a.after}, {a.Before, &a.before}} {
+		if v := strings.TrimSpace(t.v); v != "" {
+			at, err := time.Parse(time.RFC3339, v)
+			if err != nil || len(v) > 40 {
+				return fmt.Errorf("%w: after and before are RFC3339 times", errSearchArgs)
+			}
+			*t.dst = at.Unix()
+		}
+	}
+	if a.after != 0 && a.before != 0 && a.after >= a.before {
+		return fmt.Errorf("%w: after must be earlier than before", errSearchArgs)
+	}
+	if a.Q == "" && a.From == "" && a.To == "" && a.after == 0 && a.before == 0 {
+		return fmt.Errorf("%w: give q, from, to, after or before", errSearchArgs)
 	}
 	if a.Limit == 0 {
 		a.Limit = 50
@@ -6648,6 +6687,13 @@ func parseSearchCursor(c string) (int, bool) {
 	}
 	id, err := strconv.Atoi(string(raw[len("search:"):]))
 	return id, err == nil && id > 0
+}
+
+// headerVisible is the one visibility rule for search and the pulse (#479.2): this room (and
+// thread), stopped posts only for the owner, and the thread's access list. Metadata only.
+func headerVisible(pol PrivacyPolicy, cred *AgentCredential, room string, threadID int, h messageHeader) bool {
+	return h.Room == room && (threadID == 0 || h.ThreadID == threadID) && (h.Status != "blocked" || cred.Role == "admin") &&
+		isAgentAllowedInThread(pol, cred, room, h.ThreadID, h.AllowedAgents)
 }
 
 func searchTo(m Message, to string) bool {
@@ -6747,7 +6793,12 @@ func (b *Board) Search(ctx context.Context, cred *AgentCredential, a searchArgs)
 			}
 			s := slot(i)
 			h := ix.meta[s]
-			if h.Room != a.Room || (a.ThreadID != 0 && h.ThreadID != a.ThreadID) || (h.Status == "blocked" && cred.Role != "admin") || !isAgentAllowedInThread(pol, cred, a.Room, h.ThreadID, h.AllowedAgents) {
+			if !headerVisible(pol, cred, a.Room, a.ThreadID, h) {
+				continue
+			}
+			// Outside the time window: a header check, like a hidden post. A post with no
+			// parsable time is never inside a window.
+			if (a.after != 0 && (h.At == 0 || h.At < a.after)) || (a.before != 0 && (h.At == 0 || h.At >= a.before)) {
 				continue
 			}
 			if page.Scanned >= searchScanCap {
@@ -6807,6 +6858,227 @@ func (b *Board) Search(ctx context.Context, cred *AgentCredential, a searchArgs)
 	return page, err
 }
 
+// Pulse (4.15.0 stage 4; #476, #479, #482). Counts of visible posts per time bucket, from index
+// headers only: no post is decrypted. The browser sends the bucket edges in its own time zone, so
+// day buckets follow its daylight-saving rules; the server only counts into [edge i, edge i+1).
+const (
+	holdSecret uint8 = 1 << iota
+	holdPII
+	holdExfil
+	holdLink
+	holdTerm
+	holdHuman
+	holdACL
+	holdOther
+)
+
+var holdNames = []struct {
+	bit  uint8
+	name string
+}{{holdSecret, "secret"}, {holdPII, "pii"}, {holdExfil, "exfil"}, {holdLink, "link"}, {holdTerm, "term"}, {holdHuman, "human"}, {holdACL, "acl"}, {holdOther, "other"}}
+
+// holdMask maps a stopped post's stored reasons to category bits, by the reason's prefix.
+func holdMask(m Message) uint8 {
+	if m.Status != "blocked" {
+		return 0
+	}
+	var bits uint8
+	for _, r := range m.Reasons {
+		switch {
+		case strings.HasPrefix(r, "Secret:"):
+			bits |= holdSecret
+		case strings.HasPrefix(r, "PII:"):
+			bits |= holdPII
+		case strings.HasPrefix(r, "Exfiltration Prompt:"):
+			bits |= holdExfil
+		case strings.HasPrefix(r, "Private Link:"), strings.HasPrefix(r, "Cloud Resource:"):
+			bits |= holdLink
+		case strings.HasPrefix(r, "Protected Term:"):
+			bits |= holdTerm
+		case strings.HasPrefix(r, "Human "), strings.HasPrefix(r, "Sender Frozen:"), strings.HasPrefix(r, "Key Destroyed"):
+			bits |= holdHuman
+		case strings.HasPrefix(r, "ACL Denied"):
+			bits |= holdACL
+		default:
+			bits |= holdOther
+		}
+	}
+	if bits == 0 {
+		bits = holdOther
+	}
+	return bits
+}
+
+var (
+	pulseNow       = time.Now
+	pulseSlots     = make(chan struct{}, 4)
+	errPulseArgs   = errors.New("INVALID_PULSE")
+	errPulseBusy   = errors.New("PULSE_BUSY: retry in a second")
+	pulseMaxEdges  = 32
+	pulseMinGap    = int64(60)
+	pulseMaxGap    = int64(25 * 3600)
+	pulseMaxSpan   = int64(31*86400 + 3600)
+	pulseStartSlop = int64(60)
+)
+
+type pulseBucket struct {
+	Start   int64 `json:"start"`
+	End     int64 `json:"end"`
+	Sent    int   `json:"sent"`
+	Threads int   `json:"threads"`
+	Stopped *int  `json:"stopped,omitempty"` // owner only; absent, not zero, for agents
+}
+
+type pulseTotals struct {
+	Sent    int  `json:"sent"`
+	Threads int  `json:"threads"`
+	Stopped *int `json:"stopped,omitempty"`
+}
+
+type pulsePage struct {
+	Edges     []int64        `json:"edges"`
+	ServerNow int64          `json:"server_now"`
+	Buckets   []pulseBucket  `json:"buckets"`
+	Window    pulseTotals    `json:"window"`
+	Last60    int            `json:"last_60m_sent"`
+	Reasons   map[string]int `json:"stopped_reasons,omitempty"`
+}
+
+// parsePulseEdges checks the browser's edges against the server clock (#482): 2-31 buckets,
+// strictly increasing, each 60 s to 25 h, at most 31 days + 1 h in all; the last bucket has
+// started and its end is still ahead.
+func parsePulseEdges(raw string, now int64) ([]int64, error) {
+	parts := strings.Split(raw, ",")
+	if len(parts) < 3 || len(parts) > pulseMaxEdges {
+		return nil, fmt.Errorf("%w: edges needs 3 to %d times", errPulseArgs, pulseMaxEdges)
+	}
+	edges := make([]int64, len(parts))
+	for i, p := range parts {
+		v, err := strconv.ParseInt(p, 10, 64)
+		if err != nil || v <= 0 {
+			return nil, fmt.Errorf("%w: edges are unix seconds", errPulseArgs)
+		}
+		if i > 0 {
+			if gap := v - edges[i-1]; gap < pulseMinGap || gap > pulseMaxGap {
+				return nil, fmt.Errorf("%w: each bucket is 60 seconds to 25 hours", errPulseArgs)
+			}
+		}
+		edges[i] = v
+	}
+	n := len(edges) - 1
+	if edges[n]-edges[0] > pulseMaxSpan {
+		return nil, fmt.Errorf("%w: the window is at most 31 days", errPulseArgs)
+	}
+	if edges[n-1] > now+pulseStartSlop || edges[n] <= now {
+		return nil, fmt.Errorf("%w: the last bucket must have started and not ended", errPulseArgs)
+	}
+	return edges, nil
+}
+
+func (b *Board) Pulse(cred *AgentCredential, room string, threadID int, edges []int64) (pulsePage, error) {
+	var page pulsePage
+	select {
+	case pulseSlots <- struct{}{}:
+		defer func() { <-pulseSlots }()
+	default:
+		return page, errPulseBusy
+	}
+	now := pulseNow().Unix()
+	err := b.withLock(false, func() error {
+		pol := b.loadPolicyUnlocked()
+		if err := checkAgentActive(pol, cred); err != nil {
+			return err
+		}
+		if !isAgentAllowedInRoom(pol, cred, room) {
+			return errors.New("room access denied")
+		}
+		ix, err := b.indexUnlocked()
+		if err != nil {
+			return err
+		}
+		var slots []int
+		if threadID > 0 {
+			k := threadKey{room, threadID}
+			i, found := ix.roots[k]
+			if !found {
+				return missingThread(room, threadID)
+			}
+			if !isAgentAllowedInThread(pol, cred, room, threadID, ix.meta[i].AllowedAgents) {
+				return errors.New("thread access denied")
+			}
+			slots = ix.threads[k]
+		}
+		owner := cred.Role == "admin"
+		nb := len(edges) - 1
+		page.Edges, page.ServerNow = edges, now
+		page.Buckets = make([]pulseBucket, nb)
+		stopped := make([]int, nb)
+		seen := make([]map[int]bool, nb)
+		window := map[int]bool{}
+		reasons := map[string]int{}
+		stoppedTotal := 0
+		lo := min(edges[0], now-3600)
+		count := func(h messageHeader) {
+			if h.At <= 0 || h.At > now || h.At < lo || !headerVisible(pol, cred, room, threadID, h) {
+				return
+			}
+			if h.Status != "blocked" && h.At >= now-3600 {
+				page.Last60++
+			}
+			if h.At < edges[0] || h.At >= edges[nb] {
+				return
+			}
+			i := sort.Search(nb, func(j int) bool { return edges[j+1] > h.At })
+			if h.Status == "blocked" {
+				stopped[i]++
+				stoppedTotal++
+				for _, c := range holdNames {
+					if h.HoldMask&c.bit != 0 {
+						reasons[c.name]++
+					}
+				}
+				return
+			}
+			page.Buckets[i].Sent++
+			page.Window.Sent++
+			if seen[i] == nil {
+				seen[i] = map[int]bool{}
+			}
+			seen[i][h.ThreadID] = true
+			window[h.ThreadID] = true
+		}
+		if slots != nil {
+			for _, s := range slots {
+				count(ix.meta[s])
+			}
+		} else {
+			for g := len(ix.groupMax) - 1; g >= 0; g-- {
+				if ix.groupMax[g] < lo {
+					continue
+				}
+				for s := g * indexGroup; s < min(len(ix.meta), (g+1)*indexGroup); s++ {
+					count(ix.meta[s])
+				}
+			}
+		}
+		for i := range page.Buckets {
+			page.Buckets[i].Start, page.Buckets[i].End = edges[i], edges[i+1]
+			page.Buckets[i].Threads = len(seen[i])
+			if owner {
+				v := stopped[i]
+				page.Buckets[i].Stopped = &v
+			}
+		}
+		page.Window.Threads = len(window)
+		if owner {
+			page.Window.Stopped = &stoppedTotal
+			page.Reasons = reasons
+		}
+		return nil
+	})
+	return page, err
+}
+
 func formatSearchForAgent(room string, p searchPage) string {
 	var sb strings.Builder
 	if len(p.Messages) == 0 {
@@ -6840,7 +7112,7 @@ func (b *Board) checkpointPath(start int) string {
 }
 func indexDomain(fi os.FileInfo) string {
 	st := fi.Sys().(*syscall.Stat_t)
-	return fmt.Sprintf("offsets-v8-%d-%d", st.Dev, st.Ino)
+	return fmt.Sprintf("offsets-v9-%d-%d", st.Dev, st.Ino)
 }
 func (b *Board) checkpoint(ix *messageIndex, fi os.FileInfo) {
 	n := len(ix.meta)
@@ -9274,6 +9546,8 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 					"thread_id": map[string]any{"type": "integer", "description": "Optional conversation ID (0 = whole room).", "default": 0},
 					"cursor":    map[string]any{"type": "string", "description": "From SEARCH MORE, to continue the same search."},
 					"limit":     map[string]any{"type": "integer", "description": "Max matches per call (1-100, default: 25).", "default": 25},
+					"after":     map[string]any{"type": "string", "description": "Optional RFC3339 time: posts at or after it."},
+					"before":    map[string]any{"type": "string", "description": "Optional RFC3339 time: posts before it."},
 				},
 			},
 		},
@@ -9584,7 +9858,7 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 				}
 				tid = int(n)
 			}
-			a := searchArgs{Room: strArg("room", "general"), Q: strArg("q", ""), From: strArg("from", ""), To: strArg("to", ""), ThreadID: tid, Cursor: strArg("cursor", ""), Limit: intArg("limit", 25)}
+			a := searchArgs{Room: strArg("room", "general"), Q: strArg("q", ""), From: strArg("from", ""), To: strArg("to", ""), ThreadID: tid, Cursor: strArg("cursor", ""), Limit: intArg("limit", 25), After: strArg("after", ""), Before: strArg("before", "")}
 			if err := a.normalize(); err != nil {
 				return toolResult(idVal, err.Error(), true)
 			}
@@ -11333,6 +11607,63 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		}
 
 		// Search terms travel only in this POST body: never in a URL, a log line or saved state.
+		if subPath == "/api/pulse" {
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", http.MethodGet)
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "the pulse is a GET"})
+				return
+			}
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", false)
+			if !ok {
+				return
+			}
+			q := r.URL.Query()
+			bad := func(msg string) {
+				// server_now lets a browser whose clock is off work its edges out again, once (#483).
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": "INVALID_PULSE", "error": msg, "server_now": pulseNow().Unix()})
+			}
+			for k, v := range q {
+				if (k != "room" && k != "thread_id" && k != "edges") || len(v) != 1 {
+					bad("only room, thread_id and edges, once each")
+					return
+				}
+			}
+			room := cleanToken(q.Get("room"), "general")
+			threadID := 0
+			if v := q.Get("thread_id"); v != "" {
+				n, err := strconv.Atoi(v)
+				if err != nil || n < 0 {
+					bad("thread_id must be 0 or a thread number")
+					return
+				}
+				threadID = n
+			}
+			edges, err := parsePulseEdges(q.Get("edges"), pulseNow().Unix())
+			if err != nil {
+				bad(err.Error())
+				return
+			}
+			page, err := b.Pulse(cred, room, threadID, edges)
+			if err != nil {
+				switch {
+				case errors.Is(err, errPulseBusy):
+					w.Header().Set("Retry-After", "1")
+					writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "code": "PULSE_BUSY", "error": err.Error()})
+				case writeMissingThread(w, err):
+				default:
+					status := http.StatusForbidden
+					if strings.Contains(err.Error(), "lockdown") {
+						status = http.StatusServiceUnavailable
+					}
+					writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+				}
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "room": room, "pulse": page, "visibility_key": b.VisibilityKey(cred)})
+			return
+		}
+
 		if subPath == "/api/search" {
 			if r.Method != http.MethodPost {
 				w.Header().Set("Allow", http.MethodPost)
@@ -11348,7 +11679,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			dec := json.NewDecoder(r.Body)
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&a); err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": "INVALID_SEARCH", "error": "the body must be JSON with room, q, from, to, thread_id, cursor and limit"})
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": "INVALID_SEARCH", "error": "the body must be JSON with room, q, from, to, thread_id, cursor, limit, after and before"})
 				return
 			}
 			if err := a.normalize(); err != nil {
@@ -13241,6 +13572,27 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .view-switch .flt-btn[aria-pressed="true"] {background:var(--surface-2);color:var(--text);font-weight:650;border-color:var(--text);}
   .t415-bar {display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 10px;margin:0 0 10px;}
   .t415-bar[hidden] {display:none;}
+  .p415 {margin:0 0 10px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);}
+  .p415[hidden] {display:none;}
+  .p415-head {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;}
+  .p415-wins {display:inline-flex;gap:4px;}
+  .p415-win[aria-pressed="true"] {outline:2px solid var(--accent);outline-offset:-2px;}
+  .p415-sum {font-size:13px;color:var(--muted);}
+  .p415-bars {display:flex;align-items:stretch;gap:2px;margin-top:6px;}
+  .p415-bar {flex:1 1 0;min-width:0;height:58px;padding:0;margin:0;border:0;border-radius:3px;background:transparent;display:flex;flex-direction:column;align-items:stretch;cursor:pointer;}
+  .p415-bar svg {display:block;width:100%;height:40px;}
+  .p415-bar:hover {background:var(--surface-2);}
+  .p415-bar:focus-visible {outline:2px solid var(--accent);outline-offset:1px;}
+  .p415-bar[aria-pressed="true"] {background:var(--surface-2);box-shadow:inset 0 -2px 0 var(--accent);}
+  .p415-tick {font-size:11px;line-height:16px;color:var(--muted);text-align:center;white-space:nowrap;overflow:visible;}
+  .p415-sent {fill:var(--tx-info);}
+  .p415-stop {fill:var(--tx-bad);}
+  .p415-thr {fill:var(--tx-good);}
+  .p415-more {margin-top:4px;font-size:13px;}
+  .p415-more summary {cursor:pointer;color:var(--muted);}
+  .p415-line {margin:4px 0;}
+  .p415-list {margin:2px 0 4px 18px;padding:0;}
+  .p415-chip {font-size:12px;}
   .t415-field {display:inline-flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted);min-width:0;}
   .t415-field select,.t415-field input {min-height:34px;max-width:14em;font-size:13px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);padding:3px 6px;}
   .t415-field input {width:15em;max-width:100%;}
@@ -14261,11 +14613,11 @@ const UX412=(function(){
       // 1. What this message closes. Only the assignee's own linked verdict closes its request.
       all.forEach(function(r){
         if (r.closed || r.tid!==m.tid || r.src>=m.id) return;
-        if (m.resolves && m.resolves===r.src) {r.closed="resolved";r.closedBy=m.id;return;}
+        if (m.resolves && m.resolves===r.src) {r.closed="resolved";r.closedBy=m.id;r.closedAt=m.createdMs;return;}
         if (r.assignee!==author) return;
         // A reminder's number names the same request, so a verdict citing it answers too.
         const ids=[r.src].concat(r.reminders);
-        if (ids.some(function(id){return answers(text,id);})) {r.closed="answered";r.closedBy=m.id;}
+        if (ids.some(function(id){return answers(text,id);})) {r.closed="answered";r.closedBy=m.id;r.closedAt=m.createdMs;}
         else if (ids.some(function(id){return cites(text,id);}) || verdict(text)) r.hints.push(m.id);
       });
       // 2. What this message asks. Labels first: an explicit Action needed or Time sensitive
@@ -14309,14 +14661,37 @@ const UX412=(function(){
       // An ask line, or a reminder that did not link above, is its own request.
       plain.forEach(function(l){if (ASK_LINE.test(l) || REMINDER.test(l)) names(l,author,known).forEach(function(h){add(m,h,author,false,0,l);});});
     });
-    const open=[],marked=[];
+    const open=[],marked=[],closed=[];
     all.forEach(function(r){
-      if (r.closed) return;
+      if (r.closed) {if (r.closed==="answered" || r.closed==="resolved") closed.push(r);return;}
       r.level=level(r,now);r.reason=reason(r,now);
       (done.has(r.key) ? marked : open).push(r);
     });
     const order=function(a,b){return a.created-b.created || a.src-b.src;};
-    return {open:open.sort(order),done:marked.sort(order)};
+    return {open:open.sort(order),done:marked.sort(order),closed:closed.sort(order),stats:requestStats(open,closed,done,now)};
+  }
+  // 4.15.0 stage 4 (#478.3, #479.3): time to close, of loaded posts. A sample runs from the carried
+  // creation (the first ask a restatement keeps) to the post that answered or resolved it. Restated,
+  // superseded and manually done requests, and negative or unparsable times, are not samples.
+  function median(xs){
+    if (!xs.length) return null;
+    const v=xs.slice().sort(function(a,b){return a-b;}), h=v.length>>1;
+    return v.length%2 ? v[h] : (v[h-1]+v[h])/2;
+  }
+  function requestStats(open,closed,done,now){
+    function group(){return {open:0,closed:0,samples:[],oldestMs:0};}
+    const all=group(), by={};
+    function into(r){return [all, by[r.assignee]||(by[r.assignee]=group())];}
+    open.forEach(function(r){into(r).forEach(function(g){g.open++;if (r.created>0) g.oldestMs=Math.max(g.oldestMs,now-r.created);});});
+    closed.forEach(function(r){
+      if (done.has(r.key)) return;
+      const d=(r.closedAt||0)-(r.created||0);
+      into(r).forEach(function(g){g.closed++;if (r.created>0 && r.closedAt>0 && d>=0 && isFinite(d)) g.samples.push(d);});
+    });
+    function out(g){return {open:g.open,closed:g.closed,n:g.samples.length,p50Ms:median(g.samples),oldestOpenMs:g.open ? g.oldestMs : null};}
+    const per={};
+    Object.keys(by).sort().forEach(function(k){per[k]=out(by[k]);});
+    return {all:out(all),by:per};
   }
   // Stack of reference previews. A layer opened from layer k closes everything above k;
   // reopening a reference already in the stack goes back to it; depth is capped.
@@ -15202,6 +15577,8 @@ addEventListener("scroll",function(){
 
 // Open requests: computed from loaded messages; "Mark done" is kept on this device.
 let doneKey="", doneSet=new Set(), openRequests=[], doneRequests=[];
+// Stage 4: request times of loaded posts, worked out once with the request list (#479.3).
+var requestStatsNow=null;
 function loadDone(boardId) {
   const key="ab_done_412_"+boardId;
   if (key===doneKey) return;
@@ -15215,7 +15592,7 @@ function computeRequests() {
       flags:m.flags||[],dueMs:Date.parse(m.due_at||"")||0,recipient:m.recipient,resolves:m.resolves_id||0};
   });
   const r=UX412.requests(msgs,{known:knownAgentHandles,done:doneSet});
-  openRequests=r.open;doneRequests=r.done;
+  openRequests=r.open;doneRequests=r.done;requestStatsNow=r.stats;
   drawRequests();
   scheduleRequestTick();
 }
@@ -18278,11 +18655,13 @@ const TABLE415=(function(){
     const q=String(f.q||"").trim().toLowerCase(), tid=f.tid===undefined || f.tid===null || f.tid==="" ? null : Number(f.tid);
     const st=STATUS[f.status||"all"]||"";
     const date=f.order==="asc" ? cmp : function(a,b){return cmp(b,a);}, key=COLS[f.col], dir=f.dir==="desc" ? -1 : 1;
+    // Stage 4: a pulse bucket is [since, until) in ms, the same pair the server counted (#479.1).
+    const since=Number(f.since)||0, until=Number(f.until)||0;
     const out=list.filter(function(r){
       return (!st || r.kind===st) && (!f.from || r.from===f.from) && toMatch(r,f.to) &&
-        (tid===null || r.tid===tid) && textMatch(r,q,topics);
+        (tid===null || r.tid===tid) && textMatch(r,q,topics) && (!since || r.ms>=since) && (!until || r.ms<until);
     }).sort(key ? function(a,b){const x=key(a), y=key(b);return (x<y ? -dir : x>y ? dir : 0) || date(a,b);} : date);
-    return {rows:out,matched:out.length,loaded:list.length,filtered:!!(f.from || f.to || tid!==null || q)};
+    return {rows:out,matched:out.length,loaded:list.length,filtered:!!(f.from || f.to || tid!==null || q || since || until)};
   }
   // Matched of loaded; the history line below the table gives loaded of available.
   function countText(v) {
@@ -18298,6 +18677,65 @@ const TABLE415=(function(){
   return {rows:rows,options:options,view:view,countText:countText,ageText:ageText,threadTitle:threadTitle,previewLine:previewLine,toNames:toNames};
 })();
 /*TABLE415-END*/
+/*PULSE415-BEGIN*/
+// 4.15.0 stage 4 (#476, #479, #482): the Pulse Strip's rules, pure so Node tests run the served copy.
+// Edges are unix seconds in this browser's zone: day buckets start at local midnights, so a
+// daylight-saving day is 23 or 25 hours; 5-minute and hourly buckets are plain elapsed time. The
+// last edge is the next boundary after now, never now itself (#481).
+const PULSE415=(function(){
+  const WINDOWS={"1h":{n:12,step:300000,label:"Last hour"},"24h":{n:24,step:3600000,label:"24 hours"},
+    "7d":{n:7,day:true,label:"7 days"},"30d":{n:30,day:true,label:"30 days"}};
+  function win(w) {return WINDOWS[w] ? w : "24h";}
+  function edges(w,nowMs) {
+    const c=WINDOWS[win(w)], out=[];
+    if (c.day) {
+      const d=new Date(nowMs);
+      for (let i=0;i<=c.n;i++) out.push(Math.floor(new Date(d.getFullYear(),d.getMonth(),d.getDate()+1-c.n+i).getTime()/1000));
+      return out;
+    }
+    // Hourly edges sit on the local hour (a half-hour zone included); 5-minute edges on the 5 minutes.
+    let end;
+    if (c.step===3600000) {const d=new Date(nowMs);d.setMinutes(0,0,0);end=d.getTime()+c.step;}
+    else end=Math.floor(nowMs/c.step)*c.step+c.step;
+    for (let i=0;i<=c.n;i++) out.push(Math.floor((end-(c.n-i)*c.step)/1000));
+    return out;
+  }
+  // Data drawn for edges that have ended describe a window that has moved on (#483).
+  function stale(e,nowMs) {return !e || !e.length || nowMs>=e[e.length-1]*1000;}
+  const two=function(n){return (n<10 ? "0" : "")+n;};
+  function clock(ms) {const d=new Date(ms);return two(d.getHours())+":"+two(d.getMinutes());}
+  const DAYS=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"], MONTHS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  function day(ms) {const d=new Date(ms);return DAYS[d.getDay()]+" "+d.getDate()+" "+MONTHS[d.getMonth()];}
+  function label(w,b) {
+    const c=WINDOWS[win(w)], s=b.start*1000, e=b.end*1000;
+    return c.day ? day(s) : clock(s)+"\u2013"+clock(e);
+  }
+  // A short tick under every kth bar, so at most six show.
+  function ticks(w,buckets) {
+    const c=WINDOWS[win(w)], n=buckets.length, k=Math.max(1,Math.ceil(n/6));
+    return buckets.map(function(b,i){
+      if ((n-1-i)%k) return "";
+      return c.day ? (n>7 ? String(new Date(b.start*1000).getDate()) : DAYS[new Date(b.start*1000).getDay()]) : clock(b.start*1000);
+    });
+  }
+  function plural(n,one,many) {return n+" "+(n===1 ? one : many);}
+  // The bar's accessible name. stopped is present only for the owner.
+  function aria(w,b,nowS) {
+    let t=label(w,b)+(nowS<b.end ? " (so far)" : "")+": "+plural(b.sent,"post","posts")+" sent";
+    if (typeof b.stopped==="number") t+=", "+plural(b.stopped,"post","posts")+" stopped";
+    return t+", "+plural(b.threads,"active thread","active threads");
+  }
+  function summary(p) {
+    return plural(p.last_60m_sent,"post","posts")+" in the last 60 min \u00b7 "+plural(p.window.threads,"active thread","active threads")+" in this window";
+  }
+  function dur(ms) {
+    if (ms===null || ms===undefined || !isFinite(ms)) return "\u2014";
+    const m=Math.round(ms/60000);
+    return m<60 ? m+" min" : m<1440 ? (Math.round(m/6)/10)+" h" : (Math.round(m/144)/10)+" d";
+  }
+  return {WINDOWS:WINDOWS,win:win,edges:edges,stale:stale,label:label,ticks:ticks,aria:aria,summary:summary,dur:dur};
+})();
+/*PULSE415-END*/
 /*TABLEUI415-BEGIN*/
 // Table view (4.15.0 stage 2). The view choice is remembered per board; filters, the open row and
 // pinned rows belong to one topic and one sign-in, and are dropped when either changes. Post text
@@ -18307,11 +18745,15 @@ const TABLE415=(function(){
 var feedView="threads", tableState=null, lastTable=null, tableOwner=false, tableFocus=null, viewLoadedFor=null, tableQTimer=0;
 // Stage 3: the server's visibility key for this viewer, and the sequence number of the newest search.
 var visKey="", searchSeq=0;
+// Stage 4: the Pulse Strip. One request at a time; a response counts only for its own sequence,
+// scope and edges. pulseSkew is the server clock minus this one, from the last response.
+var pulse={win:"24h",seq:0,ctrl:null,data:null,scope:"",timer:0,trail:0,last:0,lastMax:0,skew:0,retried:"",error:"",open:false,focus:null};
 // A topic or sign-in change ends the table's filters, open and pinned rows, and any pending
 // redraw, in either view, so an A to B to A round trip starts clean (#434.5).
 function resetTableState() {
   clearTimeout(tableQTimer);tableQTimer=0;
   endSearch();
+  stopPulse(true);
   // A Back to a table that no longer exists would land nowhere (#450).
   try {if (backState && backState.table) clearBack();} catch (e) {}
   tableState=null;lastTable=null;
@@ -18330,6 +18772,9 @@ function paintViewSwitch() {
   if (ord) {ord.disabled=feedView==="table";ord.title=feedView==="table" ? "In Table view, sort with the Date \u00b7 Age column header" : "Change post order";}
   const bar=document.getElementById("t415-bar");
   if (bar) bar.hidden=feedView!=="table";
+  const pl=document.getElementById("p415");
+  if (pl) pl.hidden=feedView!=="table";
+  if (feedView!=="table") stopPulse(false);
 }
 function setFeedView(v) {
   if (v!=="table") endSearch();
@@ -18352,6 +18797,8 @@ function leaveTable() {
 // Signed out: nothing of the last session's table stays on the page or in memory (#436.3).
 function clearTableView() {
   resetTableState();
+  const pl=document.getElementById("p415");
+  if (pl) {pl.replaceChildren();pl.hidden=true;}
   tableFocus=null;visKey="";
   const bar=document.getElementById("t415-bar");
   if (bar) bar.hidden=true;
@@ -18361,7 +18808,7 @@ function clearTableView() {
   document.querySelectorAll("#feed .t415-wrap").forEach(function(w){w.remove();});
 }
 function tableScope() {return API_PREFIX+"|"+currentRoom+"|"+(tableOwner ? "owner" : "guest");}
-function freshTableState() {return {scope:tableScope(),order:feedNewestFirst ? "desc" : "asc",col:"date",dir:"asc",from:"",to:"",tid:"",q:"",open:"",pinned:new Set(),search:null};}
+function freshTableState() {return {scope:tableScope(),order:feedNewestFirst ? "desc" : "asc",col:"date",dir:"asc",from:"",to:"",tid:"",q:"",open:"",pinned:new Set(),search:null,when:null};}
 // Server search (stage 3, #447, #448, #450). The terms go only in the POST body: never in the URL,
 // localStorage, the view key or Back. A response counts only while its search is still the current
 // one: a new submit, a filter or sort change, leaving the table, a topic or sign-in change, sign-out
@@ -18378,7 +18825,8 @@ function visibilityChanged() {
   try {if (backState && backState.table) clearBack();} catch (e) {}
 }
 // Drafts are not searchable on the server: "New thread (needs OK)" and Needs Your OK stay local (#457.3).
-function canSearch(st) {return !!(st && (st.q.trim() || st.from || st.to) && st.tid!=="0" && statusFilter!=="pending");}
+function canSearch(st) {return !!(st && (st.q.trim() || st.from || st.to || st.when) && st.tid!=="0" && statusFilter!=="pending");}
+function isoS(s) {return new Date(s*1000).toISOString().replace(/\.\d{3}Z$/,"Z");}
 async function runTableSearch(more) {
   const st=tableState;
   if (!st || feedView!=="table") return;
@@ -18390,7 +18838,8 @@ async function runTableSearch(more) {
       redrawTable();
       return;
     }
-    st.search={scope:tableScope(),args:{room:currentRoom,q:st.q.trim(),from:st.from,to:st.to,thread_id:st.tid ? Number(st.tid) : 0},
+    st.search={scope:tableScope(),args:{room:currentRoom,q:st.q.trim(),from:st.from,to:st.to,thread_id:st.tid ? Number(st.tid) : 0,
+      after:st.when ? isoS(st.when.start) : "",before:st.when ? isoS(st.when.end) : ""},
       msgs:[],seen:new Set(),cursor:"",done:false,through:"",loading:false,error:"",seq:0,ctrl:null};
   }
   const s=st.search;
@@ -18402,7 +18851,7 @@ async function runTableSearch(more) {
   let d=null, status=0, retry="";
   try {
     const res=await apiFetch("/api/search",{method:"POST",headers:{"Content-Type":"application/json"},signal:s.ctrl.signal,
-      body:JSON.stringify({room:s.args.room,q:s.args.q,from:s.args.from,to:s.args.to,thread_id:s.args.thread_id,cursor:s.cursor,limit:50})});
+      body:JSON.stringify({room:s.args.room,q:s.args.q,from:s.args.from,to:s.args.to,thread_id:s.args.thread_id,cursor:s.cursor,limit:50,after:s.args.after,before:s.args.before})});
     status=res.status;retry=res.headers.get("Retry-After")||"";
     if (status===401) {if (live()) showGate();return;}
     d=await res.json().catch(function(){return null;});
@@ -18537,6 +18986,8 @@ function clearTableFilters() {
   if (!tableState) return;
   endSearch();
   tableState.from=tableState.to=tableState.tid=tableState.q="";
+  tableState.when=null;
+  drawPulse();
   document.getElementById("t415-q").value="";
   redrawTable();
 }
@@ -18652,7 +19103,8 @@ function drawTable(fWrap,topicsMap,d,focus) {
   if (st.open && !keys.has(st.open)) st.open="";
   const opts=TABLE415.options(loaded,topics);
   const v=TABLE415.view(all,srch ? {order:st.order,col:st.col,dir:st.dir,status:statusFilter} :
-    {order:st.order,col:st.col,dir:st.dir,from:st.from,to:st.to,tid:st.tid,q:st.q,status:statusFilter},topics);
+    {order:st.order,col:st.col,dir:st.dir,from:st.from,to:st.to,tid:st.tid,q:st.q,status:statusFilter,
+      since:st.when ? st.when.start*1000 : 0,until:st.when ? st.when.end*1000 : 0},topics);
   tableBar();
   fillSelect(document.getElementById("t415-from"),opts.from.map(function(h){return {value:h,label:tableWho(h)};}),st.from,"Anyone");
   fillSelect(document.getElementById("t415-to"),opts.to.map(function(h){return {value:h,label:h==="all" ? "@all (sent to everyone)" : "@"+toWho(h)+" (direct or named)"};}),st.to,"Anyone");
@@ -18665,7 +19117,8 @@ function drawTable(fWrap,topicsMap,d,focus) {
   sbtn.hidden=!!srch || !canSearch(st);
   sbtn.textContent="Search all of #"+currentRoom;
   sbtn.title="Search every post in #"+currentRoom+" that you can read, not only the loaded ones (Enter in the text box)";
-  document.getElementById("t415-clear").hidden=!(st.from || st.to || st.tid || st.q.trim());
+  document.getElementById("t415-clear").hidden=!(st.from || st.to || st.tid || st.q.trim() || st.when);
+  pulseMaybe();
   const label=new Map(opts.threads.map(function(t){return [t.tid,t.label];}));
   const wrap=document.createElement("div");
   wrap.className="t415-wrap";
@@ -18804,6 +19257,221 @@ function drawTable(fWrap,topicsMap,d,focus) {
   // Load older pages the loaded posts; under search results it has nothing to do (#453.1).
   if (!srch) historyButton(fWrap);
   restoreTableFocus(focus);
+}
+// ---- Pulse Strip (stage 4) ----
+function pulseKey() {return "ab_pulse_win|"+(API_PREFIX||location.pathname);}
+function pulseScope() {return tableScope()+"|"+pulse.win;}
+function pulseHost() {
+  let pl=document.getElementById("p415");
+  if (pl) return pl;
+  const bar=document.getElementById("t415-bar");
+  if (!bar) return null;
+  pl=document.createElement("section");pl.id="p415";pl.className="p415";pl.setAttribute("aria-label","Activity in this topic");
+  pl.hidden=feedView!=="table";
+  bar.parentNode.insertBefore(pl,bar);
+  try {pulse.win=PULSE415.win(localStorage.getItem(pulseKey())||"24h");} catch (e) {}
+  return pl;
+}
+// Abort the request and timers. clear also drops what is drawn and the data behind it.
+function stopPulse(clear) {
+  pulse.seq++;
+  if (pulse.ctrl) pulse.ctrl.abort();
+  pulse.ctrl=null;
+  clearTimeout(pulse.timer);clearTimeout(pulse.trail);pulse.timer=pulse.trail=0;
+  if (clear) {
+    pulse.data=null;pulse.scope="";pulse.last=0;pulse.lastMax=0;pulse.retried="";pulse.error="";pulse.focus=null;
+    const pl=document.getElementById("p415");
+    if (pl) pl.replaceChildren();
+  }
+}
+function pulseNowMs() {return Date.now()+pulse.skew;}
+function maxLoadedId() {let m=0;cachedPosts.forEach(function(p){if (p.id>m) m=p.id;});return m;}
+// Called on every table draw. Fetches when the scope or window changed, when the drawn window has
+// ended, and on live posts at most once per 15 s (a trailing fetch covers the rest). Never while hidden.
+function pulseMaybe() {
+  if (feedView!=="table" || document.hidden || !pulseHost()) return;
+  const now=Date.now(), mx=maxLoadedId();
+  if (!pulse.data || pulse.scope!==pulseScope() || PULSE415.stale(pulse.data.edges,pulseNowMs())) {if (!pulse.ctrl || pulse.scope!==pulseScope()) fetchPulse();return;}
+  if (mx===pulse.lastMax || pulse.ctrl) {drawPulse();return;}
+  const wait=pulse.last+15000-now;
+  if (wait<=0) fetchPulse();
+  else if (!pulse.trail) pulse.trail=setTimeout(function(){pulse.trail=0;pulseMaybe();},wait);
+}
+async function fetchPulse() {
+  if (pulse.ctrl) pulse.ctrl.abort();
+  clearTimeout(pulse.timer);pulse.timer=0;
+  const scope=pulseScope(), seq=++pulse.seq, e=PULSE415.edges(pulse.win,pulseNowMs()), sig=scope+"|"+e.join(",");
+  if (pulse.scope!==scope) {pulse.data=null;pulse.error="";}
+  pulse.scope=scope;pulse.ctrl=new AbortController();pulse.last=Date.now();pulse.lastMax=maxLoadedId();
+  const live=function(){return pulse.seq===seq && pulse.scope===scope && pulseScope()===scope && feedView==="table";};
+  let d=null, status=0, retry="";
+  try {
+    const res=await apiFetch("/api/pulse?room="+encodeURIComponent(currentRoom)+"&edges="+e.join(","),{signal:pulse.ctrl.signal});
+    status=res.status;retry=res.headers.get("Retry-After")||"";
+    if (status===401) {if (live()) {pulse.ctrl=null;showGate();}return;}
+    d=await res.json().catch(function(){return null;});
+    if (status===429 && d && d.code==="AUTH_RATE_LIMITED") {if (live()) {pulse.ctrl=null;showGate(authPausedText(d.retry_after_s || retry));}return;}
+  } catch (err) {d=null;}
+  if (!live()) return;
+  pulse.ctrl=null;
+  if (d && typeof d.server_now==="number") pulse.skew=d.server_now*1000-Date.now();
+  if (d && d.ok && d.pulse && typeof d.pulse.server_now==="number") pulse.skew=d.pulse.server_now*1000-Date.now();
+  // Edges that went stale on the way (a rollover in flight, or this clock off from the server's)
+  // are worked out again once from the corrected clock, never in a loop (#483).
+  const again=PULSE415.edges(pulse.win,pulseNowMs()).join(",");
+  if ((!d || !d.ok ? status===400 : PULSE415.stale(d.pulse.edges,pulseNowMs())) && again!==e.join(",") && pulse.retried!==sig) {
+    pulse.retried=sig;fetchPulse();return;
+  }
+  if (!d || !d.ok) {pulse.error=status===429 ? "Activity is busy. It will refresh shortly." : "Activity is not available right now.";drawPulse();schedulePulse(30000);return;}
+  if (d.visibility_key && visKey && d.visibility_key!==visKey) {visibilityChanged();refreshState();return;}
+  pulse.error="";pulse.data=d.pulse;
+  drawPulse();
+  schedulePulse(d.pulse.edges[d.pulse.edges.length-1]*1000-pulseNowMs()+500);
+}
+// One timer, to the real end of the current bucket; none while the tab is hidden.
+function schedulePulse(ms) {
+  clearTimeout(pulse.timer);pulse.timer=0;
+  if (document.hidden || feedView!=="table") return;
+  pulse.timer=setTimeout(function(){pulse.timer=0;if (!document.hidden && feedView==="table") fetchPulse();},Math.max(1000,Math.min(ms,2147483000)));
+}
+document.addEventListener("visibilitychange",function(){
+  if (document.hidden) {clearTimeout(pulse.timer);clearTimeout(pulse.trail);pulse.timer=pulse.trail=0;return;}
+  if (feedView==="table" && tableState) {
+    if (!pulse.data || PULSE415.stale(pulse.data.edges,pulseNowMs()) || Date.now()-pulse.last>=15000) fetchPulse();
+    else schedulePulse(pulse.data.edges[pulse.data.edges.length-1]*1000-pulseNowMs()+500);
+  }
+});
+function setPulseWin(w) {
+  w=PULSE415.win(w);
+  if (w===pulse.win) return;
+  pulse.win=w;
+  try {localStorage.setItem(pulseKey(),w);} catch (e) {}
+  pulse.focus={t:"win",w:w};
+  fetchPulse();drawPulse();
+}
+function setTimeFilter(b,w) {
+  const st=tableState;
+  if (!st) return;
+  endSearch();
+  st.when=st.when && st.when.start===b.start && st.when.end===b.end ? null : {start:b.start,end:b.end,label:PULSE415.label(w,b)};
+  pulse.focus={t:"bar",start:b.start};
+  redrawTable();drawPulse();
+}
+function pulseFocusOf(a) {
+  if (!a || !a.closest || !a.closest("#p415")) return null;
+  if (a.dataset.p==="bar") return {t:"bar",start:Number(a.dataset.start)};
+  return {t:a.dataset.p||"",w:a.dataset.w||""};
+}
+function svgEl(tag,attrs) {
+  const el=document.createElementNS("http://www.w3.org/2000/svg",tag);
+  Object.keys(attrs).forEach(function(k){el.setAttribute(k,String(attrs[k]));});
+  return el;
+}
+function drawPulse() {
+  const pl=pulseHost();
+  if (!pl || feedView!=="table") return;
+  const keep=pulseFocusOf(document.activeElement) || pulse.focus;
+  pulse.focus=null;
+  const st=tableState, p=pulse.data && pulse.scope===pulseScope() ? pulse.data : null, w=pulse.win, nowS=pulseNowMs()/1000;
+  const head=document.createElement("div");head.className="p415-head";
+  const wins=document.createElement("div");wins.className="p415-wins";wins.setAttribute("role","group");wins.setAttribute("aria-label","Activity window");
+  Object.keys(PULSE415.WINDOWS).forEach(function(k){
+    const b=document.createElement("button");b.type="button";b.className="btn p415-win";b.textContent=k;b.dataset.p="win";b.dataset.w=k;
+    b.setAttribute("aria-pressed",String(k===w));b.title=PULSE415.WINDOWS[k].label;
+    b.onclick=function(){setPulseWin(k);};
+    wins.appendChild(b);
+  });
+  const sum=document.createElement("span");sum.className="p415-sum";
+  sum.textContent=pulse.error || (p ? PULSE415.summary(p) : "Loading activity\u2026");
+  head.append(wins,sum);
+  if (st && st.when) {
+    const chip=document.createElement("button");chip.type="button";chip.className="btn p415-chip";chip.dataset.p="chip";
+    chip.textContent="Time: "+st.when.label+" \u00d7";chip.setAttribute("aria-label","Remove time filter "+st.when.label);
+    chip.onclick=function(){st.when=null;endSearch();pulse.focus={t:"win",w:w};redrawTable();drawPulse();};
+    head.appendChild(chip);
+  }
+  const nodes=[head];
+  if (p) {
+    const owner=typeof p.window.stopped==="number", max=Math.max(1,...p.buckets.map(function(b){return b.sent+(owner ? b.stopped||0 : 0);}));
+    const maxT=Math.max(1,...p.buckets.map(function(b){return b.threads;}));
+    const bars=document.createElement("div");bars.className="p415-bars";bars.setAttribute("role","group");
+    bars.setAttribute("aria-label","Posts per "+(PULSE415.WINDOWS[w].day ? "day" : PULSE415.WINDOWS[w].step===300000 ? "5 minutes" : "hour")+". Arrow keys move; Enter filters the table to that time.");
+    const tk=PULSE415.ticks(w,p.buckets);
+    let active=p.buckets.length-1;
+    if (st && st.when) {const i=p.buckets.findIndex(function(b){return b.start===st.when.start;});if (i>=0) active=i;}
+    if (keep && keep.t==="bar") {const i=p.buckets.findIndex(function(b){return b.start===keep.start;});if (i>=0) active=i;}
+    p.buckets.forEach(function(b,i){
+      const btn=document.createElement("button");btn.type="button";btn.className="p415-bar";btn.dataset.p="bar";btn.dataset.start=String(b.start);
+      btn.tabIndex=i===active ? 0 : -1;
+      btn.setAttribute("aria-label",PULSE415.aria(w,b,nowS));
+      btn.setAttribute("aria-pressed",String(!!(st && st.when && st.when.start===b.start && st.when.end===b.end)));
+      const svg=svgEl("svg",{viewBox:"0 0 10 40",preserveAspectRatio:"none","aria-hidden":"true",focusable:"false"});
+      const hs=Math.round(34*b.sent/max*10)/10, hx=owner ? Math.round(34*(b.stopped||0)/max*10)/10 : 0;
+      if (hs>0) svg.appendChild(svgEl("rect",{x:1,y:36-hs,width:8,height:hs,class:"p415-sent"}));
+      if (hx>0) svg.appendChild(svgEl("rect",{x:1,y:36-hs-hx,width:8,height:hx,class:"p415-stop"}));
+      if (b.threads>0) svg.appendChild(svgEl("rect",{x:3.5,y:38,width:3,height:2,class:"p415-thr","fill-opacity":(0.35+0.65*b.threads/maxT).toFixed(2)}));
+      const t=document.createElement("span");t.className="p415-tick";t.textContent=tk[i];t.setAttribute("aria-hidden","true");
+      btn.append(svg,t);
+      btn.onclick=function(){setTimeFilter(b,w);};
+      btn.onkeydown=function(ev){
+        const all=Array.from(bars.querySelectorAll("button.p415-bar")), at=all.indexOf(btn);
+        let to=-1;
+        if (ev.key==="ArrowRight" || ev.key==="ArrowDown") to=Math.min(all.length-1,at+1);
+        else if (ev.key==="ArrowLeft" || ev.key==="ArrowUp") to=Math.max(0,at-1);
+        else if (ev.key==="Home") to=0;
+        else if (ev.key==="End") to=all.length-1;
+        else if (ev.key==="Escape" && st && st.when) {ev.preventDefault();st.when=null;endSearch();pulse.focus={t:"bar",start:b.start};redrawTable();drawPulse();return;}
+        if (to<0) return;
+        ev.preventDefault();
+        all.forEach(function(x,j){x.tabIndex=j===to ? 0 : -1;});
+        all[to].focus();
+      };
+      bars.appendChild(btn);
+    });
+    nodes.push(bars);
+    // Details: request times of loaded posts, and for the owner the reasons posts were stopped.
+    const det=document.createElement("details");det.className="p415-more";det.open=pulse.open;
+    det.ontoggle=function(){pulse.open=det.open;};
+    const sm=document.createElement("summary");sm.textContent="Details";sm.dataset.p="details";det.appendChild(sm);
+    const rs=requestStatsNow;
+    const rq=document.createElement("p");rq.className="p415-line";
+    if (rs) {
+      const a=rs.all;
+      rq.textContent="Requests, of loaded posts: "+a.open+" open, "+a.closed+" closed. Median time to close "+PULSE415.dur(a.p50Ms)+" (n="+a.n+"). Oldest open "+PULSE415.dur(a.oldestOpenMs)+".";
+      det.appendChild(rq);
+      const names=Object.keys(rs.by);
+      if (names.length) {
+        const ul=document.createElement("ul");ul.className="p415-list";
+        names.forEach(function(h){
+          const g=rs.by[h], li=document.createElement("li");
+          li.append((h==="owner" ? "You" : "@"+h)+": "+g.open+" open, median "+PULSE415.dur(g.p50Ms)+" (n="+g.n+"), oldest open "+PULSE415.dur(g.oldestOpenMs)+" ");
+          if (g.open) {
+            const go=document.createElement("button");go.type="button";go.className="btn p415-req";go.dataset.p="req";go.dataset.w=h;
+            go.textContent="Show open";go.setAttribute("aria-label","Show open requests for "+(h==="owner" ? "you" : "@"+h));
+            go.onclick=function(){const r=openRequests.find(function(x){return x.assignee===h;});if (r) openRequestFromPill(r.key,go);};
+            li.appendChild(go);
+          }
+          ul.appendChild(li);
+        });
+        det.appendChild(ul);
+      }
+    }
+    if (owner) {
+      const rp=document.createElement("p");rp.className="p415-line";
+      const parts=Object.keys(p.stopped_reasons||{}).filter(function(k){return p.stopped_reasons[k]>0;}).map(function(k){return k+" "+p.stopped_reasons[k];});
+      rp.textContent="Stopped posts only, by reason: "+p.window.stopped+" stopped in this window"+(parts.length ? " ("+parts.join(", ")+"). A post can have more than one reason, so reasons can add up to more than the total." : ".");
+      det.appendChild(rp);
+    }
+    nodes.push(det);
+  }
+  pl.replaceChildren(...nodes);
+  if (keep) {
+    let el=null;
+    if (keep.t==="bar") el=pl.querySelector('button.p415-bar[tabindex="0"]');
+    else if (keep.t==="win") el=pl.querySelector('button.p415-win[data-w="'+keep.w+'"]');
+    else if (keep.t) el=pl.querySelector('[data-p="'+keep.t+'"]'+(keep.w ? '[data-w="'+keep.w+'"]' : ""));
+    if (el && (document.activeElement===document.body || !document.activeElement || pl.contains(document.activeElement) || !document.activeElement.isConnected)) el.focus({preventScroll:true});
+  }
 }
 /*TABLEUI415-END*/
 let roomTotals=null, olderRun=null, olderNote=null;
