@@ -12709,6 +12709,53 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .topic-guests-none {color:var(--ux-muted);}
   .topic-guest {display:inline-flex;align-items:center;gap:2px;border:1px solid var(--ux-line);border-radius:999px;padding:0 2px 0 8px;min-height:26px;}
   .topic-guest-remove {background:none;border:0;color:var(--ux-text);font-size:15px;min-width:24px;min-height:24px;cursor:pointer;}
+  .view-switch {display:inline-flex;gap:4px;}
+  .view-switch .flt-btn[aria-pressed="true"] {background:var(--surface-2);color:var(--text);font-weight:650;border-color:var(--text);}
+  .t415-bar {display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 10px;margin:0 0 10px;}
+  .t415-bar[hidden] {display:none;}
+  .t415-field {display:inline-flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted);min-width:0;}
+  .t415-field select,.t415-field input {min-height:34px;max-width:14em;font-size:13px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);padding:3px 6px;}
+  .t415-field input {width:15em;max-width:100%;}
+  .t415-count {flex-basis:100%;font-size:13px;color:var(--muted);}
+  .t415-count:focus {outline:2px solid var(--accent);outline-offset:2px;}
+  .t415-wrap {min-width:0;}
+  .t415 {width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px;}
+  .t415-c-date {width:10.5em;} .t415-c-num {width:4.5em;} .t415-c-thread {width:24%;} .t415-c-from,.t415-c-to {width:8.5em;} .t415-c-st {width:6.5em;}
+  .t415 th {text-align:left;font-weight:600;color:var(--muted);font-size:12px;padding:6px;border-bottom:1px solid var(--border);}
+  .t415 td {padding:6px;border-bottom:1px solid var(--border);vertical-align:top;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);}
+  .t415-row {cursor:pointer;}
+  .t415-row,.t415-detail,.t415-sort {scroll-margin:120px 0;}
+  .t415-row:hover td,.t415-row.open td,.t415-detail td {background:var(--surface-2);}
+  .t415-sort,.t415-exp,.t415-chip,.t415-open {font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;}
+  .t415-sort {font-weight:650;color:var(--text);min-height:28px;}
+  .t415-exp {display:block;width:100%;min-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .t415-chip {display:inline-block;max-width:calc(100% - 4em);vertical-align:middle;border:1px solid var(--border);border-radius:999px;padding:1px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .t415-chip[aria-pressed="true"] {border-color:var(--text);font-weight:650;}
+  .t415-open {font-size:12px;color:var(--tx-info);margin-left:4px;min-height:24px;vertical-align:middle;}
+  .t415-detail td {white-space:normal;}
+  .t415-body {white-space:pre-wrap;overflow-wrap:anywhere;margin:2px 0 8px;}
+  .t415-acts {display:flex;flex-wrap:wrap;gap:6px;}
+  .t415-acts .btn {min-height:32px;font-size:12.5px;}
+  .t415-acts .btn[aria-pressed="true"] {border-color:var(--text);font-weight:650;}
+  .t415-st-held {color:var(--tx-warn);font-weight:650;} .t415-st-stopped {color:var(--tx-bad);font-weight:650;}
+  .t415-muted {color:var(--muted);}
+  .t415-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;}
+  .t415-empty {padding:24px 12px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:12px;}
+  @media (max-width:600px){
+    .t415,.t415 tbody,.t415 tr,.t415 td {display:block;width:auto;}
+    .t415 colgroup {display:none;}
+    .t415 thead tr {display:flex;}
+    .t415 thead th {display:none;border:0;}
+    .t415 thead th.t415-date {display:block;padding:4px 2px;}
+    .t415 tbody tr.t415-row {display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:8px 2px;border-bottom:1px solid var(--border);}
+    .t415 tbody tr.t415-row td {padding:0;border:0;min-width:0;background:none;}
+    .t415 tbody tr.t415-row:hover,.t415 tbody tr.t415-row.open {background:var(--surface-2);}
+    .t415 td.t415-thread {flex:1 1 100%;order:5;}
+    .t415 td.t415-prev {flex:1 1 100%;order:6;}
+    .t415 tr.t415-detail td {padding:8px 2px;border-bottom:1px solid var(--border);}
+    .t415-field {flex:1 1 45%;}
+    .t415-field select,.t415-field input {max-width:none;width:100%;}
+  }
   .older-hist {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0;}
   .older-count {color:var(--ux-muted);font-size:13px;}
   .older-status {flex-basis:100%;font-size:13px;color:var(--ux-text);}
@@ -13362,6 +13409,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     <section class="feed-panel">
       <div class="feed-head">
         <h2 id="room-heading">#general</h2>
+        <div class="view-switch" role="group" aria-label="View">
+          <button class="flt-btn" type="button" id="view-threads" aria-pressed="true" onclick="setFeedView('threads')">Threads</button>
+          <button class="flt-btn" type="button" id="view-table" aria-pressed="false" onclick="setFeedView('table')">Table</button>
+        </div>
         <nav id="room-pills" class="room-pills" aria-label="Topics"></nav>
         <div class="filter-strip feed-filters" role="group" aria-label="Show">
           <button class="flt-btn active" type="button" id="flt-all" onclick="setFilter('all')">All</button>
@@ -13373,6 +13424,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       </div>
 
       <div id="topics-notice" class="card" role="region" aria-label="Topics are now invite-only" hidden></div>
+      <div id="t415-bar" class="t415-bar" role="search" aria-label="Filter loaded posts" hidden></div>
       <div id="feed" style="display:flex;flex-direction:column;gap:14px"></div>
 
 
@@ -14506,7 +14558,7 @@ document.addEventListener("keydown",function(e){
 let anchorRows=null, renderedNewest=0, renderedScope="", keepOpen=new Set();
 function rowsForAnchor() {
   const top=readingTop(), bottom=innerHeight;
-  let rows=Array.from(document.querySelectorAll("#feed .msg[id],#feed .msg-pending,#feed .msg-blocked")).map(function(el,i){
+  let rows=Array.from(document.querySelectorAll("#feed .msg[id],#feed .msg-pending,#feed .msg-blocked,#feed tr.t415-row")).map(function(el,i){
     if (!el.id) el.id="row-"+i;
     const r=el.getBoundingClientRect();
     return {id:el.id,top:r.top,bottom:r.bottom};
@@ -14517,6 +14569,7 @@ function rowsForAnchor() {
   return UX412.pickAnchor(rows,top,bottom);
 }
 function beforeRedraw() {
+  tableFocus=feedView==="table" ? captureTableFocus() : null;
   anchorRows=rowsForAnchor();
   keepOpen=new Set();
   const top=readingTop(), bottom=innerHeight, active=document.activeElement, sel=getSelection();
@@ -14566,9 +14619,9 @@ function afterRedraw(freshIds) {
   restoreFocus();
   heldTraysSettle();
   const pill=document.getElementById("new-pill"), top=readingTop();
-  freshIds.forEach(function(id){const el=document.getElementById("post-"+id);if (el && el.getBoundingClientRect().bottom<=top) unseenAbove.add(id);});
+  freshIds.forEach(function(id){const el=postEl(id);if (el && el.getBoundingClientRect().bottom<=top) unseenAbove.add(id);});
   // Count every unseen arrival above the reading area until it is seen or the view changes.
-  unseenAbove.forEach(function(id){const el=document.getElementById("post-"+id);if (!el || el.getBoundingClientRect().bottom>top) unseenAbove.delete(id);});
+  unseenAbove.forEach(function(id){const el=postEl(id);if (!el || el.getBoundingClientRect().bottom>top) unseenAbove.delete(id);});
   if (unseenAbove.size) {
     pill.textContent=unseenAbove.size+" new \u2191";
     pill.dataset.target=String(Math.max.apply(null,Array.from(unseenAbove)));
@@ -14584,7 +14637,7 @@ function showNewest(id) {
 }
 const unseenAbove=new Set();
 document.getElementById("new-pill").onclick=function(){
-  const el=document.getElementById("post-"+this.dataset.target);
+  const el=postEl(this.dataset.target);
   this.hidden=true;unseenAbove.clear();
   if (el) el.scrollIntoView({block:"start"}); else scrollTo(0,0);
 };
@@ -14592,7 +14645,7 @@ addEventListener("scroll",function(){
   const pill=document.getElementById("new-pill");
   if (pill.hidden) return;
   const top=readingTop();
-  unseenAbove.forEach(function(id){const el=document.getElementById("post-"+id);if (!el || el.getBoundingClientRect().bottom>top) unseenAbove.delete(id);});
+  unseenAbove.forEach(function(id){const el=postEl(id);if (!el || el.getBoundingClientRect().bottom>top) unseenAbove.delete(id);});
   if (!unseenAbove.size) pill.hidden=true;
   else {pill.textContent=unseenAbove.size+" new \u2191";pill.dataset.target=String(Math.max.apply(null,Array.from(unseenAbove)));}
 },{passive:true});
@@ -17326,6 +17379,8 @@ document.getElementById("radar-all").onclick=function(){selectThread(0,"");};
   el.oninput=function(){mapPage=30;mapList.scrollTop=0;drawMap();};
 });
 async function jumpToThread(tid) {
+  // A thread opens in the Threads view; from the Table view, switch first (4.15.0).
+  if (feedView==="table") await setFeedView("threads");
   const room=currentRoom;
   if (narrowMap.matches) closeMap();
   chosenThread=tid;
@@ -17603,6 +17658,328 @@ const HIST4141={
   progress:function(page){return "Loading page "+page+" of up to "+HIST4141.PAGES+"\u2026";}
 };
 /*HIST4141-END*/
+/*TABLE415-BEGIN*/
+// 4.15.0 stage 2 (#424, #425, #427): the Table view's rules, pure so Node tests run the served copy.
+// Rows come only from what this viewer was sent. A post is keyed "p"+id and a held draft "h"+qid, so
+// a draft never takes a post's number, key or link.
+const TABLE415=(function(){
+  const HELD_FIRST={released:0,stopped:0,held:1};
+  function rows(posts,held) {
+    const out=[];
+    (posts||[]).forEach(function(m){
+      if (m.status==="held" || m.status==="pending") return;
+      out.push({key:"p"+m.id,kind:m.status==="blocked" ? "stopped" : "released",id:m.id,tid:m.thread_id||m.id,jt:m.thread_id||m.id,
+        topic:m.thread_topic||"",from:m.sender||"",to:m.recipient||"all",ms:Date.parse(m.created_at)||0,
+        text:m.content||(m.blob_id ? "(file)" : "")});
+    });
+    (held||[]).forEach(function(q){
+      // A draft that starts a new thread has no thread yet: it groups under tid 0, and the Threads
+      // view shows it under its own held number (jt).
+      out.push({key:"h"+q.qid,kind:"held",id:q.qid,tid:q.thread_id||0,jt:q.thread_id||q.qid,
+        topic:q.thread_topic||"",from:q.sender||"",to:q.recipient||"all",ms:Date.parse(q.created_at)||0,
+        text:q.content||(q.blob_id ? "(file)" : "")});
+    });
+    return out;
+  }
+  function threadTitle(r,topics) {
+    if (!r.tid) return "New thread (needs OK)";
+    return (topics && topics.get(r.tid)) || r.topic || ("Thread #"+r.tid);
+  }
+  // Filter choices from loaded rows. Two threads with one title are told apart by number; the
+  // filter itself always uses the thread id.
+  function options(list,topics) {
+    const from=new Set(), to=new Set(), th=new Map(), abc=function(a,b){return a.localeCompare(b);};
+    list.forEach(function(r){from.add(r.from);to.add(r.to);if (!th.has(r.tid)) th.set(r.tid,threadTitle(r,topics));});
+    const uses=new Map();
+    th.forEach(function(t){uses.set(t,(uses.get(t)||0)+1);});
+    return {from:Array.from(from).sort(abc),to:Array.from(to).sort(abc),
+      threads:Array.from(th,function(e){return {tid:e[0],label:uses.get(e[1])>1 && e[0] ? e[1]+" (Thread #"+e[0]+")" : e[1]};})
+        .sort(function(a,b){return abc(a.label,b.label) || a.tid-b.tid;})};
+  }
+  // Oldest first. Times have one-second resolution: ties go by kind, then id, then key, so a live
+  // arrival or an older page never reorders rows that were already on screen.
+  function cmp(a,b) {
+    return (a.ms-b.ms) || (HELD_FIRST[b.kind]-HELD_FIRST[a.kind]) || (a.id-b.id) || (a.key<b.key ? -1 : a.key>b.key ? 1 : 0);
+  }
+  function textMatch(r,q,topics) {
+    if (!q) return true;
+    // "#N" names a post. A held draft has no post number, so it never matches one.
+    if (/^#\d+$/.test(q)) return r.kind!=="held" && "#"+r.id===q;
+    return r.text.toLowerCase().indexOf(q)>=0 || threadTitle(r,topics).toLowerCase().indexOf(q)>=0;
+  }
+  const STATUS={all:"",released:"released",blocked:"stopped",pending:"held"};
+  // f: {order:"asc"|"desc", from, to, tid ("" = any), q, status (the feed's All/Needs OK/Sent/Stopped)}.
+  function view(list,f,topics) {
+    f=f||{};
+    const q=String(f.q||"").trim().toLowerCase(), tid=f.tid===undefined || f.tid===null || f.tid==="" ? null : Number(f.tid);
+    const st=STATUS[f.status||"all"]||"";
+    const out=list.filter(function(r){
+      return (!st || r.kind===st) && (!f.from || r.from===f.from) && (!f.to || r.to===f.to) &&
+        (tid===null || r.tid===tid) && textMatch(r,q,topics);
+    }).sort(f.order==="asc" ? cmp : function(a,b){return cmp(b,a);});
+    return {rows:out,matched:out.length,loaded:list.length,filtered:!!(f.from || f.to || tid!==null || q)};
+  }
+  // Matched of loaded; the history line below the table gives loaded of available.
+  function countText(v) {
+    const s=v.loaded===1 ? "" : "s";
+    if (!v.loaded) return "No posts loaded";
+    return v.matched===v.loaded ? "Showing all "+v.loaded+" loaded post"+s : "Showing "+v.matched+" of "+v.loaded+" loaded post"+s;
+  }
+  function ageText(ms,now) {
+    const s=Math.max(0,Math.round((now-ms)/1000));
+    return s<60 ? "now" : s<3600 ? Math.floor(s/60)+"m" : s<86400 ? Math.floor(s/3600)+"h" : Math.floor(s/86400)+"d";
+  }
+  function previewLine(text) {return String(text||"").replace(/\s+/g," ").trim().slice(0,240) || "(empty)";}
+  return {rows:rows,options:options,view:view,countText:countText,ageText:ageText,threadTitle:threadTitle,previewLine:previewLine};
+})();
+/*TABLE415-END*/
+/*TABLEUI415-BEGIN*/
+// Table view (4.15.0 stage 2). The view choice is remembered per board; filters, the open row and
+// pinned rows belong to one topic and one sign-in, and are dropped when either changes. Post text
+// is set with textContent and #N references go through renderReferences, as in the Threads view.
+let feedView="threads", tableState=null, lastTable=null, tableOwner=false, tableFocus=null, viewLoadedFor=null;
+function viewKey() {return "ab_feed_view|"+(API_PREFIX||location.pathname);}
+function loadFeedView() {
+  try {feedView=localStorage.getItem(viewKey())==="table" ? "table" : "threads";} catch (e) {feedView="threads";}
+  paintViewSwitch();
+}
+function paintViewSwitch() {
+  ["threads","table"].forEach(function(v){const b=document.getElementById("view-"+v);if (b) b.setAttribute("aria-pressed",String(feedView===v));});
+  const bar=document.getElementById("t415-bar");
+  if (bar) bar.hidden=feedView!=="table";
+}
+function setFeedView(v) {
+  if (v!==feedView) {
+    feedView=v;
+    try {localStorage.setItem(viewKey(),v);} catch (e) {}
+    paintViewSwitch();
+  }
+  return refreshState();
+}
+function tableScope() {return API_PREFIX+"|"+currentRoom+"|"+(tableOwner ? "owner" : "guest");}
+function freshTableState() {return {scope:tableScope(),order:feedNewestFirst ? "desc" : "asc",from:"",to:"",tid:"",q:"",open:"",pinned:new Set()};}
+const TABLE_STATUS={pending:"Needs your OK",released:"Sent",blocked:"Stopped"};
+// A post's row in either view: its message in Threads, its row in Table.
+function postEl(id) {return document.getElementById("post-"+id) || document.getElementById("t415-p"+id);}
+function tableWho(h) {return h==="admin" ? "You" : h;}
+function tableWhen(ms,now) {
+  const d=new Date(ms), n=new Date(now);
+  if (d.toDateString()===n.toDateString()) return clockTime.format(ms);
+  return (d.getFullYear()===n.getFullYear() ? clockDate.format(ms) : clockDateYear.format(ms))+", "+clockTime.format(ms);
+}
+function tableExact(ms) {
+  return new Date(ms).toLocaleString(undefined,{year:"numeric",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit",timeZoneName:"short"});
+}
+// Table buttons carry t415-act next to btn: the feed's generic focus restore matches className
+// "btn" exactly, and must not land on a table row's control when a history button is replaced.
+function tableButton(cls,text,role) {
+  const b=document.createElement("button");
+  b.type="button";b.className=cls;b.textContent=text;b.dataset.t=role;
+  return b;
+}
+// The filter bar sits outside #feed, so live redraws never take focus or the caret from it.
+function tableBar() {
+  const bar=document.getElementById("t415-bar");
+  if (bar.dataset.built) return bar;
+  bar.dataset.built="1";
+  const field=function(label,el){const l=document.createElement("label");l.className="t415-field";l.append(label+" ",el);bar.appendChild(l);return el;};
+  const sel=function(id,label){const s=document.createElement("select");s.id=id;return field(label,s);};
+  const from=sel("t415-from","From"), to=sel("t415-to","To"), th=sel("t415-thread","Thread");
+  const q=document.createElement("input");
+  q.type="search";q.id="t415-q";q.placeholder="text, thread title or #N";q.autocomplete="off";
+  q.title="Filters the posts already loaded on this page (text, thread title or post #N). Load older posts to search further back.";
+  field("Filter loaded posts",q);
+  const clear=tableButton("btn","Clear filters","clear");clear.id="t415-clear";clear.hidden=true;bar.appendChild(clear);
+  const count=document.createElement("div");count.id="t415-count";count.className="t415-count";count.setAttribute("role","status");count.tabIndex=-1;
+  bar.appendChild(count);
+  from.onchange=function(){tableState.from=from.value;redrawTable();};
+  to.onchange=function(){tableState.to=to.value;redrawTable();};
+  th.onchange=function(){tableState.tid=th.value;redrawTable();};
+  let timer=0;
+  q.oninput=function(){clearTimeout(timer);timer=setTimeout(function(){tableState.q=q.value;redrawTable();},150);};
+  clear.onclick=function(){clearTableFilters();q.focus();};
+  return bar;
+}
+function clearTableFilters() {
+  if (!tableState) return;
+  tableState.from=tableState.to=tableState.tid=tableState.q="";
+  document.getElementById("t415-q").value="";
+  redrawTable();
+}
+// Options change only when the loaded set does; a filter whose value is no longer loaded stays
+// shown (and clearable) rather than silently matching nothing.
+function fillSelect(sel,items,cur,anyLabel) {
+  if (cur && !items.some(function(i){return i.value===cur;})) items=items.concat([{value:cur,label:cur+" (none loaded)"}]);
+  const sig=JSON.stringify(items);
+  if (sel.dataset.sig!==sig) {
+    sel.dataset.sig=sig;
+    sel.replaceChildren(new Option(anyLabel,""));
+    items.forEach(function(i){sel.add(new Option(i.label,i.value));});
+  }
+  sel.value=cur;
+}
+function captureTableFocus() {
+  const a=document.activeElement;
+  if (!a || !a.closest || !a.closest("#feed .t415, #feed .t415-empty")) return null;
+  const row=a.closest("[data-key]");
+  return {key:row ? row.dataset.key : "",t:a.dataset.t||""};
+}
+function restoreTableFocus(f) {
+  if (!f || (document.activeElement && document.activeElement!==document.body)) return;
+  let el=null;
+  if (f.t==="sort") el=document.querySelector("#feed .t415-sort");
+  else if (f.key) el=document.querySelector('#feed [data-key="'+f.key+'"] [data-t="'+f.t+'"]') ||
+    document.querySelector('#feed tr.t415-row[data-key="'+f.key+'"] [data-t="expand"]');
+  // The row left the filtered view: the count says what is shown now.
+  if (!el) el=document.getElementById("t415-count");
+  if (el) el.focus({preventScroll:true});
+}
+function redrawTable() {
+  if (feedView!=="table" || !lastTable) return;
+  const fWrap=document.getElementById("feed"), keep=captureTableFocus();
+  fWrap.replaceChildren();
+  drawTable(fWrap,lastTable.topics,lastTable.d,keep);
+}
+function tableToggle(key) {
+  const st=tableState;
+  if (st.open===key || st.pinned.has(key)) {if (st.open===key) st.open="";st.pinned.delete(key);}
+  else st.open=key;
+  redrawTable();
+}
+function tableClose(key) {
+  tableState.pinned.delete(key);
+  if (tableState.open===key) tableState.open="";
+  const keep={key:key,t:"expand"};
+  const fWrap=document.getElementById("feed");
+  fWrap.replaceChildren();
+  drawTable(fWrap,lastTable.topics,lastTable.d,null);
+  const el=document.querySelector('#feed tr.t415-row[data-key="'+key+'"] [data-t="expand"]');
+  if (el) el.focus({preventScroll:true}); else restoreTableFocus(keep);
+}
+async function tableOpenThreads(r) {
+  await jumpToThread(r.jt);
+  const el=r.kind==="held" ? null : document.getElementById("post-"+r.id);
+  if (el) el.scrollIntoView({block:"center"});
+}
+function drawTable(fWrap,topicsMap,d,focus) {
+  if (!tableState || tableState.scope!==tableScope()) tableState=freshTableState();
+  lastTable={topics:topicsMap,d:d};
+  const st=tableState, owner=tableOwner, now=Date.now();
+  const topics=new Map(Array.from(topicsMap.values(),function(t){return [t.tid,t.topic];}));
+  const all=TABLE415.rows(Array.from(cachedPosts.values()),owner ? d.quarantine||[] : []);
+  const keys=new Set(all.map(function(r){return r.key;}));
+  st.pinned.forEach(function(k){if (!keys.has(k)) st.pinned.delete(k);});
+  if (st.open && !keys.has(st.open)) st.open="";
+  const opts=TABLE415.options(all,topics);
+  const v=TABLE415.view(all,{order:st.order,from:st.from,to:st.to,tid:st.tid,q:st.q,status:statusFilter},topics);
+  tableBar();
+  fillSelect(document.getElementById("t415-from"),opts.from.map(function(h){return {value:h,label:tableWho(h)};}),st.from,"Anyone");
+  fillSelect(document.getElementById("t415-to"),opts.to.map(function(h){return {value:h,label:"@"+h};}),st.to,"Anyone");
+  fillSelect(document.getElementById("t415-thread"),opts.threads.map(function(t){return {value:String(t.tid),label:t.label};}),st.tid,"Any thread");
+  const qIn=document.getElementById("t415-q");
+  if (document.activeElement!==qIn) qIn.value=st.q;
+  document.getElementById("t415-count").textContent=TABLE415.countText(v)+(TABLE_STATUS[statusFilter] ? " ("+TABLE_STATUS[statusFilter]+" only)" : "")+".";
+  document.getElementById("t415-clear").hidden=!v.filtered;
+  const label=new Map(opts.threads.map(function(t){return [t.tid,t.label];}));
+  const wrap=document.createElement("div");
+  wrap.className="t415-wrap";
+  if (!v.rows.length) {
+    const e=document.createElement("div");
+    e.className="t415-empty";
+    e.textContent=all.length ? "No loaded posts match these filters." : "No posts in #"+currentRoom+" yet.";
+    if (v.filtered) {const c=tableButton("btn t415-act","Clear filters","clear");c.onclick=function(){clearTableFilters();document.getElementById("t415-q").focus();};e.append(" ",c);}
+    wrap.appendChild(e);
+  } else {
+    const cols=owner ? 7 : 6, table=document.createElement("table");
+    table.className="t415";
+    const cap=document.createElement("caption");
+    cap.className="t415-sr";cap.textContent="Posts in #"+currentRoom+", "+(st.order==="asc" ? "oldest" : "newest")+" first";
+    table.appendChild(cap);
+    const cg=document.createElement("colgroup");
+    ["date","num","thread","from","to"].concat(owner ? ["st"] : []).concat(["prev"]).forEach(function(c){
+      const col=document.createElement("col");col.className="t415-c-"+c;cg.appendChild(col);
+    });
+    table.appendChild(cg);
+    const hr=table.createTHead().insertRow();
+    const th=function(text,cls){const h=document.createElement("th");h.scope="col";if (cls) h.className=cls;h.textContent=text;hr.appendChild(h);return h;};
+    const dh=th("","t415-date");
+    dh.setAttribute("aria-sort",st.order==="asc" ? "ascending" : "descending");
+    const sb=tableButton("t415-sort","Date · Age "+(st.order==="asc" ? "↑" : "↓"),"sort");
+    sb.title=st.order==="asc" ? "Oldest first. Select for newest first." : "Newest first. Select for oldest first.";
+    sb.onclick=function(){st.order=st.order==="asc" ? "desc" : "asc";redrawTable();};
+    dh.appendChild(sb);
+    th("Post");th("Thread");th("From");th("To");if (owner) th("Status");th("Preview");
+    const tb=table.createTBody();
+    v.rows.forEach(function(r){
+      const open=st.open===r.key || st.pinned.has(r.key);
+      const tr=tb.insertRow();
+      tr.className="t415-row"+(open ? " open" : "");tr.id="t415-"+r.key;tr.dataset.key=r.key;
+      const td=function(cls){const c=tr.insertCell();if (cls) c.className=cls;return c;};
+      const dc=td("t415-date");
+      if (r.ms) {
+        const t=document.createElement("time");
+        t.dateTime=new Date(r.ms).toISOString();t.textContent=tableWhen(r.ms,now);t.title=tableExact(r.ms);
+        const age=document.createElement("span");age.className="t415-muted";age.textContent=TABLE415.ageText(r.ms,now);
+        dc.append(t," · ",age);
+      }
+      const nc=td("t415-num");
+      if (r.kind==="held") {nc.textContent="draft";nc.classList.add("t415-muted");nc.title="Waiting for your OK; not a post yet";}
+      else nc.textContent="#"+r.id;
+      const tc=td("t415-thread"), name=label.get(r.tid)||TABLE415.threadTitle(r,topics);
+      const chip=tableButton("t415-chip",name,"filter");
+      chip.title=r.tid ? "Show only "+name+" (Thread #"+r.tid+")" : "Show only drafts that start a new thread";
+      chip.setAttribute("aria-pressed",String(st.tid===String(r.tid)));
+      chip.onclick=function(){st.tid=st.tid===String(r.tid) ? "" : String(r.tid);redrawTable();};
+      const ob=tableButton("t415-open","Open","open");
+      ob.setAttribute("aria-label","Open "+name+" in Threads view");
+      ob.onclick=function(){tableOpenThreads(r);};
+      tc.append(chip,ob);
+      td("t415-from").textContent=tableWho(r.from);
+      const toc=td("t415-to");toc.textContent="@"+r.to;if (r.to==="all") toc.classList.add("t415-muted");
+      if (owner) {const sc=td("t415-st t415-st-"+r.kind);sc.textContent=r.kind==="held" ? "Needs OK" : r.kind==="stopped" ? "Stopped" : "Sent";}
+      const pc=td("t415-prev"), eb=tableButton("t415-exp","","expand");
+      const sr=document.createElement("span");
+      sr.className="t415-sr";
+      sr.textContent=(r.kind==="held" ? "Draft waiting for your OK" : "Post #"+r.id)+" from "+tableWho(r.from)+" to @"+r.to+(r.ms ? ", "+tableExact(r.ms) : "")+". ";
+      eb.append(sr,TABLE415.previewLine(r.text));
+      eb.setAttribute("aria-expanded",String(open));
+      if (open) eb.setAttribute("aria-controls","t415-d-"+r.key);
+      eb.onclick=function(){tableToggle(r.key);};
+      eb.onkeydown=function(ev){if (ev.key==="Escape" && open) {ev.preventDefault();ev.stopPropagation();tableClose(r.key);}};
+      pc.appendChild(eb);
+      // A click on the row's empty space expands it; its own controls keep their own actions.
+      tr.onclick=function(ev){
+        if (ev.target.closest("button,a,input,select,label") || String(getSelection()||"")) return;
+        tableToggle(r.key);
+      };
+      if (!open) return;
+      const dr=tb.insertRow();
+      dr.className="t415-detail";dr.id="t415-d-"+r.key;dr.dataset.key=r.key;
+      const cell=dr.insertCell();cell.colSpan=cols;
+      const body=document.createElement("div");
+      body.className="msg-body t415-body";body.textContent=r.text;
+      renderReferences(body,r.ms);
+      const acts=document.createElement("div");acts.className="t415-acts";
+      const pin=tableButton("btn t415-act","Keep open","pin");
+      pin.setAttribute("aria-pressed",String(st.pinned.has(r.key)));
+      pin.title="Keep this post open while you open others";
+      // Unpinning leaves the post open as the current one; the next post opened replaces it.
+      pin.onclick=function(){if (st.pinned.has(r.key)) {st.pinned.delete(r.key);st.open=r.key;} else st.pinned.add(r.key);redrawTable();};
+      const go=tableButton("btn t415-act",r.kind==="held" ? "Review in Threads" : "Open in Threads","goto");
+      go.onclick=function(){tableOpenThreads(r);};
+      const close=tableButton("btn t415-act","Close","close");
+      close.onclick=function(){tableClose(r.key);};
+      [pin,go,close].forEach(function(b){b.onkeydown=function(ev){if (ev.key==="Escape") {ev.preventDefault();ev.stopPropagation();tableClose(r.key);}};});
+      acts.append(pin,go,close);
+      cell.append(body,acts);
+    });
+    wrap.appendChild(table);
+  }
+  fWrap.appendChild(wrap);
+  historyButton(fWrap);
+  restoreTableFocus(focus);
+}
+/*TABLEUI415-END*/
 let roomTotals=null, olderRun=null, olderNote=null;
 function olderScope() {
   let loaded=0;
@@ -17774,6 +18151,7 @@ async function loadFeedPage(older) {
   if (d.board_id && !API_PREFIX) {
     API_PREFIX = "/b/" + d.board_id;
   }
+  if (viewLoadedFor !== API_PREFIX) { viewLoadedFor = API_PREFIX; loadFeedView(); }
   const who = document.getElementById("whoami-pill");
   signedInPill(who);
   who.textContent = d.bound_email ? d.bound_email.trim().charAt(0).toUpperCase() : "\u2713";
@@ -17920,6 +18298,24 @@ async function loadFeedPage(older) {
   fWrap.innerHTML = "";
   currentThreadsSummary = Array.from(threadsMap.values()).map(function(t) { return { tid: t.tid, topic: t.topic }; });
   updateInviteThreadDropdown();
+  paintViewSwitch();
+  if (feedView === "table") {
+    // 4.15.0: the Table view draws the same loaded posts; folding does not apply to it.
+    tableOwner = !!d.is_owner;
+    ["fold-all","expand-all"].forEach(function(id){ document.getElementById(id).disabled = true; });
+    drawTable(fWrap, threadsMap, d, tableFocus);
+    tableFocus = null;
+    // New arrivals above the reading area get the same "N new" pill as in Threads.
+    const tNewest = Math.max(0, ...Array.from(cachedPosts.keys()));
+    const tScope = currentRoom + "|" + focusedThreadId + "|" + statusFilter + "|table";
+    const tFresh = renderedNewest && renderedScope === tScope ? Array.from(cachedPosts.keys()).filter(function(id){ return id > renderedNewest; }) : [];
+    if (renderedScope !== tScope) { unseenAbove.clear(); document.getElementById("new-pill").hidden = true; }
+    renderedNewest = tNewest; renderedScope = tScope;
+    syncRequestMarks();
+    afterRedraw(tFresh);
+    notePeekArrivals();
+    return;
+  }
   const threads = Array.from(threadsMap.values()).filter(function(t) {
     if (focusedThreadId > 0 && t.tid !== focusedThreadId) return false;
     if (statusFilter === "all") return true;
