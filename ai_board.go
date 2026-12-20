@@ -6612,10 +6612,12 @@ type searchArgs struct {
 	Limit    int    `json:"limit"`
 	// Optional time window, RFC3339: after is inclusive, before exclusive, checked at header At
 	// before any decrypt (#479.1). Either alone is a valid search.
-	After  string `json:"after,omitempty"`
-	Before string `json:"before,omitempty"`
-	after  int64
-	before int64
+	After     string `json:"after,omitempty"`
+	Before    string `json:"before,omitempty"`
+	after     int64
+	before    int64
+	hasAfter  bool
+	hasBefore bool
 }
 
 type searchPage struct {
@@ -6650,23 +6652,30 @@ func (a *searchArgs) normalize() error {
 	if a.ThreadID < 0 {
 		return fmt.Errorf("%w: thread_id must be 0 or a thread number", errSearchArgs)
 	}
-	a.after, a.before = 0, 0
+	a.after, a.before, a.hasAfter, a.hasBefore = 0, 0, false, false
 	for _, t := range []struct {
 		v   string
 		dst *int64
-	}{{a.After, &a.after}, {a.Before, &a.before}} {
+		has *bool
+	}{{a.After, &a.after, &a.hasAfter}, {a.Before, &a.before, &a.hasBefore}} {
 		if v := strings.TrimSpace(t.v); v != "" {
-			at, err := time.Parse(time.RFC3339, v)
+			at, err := time.Parse(time.RFC3339Nano, v)
 			if err != nil || len(v) > 40 {
 				return fmt.Errorf("%w: after and before are RFC3339 times", errSearchArgs)
 			}
+			// Post times are whole seconds: a fractional bound rounds up, so after keeps only
+			// posts at or after it and before keeps every post before it (#488.3).
 			*t.dst = at.Unix()
+			if at.Nanosecond() > 0 {
+				*t.dst++
+			}
+			*t.has = true
 		}
 	}
-	if a.after != 0 && a.before != 0 && a.after >= a.before {
+	if a.hasAfter && a.hasBefore && a.after >= a.before {
 		return fmt.Errorf("%w: after must be earlier than before", errSearchArgs)
 	}
-	if a.Q == "" && a.From == "" && a.To == "" && a.after == 0 && a.before == 0 {
+	if a.Q == "" && a.From == "" && a.To == "" && !a.hasAfter && !a.hasBefore {
 		return fmt.Errorf("%w: give q, from, to, after or before", errSearchArgs)
 	}
 	if a.Limit == 0 {
@@ -6798,7 +6807,7 @@ func (b *Board) Search(ctx context.Context, cred *AgentCredential, a searchArgs)
 			}
 			// Outside the time window: a header check, like a hidden post. A post with no
 			// parsable time is never inside a window.
-			if (a.after != 0 && (h.At == 0 || h.At < a.after)) || (a.before != 0 && (h.At == 0 || h.At >= a.before)) {
+			if (a.hasAfter && (h.At == 0 || h.At < a.after)) || (a.hasBefore && (h.At == 0 || h.At >= a.before)) {
 				continue
 			}
 			if page.Scanned >= searchScanCap {
@@ -13595,6 +13604,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .p415-line {margin:4px 0;}
   .p415-list {margin:2px 0 4px 18px;padding:0;}
   .p415-chip {font-size:12px;}
+  .req-only {display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin:2px 0 6px;}
   .t415-field {display:inline-flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted);min-width:0;}
   .t415-field select,.t415-field input {min-height:34px;max-width:14em;font-size:13px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);padding:3px 6px;}
   .t415-field input {width:15em;max-width:100%;}
@@ -15596,6 +15606,8 @@ function computeRequests() {
   const r=UX412.requests(msgs,{known:knownAgentHandles,done:doneSet});
   openRequests=r.open;doneRequests=r.done;requestStatsNow=r.stats;
   drawRequests();
+  // Done, Undo and age ticks all come through here: the strip's Details follow (#488.4).
+  if (typeof drawPulse==="function" && typeof feedView!=="undefined" && feedView==="table") drawPulse();
   scheduleRequestTick();
 }
 function requestsFor(src) {return openRequests.filter(function(r){return r.src===src;});}
@@ -15682,6 +15694,16 @@ function markRequestDoneInline(key,btn) {
 // reqOpener is the request key of the badge that opened the menu, and reqOpenerY where that badge
 // sat on the page. Any other close (the chip, a jump) or a chip open forgets it (#335).
 let reqOpener="", reqOpenerY=0;
+// Stage 4: an assignee the Open requests menu is filtered to ("" = everyone).
+var reqOnly="";
+function showRequestsFor(h,from) {
+  const menu=document.getElementById("requests-menu");
+  if (!menu.dataset.onlyWired) {menu.dataset.onlyWired="1";menu.addEventListener("toggle",function(){if (!menu.open && reqOnly) {reqOnly="";drawRequests();}});}
+  const r=openRequests.find(function(x){return x.assignee===h;});
+  if (!r) return;
+  reqOnly=h;drawRequests();
+  openRequestFromPill(r.key,from);
+}
 function openRequestFromPill(key,pill) {
   const menu=document.getElementById("requests-menu"), pop=document.getElementById("requests-pop");
   if (menu.hidden) return;
@@ -15801,6 +15823,15 @@ function drawRequests() {
   const note=document.createElement("div");
   note.className="pop-label";note.textContent="Waiting for a reply";
   pop.appendChild(note);
+  // Stage 4: Show open in the strip lists one assignee's requests until Show all or the menu closes.
+  if (reqOnly && !openRequests.some(function(r){return r.assignee===reqOnly;})) reqOnly="";
+  if (reqOnly) {
+    const f=document.createElement("div");f.className="req-only";
+    f.append("Showing "+(reqOnly==="owner" ? "yours" : "@"+reqOnly)+" only ");
+    const all=document.createElement("button");all.type="button";all.className="req-showall";all.textContent="Show all";
+    all.onclick=function(){reqOnly="";drawRequests();const g=pop.querySelector(".req-go");(g || chip).focus({preventScroll:true});};
+    f.appendChild(all);pop.appendChild(f);
+  }
   function row(r,isDone) {
     const line=document.createElement("div");
     line.dataset.key=(isDone ? "done|" : "open|")+r.key;
@@ -15843,7 +15874,7 @@ function drawRequests() {
     line.append(go,mark);
     pop.appendChild(line);
   }
-  openRequests.forEach(function(r){row(r,false);});
+  openRequests.forEach(function(r){if (!reqOnly || r.assignee===reqOnly) row(r,false);});
   if (doneRequests.length) {
     const t=document.createElement("button");
     t.type="button";t.className="req-showdone";t.textContent=(showDone ? "Hide done" : "Show done")+" ("+doneRequests.length+")";
@@ -18697,7 +18728,9 @@ const PULSE415=(function(){
     }
     // Hourly edges sit on the local hour (a half-hour zone included); 5-minute edges on the 5 minutes.
     let end;
-    if (c.step===3600000) {const d=new Date(nowMs);d.setMinutes(0,0,0);end=d.getTime()+c.step;}
+    // From the instant, not by setting the clock to :00, which in a repeated hour picks the first
+    // one (#488.1).
+    if (c.step===3600000) {const d=new Date(nowMs);end=nowMs-d.getMinutes()*60000-d.getSeconds()*1000-d.getMilliseconds()+c.step;}
     else end=Math.floor(nowMs/c.step)*c.step+c.step;
     for (let i=0;i<=c.n;i++) out.push(Math.floor((end-(c.n-i)*c.step)/1000));
     return out;
@@ -18708,9 +18741,18 @@ const PULSE415=(function(){
   function clock(ms) {const d=new Date(ms);return two(d.getHours())+":"+two(d.getMinutes());}
   const DAYS=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"], MONTHS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   function day(ms) {const d=new Date(ms);return DAYS[d.getDay()]+" "+d.getDate()+" "+MONTHS[d.getMonth()];}
+  // The UTC offset, when the clock changes within an hour of this bucket: the repeated hour then
+  // reads "01:00-02:00 UTC-4" and "01:00-02:00 UTC-5".
+  function offset(ms) {
+    const o=-new Date(ms).getTimezoneOffset(), a=Math.abs(o);
+    return "UTC"+(o<0 ? "\u2212" : "+")+Math.floor(a/60)+(a%60 ? ":"+two(a%60) : "");
+  }
   function label(w,b) {
     const c=WINDOWS[win(w)], s=b.start*1000, e=b.end*1000;
-    return c.day ? day(s) : clock(s)+"\u2013"+clock(e);
+    if (c.day) return day(s);
+    const z=new Date(s).getTimezoneOffset();
+    const shifts=[s-3600000,e-1,e+3600000].some(function(t){return new Date(t).getTimezoneOffset()!==z;});
+    return clock(s)+"\u2013"+clock(e)+(shifts ? " "+offset(s) : "");
   }
   // A short tick under every kth bar, so at most six show.
   function ticks(w,buckets) {
@@ -18831,6 +18873,13 @@ function visibilityChanged() {
 // Drafts are not searchable on the server: "New thread (needs OK)" and Needs Your OK stay local (#457.3).
 function canSearch(st) {return !!(st && (st.q.trim() || st.from || st.to || st.when) && st.tid!=="0" && statusFilter!=="pending");}
 function isoS(s) {return new Date(s*1000).toISOString().replace(/\.\d{3}Z$/,"Z");}
+// The selected bucket as the pulse counted it: [start, end), and not past the server's now, so a
+// post dated ahead is neither in the loaded rows nor in the search until it is due (#488.2).
+// Seconds; until is exclusive.
+function whenRange(w) {
+  if (!w) return null;
+  return {since:w.start,until:Math.min(w.end,Math.floor(pulseNowMs()/1000)+1)};
+}
 async function runTableSearch(more) {
   const st=tableState;
   if (!st || feedView!=="table") return;
@@ -18843,7 +18892,7 @@ async function runTableSearch(more) {
       return;
     }
     st.search={scope:tableScope(),args:{room:currentRoom,q:st.q.trim(),from:st.from,to:st.to,thread_id:st.tid ? Number(st.tid) : 0,
-      after:st.when ? isoS(st.when.start) : "",before:st.when ? isoS(st.when.end) : ""},
+      after:st.when ? isoS(whenRange(st.when).since) : "",before:st.when ? isoS(whenRange(st.when).until) : ""},
       msgs:[],seen:new Set(),cursor:"",done:false,through:"",loading:false,error:"",seq:0,ctrl:null};
   }
   const s=st.search;
@@ -18975,7 +19024,8 @@ function tableBar() {
   to.onchange=function(){endSearch();tableState.to=to.value;redrawTable();};
   th.onchange=function(){endSearch();tableState.tid=th.value;redrawTable();};
   // Search runs only when asked: the button, or Enter in the text box. Never while typing.
-  srch.onclick=function(){runTableSearch(false);};
+  // The button hides while results show: focus moves to the count, which says what is shown (#488.4).
+  srch.onclick=function(){runTableSearch(false);const c=document.getElementById("t415-count");if (c) c.focus({preventScroll:true});};
   q.onkeydown=function(ev){if (ev.key==="Enter" && canSearch(tableState)) {ev.preventDefault();clearTimeout(tableQTimer);redrawTable();runTableSearch(false);}};
   // The text is read at once; only the redraw waits, so a select changed within the wait
   // redraws with this text rather than dropping it (#434.2).
@@ -19108,7 +19158,7 @@ function drawTable(fWrap,topicsMap,d,focus) {
   const opts=TABLE415.options(loaded,topics);
   const v=TABLE415.view(all,srch ? {order:st.order,col:st.col,dir:st.dir,status:statusFilter} :
     {order:st.order,col:st.col,dir:st.dir,from:st.from,to:st.to,tid:st.tid,q:st.q,status:statusFilter,
-      since:st.when ? st.when.start*1000 : 0,until:st.when ? st.when.end*1000 : 0},topics);
+      since:st.when ? whenRange(st.when).since*1000 : 0,until:st.when ? whenRange(st.when).until*1000 : 0},topics);
   tableBar();
   fillSelect(document.getElementById("t415-from"),opts.from.map(function(h){return {value:h,label:tableWho(h)};}),st.from,"Anyone");
   fillSelect(document.getElementById("t415-to"),opts.to.map(function(h){return {value:h,label:h==="all" ? "@all (sent to everyone)" : "@"+toWho(h)+" (direct or named)"};}),st.to,"Anyone");
@@ -19296,7 +19346,12 @@ function pulseMaybe() {
   if (feedView!=="table" || document.hidden || !pulseHost()) return;
   const now=Date.now(), mx=maxLoadedId();
   if (!pulse.data || pulse.scope!==pulseScope() || PULSE415.stale(pulse.data.edges,pulseNowMs())) {if (!pulse.ctrl || pulse.scope!==pulseScope()) fetchPulse();return;}
-  if (mx===pulse.lastMax || pulse.ctrl) {drawPulse();return;}
+  if (mx===pulse.lastMax || pulse.ctrl) {
+    drawPulse();
+    // Back from Threads with nothing new: the rollover timer was cleared on the way out (#488.1).
+    if (!pulse.timer && !pulse.ctrl) schedulePulse(pulse.data.edges[pulse.data.edges.length-1]*1000-pulseNowMs()+500);
+    return;
+  }
   const wait=pulse.last+15000-now;
   if (wait<=0) fetchPulse();
   else if (!pulse.trail) pulse.trail=setTimeout(function(){pulse.trail=0;pulseMaybe();},wait);
@@ -19374,7 +19429,7 @@ function svgEl(tag,attrs) {
 function drawPulse() {
   const pl=pulseHost();
   if (!pl || feedView!=="table") return;
-  const keep=pulseFocusOf(document.activeElement) || pulse.focus;
+  const keep=pulse.focus || pulseFocusOf(document.activeElement);
   pulse.focus=null;
   const st=tableState, p=pulse.data && pulse.scope===pulseScope() ? pulse.data : null, w=pulse.win, nowS=pulseNowMs()/1000;
   const head=document.createElement("div");head.className="p415-head";
@@ -19391,7 +19446,8 @@ function drawPulse() {
   if (st && st.when) {
     const chip=document.createElement("button");chip.type="button";chip.className="btn p415-chip";chip.dataset.p="chip";
     chip.textContent="Time: "+st.when.label+" \u00d7";chip.setAttribute("aria-label","Remove time filter "+st.when.label);
-    chip.onclick=function(){st.when=null;endSearch();pulse.focus={t:"win",w:w};redrawTable();drawPulse();};
+    // Focus goes to the bar that was selected, never to the page (#488.4).
+    chip.onclick=function(){pulse.focus={t:"bar",start:st.when.start};st.when=null;endSearch();redrawTable();drawPulse();};
     head.appendChild(chip);
   }
   const nodes=[head];
@@ -19413,7 +19469,8 @@ function drawPulse() {
       const hs=Math.round(34*b.sent/max*10)/10, hx=owner ? Math.round(34*(b.stopped||0)/max*10)/10 : 0;
       if (hs>0) svg.appendChild(svgEl("rect",{x:1,y:36-hs,width:8,height:hs,class:"p415-sent"}));
       if (hx>0) svg.appendChild(svgEl("rect",{x:1,y:36-hs-hx,width:8,height:hx,class:"p415-stop"}));
-      if (b.threads>0) svg.appendChild(svgEl("rect",{x:3.5,y:38,width:3,height:2,class:"p415-thr","fill-opacity":(0.35+0.65*b.threads/maxT).toFixed(2)}));
+      // Active threads: a solid mark whose width grows with the count, at full contrast (#488.4).
+      if (b.threads>0) {const tw=Math.max(2,Math.round(8*b.threads/maxT*10)/10);svg.appendChild(svgEl("rect",{x:5-tw/2,y:37.5,width:tw,height:2.5,class:"p415-thr"}));}
       const t=document.createElement("span");t.className="p415-tick";t.textContent=tk[i];t.setAttribute("aria-hidden","true");
       btn.append(svg,t);
       btn.onclick=function(){setTimeFilter(b,w);};
@@ -19448,11 +19505,11 @@ function drawPulse() {
         const ul=document.createElement("ul");ul.className="p415-list";
         names.forEach(function(h){
           const g=rs.by[h], li=document.createElement("li");
-          li.append((h==="owner" ? "You" : "@"+h)+": "+g.open+" open, median "+PULSE415.dur(g.p50Ms)+" (n="+g.n+"), oldest open "+PULSE415.dur(g.oldestOpenMs)+" ");
+          li.append((h==="owner" ? "You" : "@"+h)+": "+g.open+" open, "+g.closed+" closed, median time to close "+PULSE415.dur(g.p50Ms)+" (n="+g.n+"), oldest open "+PULSE415.dur(g.oldestOpenMs)+" ");
           if (g.open) {
             const go=document.createElement("button");go.type="button";go.className="btn p415-req";go.dataset.p="req";go.dataset.w=h;
             go.textContent="Show open";go.setAttribute("aria-label","Show open requests for "+(h==="owner" ? "you" : "@"+h));
-            go.onclick=function(){const r=openRequests.find(function(x){return x.assignee===h;});if (r) openRequestFromPill(r.key,go);};
+            go.onclick=function(){showRequestsFor(h,go);};
             li.appendChild(go);
           }
           ul.appendChild(li);

@@ -518,8 +518,12 @@ func TestSearch415Memory(t *testing.T) {
 	if maxPage > 2*time.Second {
 		t.Fatalf("a page took %v", maxPage)
 	}
-	// Stage 4: a 30-day pulse over the same posts, headers only (#476).
-	now := time.Now()
+	// Stage 4: a 30-day pulse over the same posts, headers only (#476). put415 dates each post
+	// now + its ID in seconds, so the pulse's clock is set past the last one: every post counts (#488.5).
+	now := time.Now().Add(time.Duration(n+3600) * time.Second)
+	oldNow := pulseNow
+	pulseNow = func() time.Time { return now }
+	defer func() { pulseNow = oldNow }()
 	var e []int64
 	for i := 0; i <= 30; i++ {
 		e = append(e, time.Date(now.Year(), now.Month(), now.Day()+1-30+i, 0, 0, 0, 0, time.Local).Unix())
@@ -532,6 +536,9 @@ func TestSearch415Memory(t *testing.T) {
 		t.Fatalf("pulse: %v, %d decrypts", err, readIndexedCalls.Load()-reads)
 	}
 	t.Logf("30-day pulse over %d posts: %v, %d counted", n, took, pp.Window.Sent)
+	if pp.Window.Sent != n {
+		t.Fatalf("the pulse counted %d of %d posts", pp.Window.Sent, n)
+	}
 	if took > 500*time.Millisecond {
 		t.Fatalf("the pulse took %v", took)
 	}

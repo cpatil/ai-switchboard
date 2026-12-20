@@ -168,6 +168,15 @@ func TestTable415PageShape(t *testing.T) {
 		// #487: a visibility change drops the pulse; edge ticks stay inside the strip.
 		"function visibilityChanged() {\n  endSearch();\n  // Counts drawn for the old access are dropped, so the next draw fetches afresh (#487.1).\n  stopPulse(true);",
 		".p415-bar:last-child .p415-tick {justify-content:flex-end;}",
+		// #488: no future rows in a selection; focus kept on chip removal and Search all; solid
+		// thread marks; Details follow request changes; Show open filters the menu.
+		"return {since:w.start,until:Math.min(w.end,Math.floor(pulseNowMs()/1000)+1)};",
+		`chip.onclick=function(){pulse.focus={t:"bar",start:st.when.start};`,
+		`const c=document.getElementById("t415-count");if (c) c.focus({preventScroll:true});};`,
+		"const keep=pulse.focus || pulseFocusOf(document.activeElement);",
+		`if (typeof drawPulse==="function" && typeof feedView!=="undefined" && feedView==="table") drawPulse();`,
+		"if (!reqOnly || r.assignee===reqOnly) row(r,false);",
+		"if (!pulse.timer && !pulse.ctrl) schedulePulse(",
 		`st.tid!=="0" && statusFilter!=="pending"`,
 		"q.maxLength=200;",
 		"if (status===400) s.done=true;",
@@ -192,6 +201,9 @@ func TestTable415PageShape(t *testing.T) {
 	ui := page[i:j]
 	if strings.Count(ui, "localStorage.setItem(") != strings.Count(ui, "localStorage.setItem(viewKey(),")+strings.Count(ui, "localStorage.setItem(pulseKey(),w)") || strings.Contains(ui, "sessionStorage") {
 		t.Error("Table view code stores more than the view choice and pulse window")
+	}
+	if strings.Contains(ui, "fill-opacity") {
+		t.Error("thread marks must be solid, not translucent")
 	}
 	if strings.Count(ui, "localStorage.setItem(pulseKey(),w)") != 1 {
 		t.Error("the pulse window is stored other than once, by its own key")

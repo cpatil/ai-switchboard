@@ -329,6 +329,60 @@ func TestSearch415TimeWindow(t *testing.T) {
 	}
 }
 
+// The selected current bucket matches what the pulse counted: posts at now-10 s and now, not one
+// dated now+10 s; and a post at the bucket start is in, at its end is out (#488.2).
+func TestPulse415SelectionParity(t *testing.T) {
+	now := pulseClock(t)
+	f := setup(t)
+	b := f.b
+	start := now.Truncate(time.Hour)
+	putAt(t, b, Message{Sender: "gemini", Content: "at start"}, start)
+	putAt(t, b, Message{Sender: "gemini", Content: "before now"}, now.Add(-10*time.Second))
+	putAt(t, b, Message{Sender: "gemini", Content: "at now"}, now)
+	putAt(t, b, Message{Sender: "gemini", Content: "ahead"}, now.Add(10*time.Second))
+	putAt(t, b, Message{Sender: "gemini", Content: "previous bucket"}, start.Add(-time.Second))
+	p, _ := getPulse(t, f, "chatgpt", "edges="+hourEdges(now, 24), 200)
+	cur := p.Pulse.Buckets[len(p.Pulse.Buckets)-1]
+	if cur.Sent != 3 {
+		t.Fatalf("current bucket counted %d", cur.Sent)
+	}
+	// The browser's selection: [start, min(end, now+1 s)).
+	until := min(cur.End, now.Unix()+1)
+	raw := f.request(t, "chatgpt", "POST", "/api/search", fmt.Sprintf(`{"after":%q,"before":%q}`,
+		time.Unix(cur.Start, 0).UTC().Format(time.RFC3339), time.Unix(until, 0).UTC().Format(time.RFC3339)), 200)
+	var page struct{ Messages []Message }
+	_ = json.Unmarshal([]byte(raw), &page)
+	if len(page.Messages) != cur.Sent || strings.Contains(raw, "ahead") || strings.Contains(raw, "previous bucket") {
+		t.Fatalf("selection found %d, pulse counted %d: %s", len(page.Messages), cur.Sent, raw)
+	}
+}
+
+// Fractional bounds round up to whole seconds; a bound at the epoch is a bound, not "none" (#488.3).
+func TestSearch415Bounds(t *testing.T) {
+	now := pulseClock(t)
+	f := setup(t)
+	at := putAt(t, f.b, Message{Sender: "gemini", Content: "alpha at 30"}, now)
+	frac := now.Add(500 * time.Millisecond).Format(time.RFC3339Nano)
+	count := func(body string) int {
+		raw := f.request(t, "chatgpt", "POST", "/api/search", body, 200)
+		var page struct{ Messages []Message }
+		_ = json.Unmarshal([]byte(raw), &page)
+		return len(page.Messages)
+	}
+	if n := count(fmt.Sprintf(`{"after":%q}`, frac)); n != 0 {
+		t.Fatalf("after %s kept the post at %s", frac, at.CreatedAt)
+	}
+	if n := count(fmt.Sprintf(`{"before":%q}`, frac)); n != 1 {
+		t.Fatalf("before %s dropped the post at %s", frac, at.CreatedAt)
+	}
+	if n := count(`{"q":"alpha","before":"1970-01-01T00:00:00Z"}`); n != 0 {
+		t.Fatalf("before the epoch returned %d", n)
+	}
+	if n := count(`{"q":"alpha","after":"1970-01-01T00:00:00Z"}`); n != 1 {
+		t.Fatalf("after the epoch returned %d", n)
+	}
+}
+
 // Browser rules, run in Node on the exact served script, in a daylight-saving zone.
 func TestPulse415RulesInNode(t *testing.T) {
 	node, err := exec.LookPath("node")
@@ -359,6 +413,13 @@ out.dst=[(e25[7]-e25[6])/3600,(e23[7]-e23[6])/3600].join(",");
 // Hourly across the repeated hour: 24 buckets of exactly one hour, the last one started.
 const h=P.edges("24h",L(2026,11,1,1,30));
 out.hour=[h.length-1,Math.min(...gaps(h)),Math.max(...gaps(h)),h[23]*1000<=L(2026,11,1,1,30)].join(",");
+// The second 01:30 on 2026-11-01 (PST, 09:30 UTC): the last bucket holds now, and the two 01:00
+// hours read apart by their offsets (#488.1).
+const rep=Date.UTC(2026,10,1,9,30), hr=P.edges("24h",rep), nb=hr.length-1;
+out.repeated=[hr[nb-1]*1000<=rep && rep<hr[nb]*1000, new Date(hr[nb-1]*1000).getUTCHours(),
+  P.label("24h",{start:hr[nb-2],end:hr[nb-1]}), P.label("24h",{start:hr[nb-1],end:hr[nb]}), P.label("24h",{start:hr[nb-6],end:hr[nb-5]})].join("|");
+const first=Date.UTC(2026,10,1,8,30), hf=P.edges("24h",first);
+out.repeatedFirst=[hf[24]*1000>first && hf[23]*1000<=first, new Date(hf[23]*1000).getUTCHours()].join(",");
 const f=P.edges("1h",L(2026,12,20,9,7,20));
 out.five=[f.length-1,(f[12]-f[11]),new Date(f[12]*1000).getMinutes()].join(",");
 // A request crossing rollover: stale once the last edge passes, and fresh edges move on.
@@ -406,24 +467,26 @@ console.log(JSON.stringify(out));`
 		t.Fatalf("%v: %s", err, raw)
 	}
 	want := map[string]any{
-		"day":        "7:true:24:24,30:true:24:24;7:true:24:24,30:true:24:24|7:true:23:24,30:true:23:24;7:true:23:24,30:true:23:24|7:true:24:25,30:true:24:25;7:true:24:25,30:true:24:25",
-		"dst":        "25,23",
-		"hour":       "24,1,1,true",
-		"five":       "12,300,10",
-		"rollover":   "false,true,3600,false",
-		"unknownWin": "24h,7d",
-		"label":      "14:00–15:00|Sun 20 Dec",
-		"ariaAgent":  "14:00–15:00: 2 posts sent, 1 active thread",
-		"ariaOwner":  "14:00–15:00 (so far): 2 posts sent, 1 post stopped, 1 active thread",
-		"ticks":      float64(6),
-		"summary":    "1 post in the last 60 min · 3 active threads in this window",
-		"dur":        "—,3 min,1.5 h,2 d",
-		"stats":      "2,1,1,3,15",
-		"byChatgpt":  "1,1,3,1",
-		"byGemini":   "1,0,,15",
-		"manual":     float64(0),
-		"skew":       float64(0),
-		"noAge":      "null",
+		"day":           "7:true:24:24,30:true:24:24;7:true:24:24,30:true:24:24|7:true:23:24,30:true:23:24;7:true:23:24,30:true:23:24|7:true:24:25,30:true:24:25;7:true:24:25,30:true:24:25",
+		"dst":           "25,23",
+		"hour":          "24,1,1,true",
+		"five":          "12,300,10",
+		"repeated":      "true|9|01:00\u201301:00 UTC\u22127|01:00\u201302:00 UTC\u22128|21:00\u201322:00",
+		"repeatedFirst": "true,8",
+		"rollover":      "false,true,3600,false",
+		"unknownWin":    "24h,7d",
+		"label":         "14:00–15:00|Sun 20 Dec",
+		"ariaAgent":     "14:00–15:00: 2 posts sent, 1 active thread",
+		"ariaOwner":     "14:00–15:00 (so far): 2 posts sent, 1 post stopped, 1 active thread",
+		"ticks":         float64(6),
+		"summary":       "1 post in the last 60 min · 3 active threads in this window",
+		"dur":           "—,3 min,1.5 h,2 d",
+		"stats":         "2,1,1,3,15",
+		"byChatgpt":     "1,1,3,1",
+		"byGemini":      "1,0,,15",
+		"manual":        float64(0),
+		"skew":          float64(0),
+		"noAge":         "null",
 	}
 	for k, w := range want {
 		if fmt.Sprint(got[k]) != fmt.Sprint(w) {
