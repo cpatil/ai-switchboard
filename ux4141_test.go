@@ -68,6 +68,12 @@ out.liveOver=HIST4141.countText({thread:false,loaded:12,total:10,held:0});
 const add=HIST4141.added(new Set([5,6]),[{id:5,thread_id:1},{id:6,thread_id:1},{id:3,thread_id:1},{id:2,thread_id:226},{id:1,thread_id:226},{id:4,thread_id:0}]);
 out.added=add.total+":"+add.parts.map(p=>p.tid+"="+p.n).join(",");
 out.progress=HIST4141.progress(3);
+// 4.14.2 (#410): a post that arrives during the run is newer than where it started, so it is not older.
+const live=HIST4141.added(new Set([5,6]),[{id:5,thread_id:1},{id:6,thread_id:1},{id:7,thread_id:1},{id:3,thread_id:1},{id:2,thread_id:226},{id:1,thread_id:226},{id:4,thread_id:0}],5);
+out.addedLive=live.total+":"+live.parts.map(p=>p.tid+"="+p.n).join(",");
+// 4.14.2 (#407): a reminder that adds a new ask stays its own request; only "@handle #N" links.
+out.reminderNewAsk=who(req([root,m(11,"claude-1","Reminder: @chatgpt-3 after #10 please check the mobile layout",1),m(12,"chatgpt-3","Confirmed #10.",5)],6));
+out.reminderBare=who(req([root,m(13,"claude-1","Reminder: @chatgpt-3 #10",30)],40));
 console.log(JSON.stringify(out));`
 	raw, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
@@ -100,6 +106,9 @@ console.log(JSON.stringify(out));`
 		"liveOver":          "Loaded 12 of 12 released and stopped",
 		"added":             "4:226=2,1=1,4=1",
 		"progress":          "Loading page 3 of up to 10…",
+		"addedLive":         "4:226=2,1=1,4=1",
+		"reminderNewAsk":    "11:chatgpt-3",
+		"reminderBare":      "10:chatgpt-3",
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -131,5 +140,25 @@ func TestUX4141PageShape(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing: %s", want)
 		}
+	}
+}
+
+// 4.14.2 (#410): Open in the older-history summary shows the thread in place, unfolded with its
+// history open, instead of switching to the thread's own view (which reloads only its newest page).
+func TestUX4142OpenOlderInPlace(t *testing.T) {
+	page := buildDashboardHTML("https://example.org", "", "")
+	for _, want := range []string{
+		`open.onclick=function(){openOlderHere(p.tid);};`,
+		`historyOpen.add(API_PREFIX+"|"+currentRoom+"|"+tid)`,
+		`collapsedThreads.delete(tid);saveFolds();`,
+		`focusThreadBox(tid);`,
+		`[data-act="collapse"]:not(:disabled)`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("dashboard missing %q", want)
+		}
+	}
+	if strings.Contains(page, `open.onclick=function(){selectThread(p.tid,"");};`) {
+		t.Error("Open still switches to the thread view")
 	}
 }

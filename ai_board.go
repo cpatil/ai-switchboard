@@ -2852,6 +2852,9 @@ func (b *Board) IssueSessionBatch(prefix string, labels []string, count int, ttl
 					}
 				}
 			}
+			if threadID > 0 && threadTopic == "" {
+				return errors.New("that thread no longer exists; refresh and choose a thread")
+			}
 			if wantTopic == "" {
 				wantTopic = threadTopic
 			} else if threadTopic != "" && cleanToken(wantTopic, "") != threadTopic {
@@ -2961,7 +2964,14 @@ func (b *Board) IssueSessionBatch(prefix string, labels []string, count int, ttl
 				}
 			}
 			if !found {
-				return errors.New("conversation no longer exists; refresh and select a conversation")
+				return errors.New("that thread no longer exists; refresh and choose a thread")
+			}
+		}
+		// The guest list is written before the passes (#410): if it can't be saved, no pass exists;
+		// if the passes then fail to save, the list names an AI with no pass, which grants nothing.
+		if wantTopic != "" && len(newHandles) > 0 {
+			if err := b.inviteToTopicUnlocked(wantTopic, newHandles); err != nil {
+				return err
 			}
 		}
 		if err := b.saveAgentsUnlocked(list); err != nil {
@@ -2969,11 +2979,6 @@ func (b *Board) IssueSessionBatch(prefix string, labels []string, count int, ttl
 		}
 		for _, item := range minted {
 			b.note(item["id"].(string), "invite", "")
-		}
-		if wantTopic != "" && len(newHandles) > 0 {
-			if err := b.inviteToTopicUnlocked(wantTopic, newHandles); err != nil {
-				return err
-			}
 		}
 		// If invited to a specific thread that currently has a restricted guest list, automatically add these session handles!
 		if threadID > 0 && len(newHandles) > 0 {
@@ -9567,6 +9572,12 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		if viaCookie && strings.HasPrefix(tok, "sess1|") {
 			sessBoardID, sessOwner, valid := hub.verifyBrowserSession(tok)
 			if !valid {
+				// On a blocked address an invalid session gets the same 429 as everything else, so
+				// the sign-in screen explains the pause and a forged cookie learns nothing (#410).
+				if !limiter.Allow(ip) {
+					writeAuthBlocked(w, limiter, ip)
+					return nil, nil, nil, false, false
+				}
 				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "expired session"})
 				return nil, nil, nil, false, false
 			}
@@ -13585,6 +13596,9 @@ const UX412=(function(){
   }
   // 4.14.1: the one reminder form. "Reminder:" or "Still waiting:" at the start of a line.
   const REMINDER=/^\s*(?:[-*\u2022]\s*)?(?:reminder|still waiting)\s*:/i;
+  // 4.14.2 (#407): only a bare "@handle #N" reminder refreshes an older request; one that adds a
+  // new ask ("after #10 please check …") stays its own request.
+  const LINKED_REMINDER=/^\s*@[A-Za-z0-9](?:[\w.-]*[A-Za-z0-9])?\s+(?:still need your review of\s+)?(?:#|msg:)[1-9]\d*\.?\s*$/i;
   // Statements of plain text (quotes and code removed), split at line ends and sentence ends.
   function statements(text){
     const out=[];
@@ -13670,7 +13684,7 @@ const UX412=(function(){
       // that assignee in this conversation. Anything else is an ordinary line. A labeled message is
       // always its own request.
       const plain=lines.map(function(l){
-        if (flagged || !REMINDER.test(l)) return l;
+        if (flagged || !REMINDER.test(l) || !LINKED_REMINDER.test(l.replace(REMINDER,""))) return l;
         const hs=names(l,author,known), ids=citedIds(l);
         if (hs.length!==1 || ids.length!==1) return l;
         const cand=[];
@@ -17328,7 +17342,7 @@ async function jumpToThread(tid) {
   if (!box) {toast("This thread is no longer available.");return;}
   const header=document.querySelector("header").getBoundingClientRect();
   window.scrollBy(0,box.getBoundingClientRect().top-header.bottom-12);
-  box.querySelector('[data-act="collapse"]').focus({preventScroll:true});
+  focusThreadBox(tid);
 }
 let revealThread=0;
 // 4.12.0: replies start from the + button, so the old footer reply target stays hidden.
@@ -17570,11 +17584,12 @@ const HIST4141={
     if (scope.held) t+=" \u00b7 "+scope.held+" held (all shown)";
     return t;
   },
-  // What a run added, per conversation, largest first; ids already loaded never count.
-  added:function(beforeIds,after){
+  // What a run added, per conversation, largest first; ids already loaded never count, and
+  // neither does anything at or above the oldest post loaded when the run started (live arrivals).
+  added:function(beforeIds,after,startOldest){
     const by=new Map();
     after.forEach(function(m){
-      if (beforeIds.has(m.id)) return;
+      if (beforeIds.has(m.id) || (startOldest>0 && m.id>=startOldest)) return;
       const tid=m.thread_id||m.id;
       by.set(tid,(by.get(tid)||0)+1);
     });
@@ -17597,6 +17612,8 @@ async function runOlder(pages,btn) {
   if (olderRun) return;
   const run={page:0,pages:pages,cancel:false,room:currentRoom,thread:focusedThreadId,filter:statusFilter,api:API_PREFIX};
   const beforeIds=new Set(cachedPosts.keys());
+  let startOldest=0;
+  cachedPosts.forEach(function(m){if (!startOldest || m.id<startOldest) startOldest=m.id;});
   const same=function(){return olderRunHere(run);};
   olderRun=run;olderNote=null;
   try {
@@ -17610,7 +17627,7 @@ async function runOlder(pages,btn) {
     }
   } finally {olderRun=null;}
   if (!same()) return; // the owner moved on: nothing to report here
-  const add=HIST4141.added(beforeIds,Array.from(cachedPosts.values()));
+  const add=HIST4141.added(beforeIds,Array.from(cachedPosts.values()),startOldest);
   olderNote={key:API_PREFIX+"|"+currentRoom+"|"+focusedThreadId,run:run,add:add,capped:run.page>=pages && pages>1 && hasOlder && !run.cancel};
   await refreshState();
   // Focus goes back to the button only if the owner did not move it meanwhile.
@@ -17619,6 +17636,28 @@ async function runOlder(pages,btn) {
     const again=document.querySelector('#feed [data-older="'+(pages>1 ? "many" : "one")+'"]:not([hidden])') || document.querySelector('#feed .older-status') ;
     if (again) again.focus({preventScroll:true});
   }
+}
+// 4.14.2: Open from the older-history summary unfolds the thread in this view with its history
+// open, so the rows just loaded stay loaded and visible (switching to the thread's own view would
+// reload only its newest page).
+async function openOlderHere(tid) {
+  historyOpen.add(API_PREFIX+"|"+currentRoom+"|"+tid);saveHistoryOpen();
+  collapsedThreads.delete(tid);saveFolds();
+  await refreshState();
+  await jumpToThread(tid);
+  if (loadingFeed) await loadingFeed;
+  // A redraw after the jump may restore focus to the summary; the owner asked for this thread.
+  focusThreadBox(tid);
+}
+// Focus a thread's first usable control: its fold button, else (a thread with drafts awaiting OK
+// cannot fold) its history toggle, else the box itself.
+function focusThreadBox(tid) {
+  const box=document.getElementById("conversation-"+tid);
+  if (!box) return;
+  const el=box.querySelector('[data-act="collapse"]:not(:disabled)') || box.querySelector(".history-toggle:not(:disabled)");
+  if (el) {el.focus({preventScroll:true});return;}
+  if (!box.hasAttribute("tabindex")) box.tabIndex=-1;
+  box.focus({preventScroll:true});
 }
 // A run belongs to the room, conversation and filter it started in, and shows only there.
 function olderRunHere(run) {return !!run && run.room===currentRoom && run.thread===focusedThreadId && run.filter===statusFilter && run.api===API_PREFIX;}
@@ -17653,7 +17692,7 @@ function historyButton(container) {
       status.append(document.createTextNode((i ? ", " : "")+p.n+" to "+convName(p.tid)+(folded ? " (folded)" : "")+" "));
       const open=document.createElement("button");open.type="button";open.className="older-open";open.textContent="Open";
       open.setAttribute("aria-label","Open "+convName(p.tid));
-      open.onclick=function(){selectThread(p.tid,"");};
+      open.onclick=function(){openOlderHere(p.tid);};
       status.appendChild(open);
     });
     if (a.parts.length>6) status.append(document.createTextNode(", and "+(a.parts.length-6)+" more threads."));

@@ -37,6 +37,10 @@ func TestAuth415OwnerNotLockedOutByOldPasses(t *testing.T) {
 		return w
 	}
 
+	// An invalid session cookie on an unblocked address is a plain 401.
+	if w := call("", "sess1|"+b.boardID+"|1|9999999999|forged"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("forged session: %d", w.Code)
+	}
 	// A revoked pass is a known credential, not a guess: it never counts toward the block.
 	if _, err := b.RevokeToken("chatgpt"); err != nil {
 		t.Fatal(err)
@@ -64,9 +68,10 @@ func TestAuth415OwnerNotLockedOutByOldPasses(t *testing.T) {
 	if w := call("", hub.signBrowserSession(b.boardID, true)); w.Code != http.StatusOK {
 		t.Fatalf("owner session locked out: %d %s", w.Code, w.Body.String())
 	}
-	// A forged session cookie gets nothing.
-	if w := call("", "sess1|"+b.boardID+"|1|9999999999|forged"); w.Code == http.StatusOK {
-		t.Fatal("forged session accepted")
+	// A forged or expired session cookie gets nothing, and on a blocked address it sees the
+	// same pause as everything else.
+	if w := call("", "sess1|"+b.boardID+"|1|9999999999|forged"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("forged session on a blocked address: %d", w.Code)
 	}
 }
 

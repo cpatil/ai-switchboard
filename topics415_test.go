@@ -155,3 +155,24 @@ func TestTopics415UpgradeKeepsAccess(t *testing.T) {
 		t.Fatal("closed topics switched off by a policy save")
 	}
 }
+
+// #410: an invite to a thread that doesn't exist is refused before any pass is minted, even with a topic.
+func TestTopics415InviteToMissingThreadMintsNothing(t *testing.T) {
+	f := setup(t)
+	count := func() int {
+		n := 0
+		_ = f.b.withLock(false, func() error {
+			list, err := f.b.loadAgentsUnlocked()
+			n = len(list)
+			return err
+		})
+		return n
+	}
+	before := count()
+	if _, err := f.b.IssueSessionBatch("claude", nil, 1, 24, 99999, "general"); err == nil || !strings.Contains(err.Error(), "no longer exists") {
+		t.Fatalf("invite to a missing thread: %v", err)
+	}
+	if after := count(); after != before {
+		t.Fatalf("passes minted for a missing thread: %d -> %d", before, after)
+	}
+}
