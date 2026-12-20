@@ -12718,9 +12718,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .t415-field input {width:15em;max-width:100%;}
   .t415-count {flex-basis:100%;font-size:13px;color:var(--muted);}
   .t415-count:focus {outline:2px solid var(--accent);outline-offset:2px;}
-  .t415-wrap {min-width:0;}
+  .t415-wrap {min-width:0;container-type:inline-size;}
   .t415 {width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px;}
-  .t415-c-date {width:10.5em;} .t415-c-num {width:4.5em;} .t415-c-thread {width:24%;} .t415-c-from,.t415-c-to {width:8.5em;} .t415-c-st {width:6.5em;}
+  .t415-c-date {width:8.5em;} .t415-c-num {width:4.2em;} .t415-c-thread {width:20%;} .t415-c-from,.t415-c-to {width:7.5em;} .t415-c-st {width:5.6em;}
+  .t415 td.t415-date {white-space:normal;}
   .t415 th {text-align:left;font-weight:600;color:var(--muted);font-size:12px;padding:6px;border-bottom:1px solid var(--border);}
   .t415 td {padding:6px;border-bottom:1px solid var(--border);vertical-align:top;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);}
   .t415-row {cursor:pointer;}
@@ -12741,7 +12742,9 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .t415-muted {color:var(--muted);}
   .t415-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;}
   .t415-empty {padding:24px 12px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:12px;}
-  @media (max-width:600px){
+  /* Stacked cards when the table itself is narrower than 760 px, whatever the viewport (#434.1):
+     below that the fixed columns would leave the preview too little room. */
+  @container (max-width:759.98px){
     .t415,.t415 tbody,.t415 tr,.t415 td {display:block;width:auto;}
     .t415 colgroup {display:none;}
     .t415 thead tr {display:flex;}
@@ -12753,6 +12756,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     .t415 td.t415-thread {flex:1 1 100%;order:5;}
     .t415 td.t415-prev {flex:1 1 100%;order:6;}
     .t415 tr.t415-detail td {padding:8px 2px;border-bottom:1px solid var(--border);}
+  }
+  @media (max-width:600px){
     .t415-field {flex:1 1 45%;}
     .t415-field select,.t415-field input {max-width:none;width:100%;}
   }
@@ -14049,6 +14054,7 @@ function noteFromEvent(e) {
 document.getElementById("feed").addEventListener("pointerdown",noteFromEvent);
 document.getElementById("feed").addEventListener("focusin",noteFromEvent);
 function roomChanged() {
+  resetTableState();
   stashDraft();
   if (composeDest && composeDest.room!==currentRoom) {composeDest=null;replyThreadId=0;writeFields(null);syncRecipient();}
   if (lastConv && lastConv.room!==currentRoom) lastConv=null;
@@ -14558,7 +14564,7 @@ document.addEventListener("keydown",function(e){
 let anchorRows=null, renderedNewest=0, renderedScope="", keepOpen=new Set();
 function rowsForAnchor() {
   const top=readingTop(), bottom=innerHeight;
-  let rows=Array.from(document.querySelectorAll("#feed .msg[id],#feed .msg-pending,#feed .msg-blocked,#feed tr.t415-row")).map(function(el,i){
+  let rows=Array.from(document.querySelectorAll("#feed .msg[id],#feed .msg-pending,#feed .msg-blocked,#feed tr.t415-row,#feed tr.t415-detail")).map(function(el,i){
     if (!el.id) el.id="row-"+i;
     const r=el.getBoundingClientRect();
     return {id:el.id,top:r.top,bottom:r.bottom};
@@ -17737,7 +17743,15 @@ const TABLE415=(function(){
 // Table view (4.15.0 stage 2). The view choice is remembered per board; filters, the open row and
 // pinned rows belong to one topic and one sign-in, and are dropped when either changes. Post text
 // is set with textContent and #N references go through renderReferences, as in the Threads view.
-let feedView="threads", tableState=null, lastTable=null, tableOwner=false, tableFocus=null, viewLoadedFor=null;
+let feedView="threads", tableState=null, lastTable=null, tableOwner=false, tableFocus=null, viewLoadedFor=null, tableQTimer=0;
+// A topic or sign-in change ends the table's filters, open and pinned rows, and any pending
+// redraw, in either view, so an A to B to A round trip starts clean (#434.5).
+function resetTableState() {
+  clearTimeout(tableQTimer);tableQTimer=0;
+  tableState=null;lastTable=null;
+  const q=document.getElementById("t415-q");
+  if (q) q.value="";
+}
 function viewKey() {return "ab_feed_view|"+(API_PREFIX||location.pathname);}
 function loadFeedView() {
   try {feedView=localStorage.getItem(viewKey())==="table" ? "table" : "threads";} catch (e) {feedView="threads";}
@@ -17795,8 +17809,12 @@ function tableBar() {
   from.onchange=function(){tableState.from=from.value;redrawTable();};
   to.onchange=function(){tableState.to=to.value;redrawTable();};
   th.onchange=function(){tableState.tid=th.value;redrawTable();};
-  let timer=0;
-  q.oninput=function(){clearTimeout(timer);timer=setTimeout(function(){tableState.q=q.value;redrawTable();},150);};
+  // The text is read at once; only the redraw waits, so a select changed within the wait
+  // redraws with this text rather than dropping it (#434.2).
+  q.oninput=function(){
+    if (tableState) tableState.q=q.value;
+    clearTimeout(tableQTimer);tableQTimer=setTimeout(redrawTable,150);
+  };
   clear.onclick=function(){clearTableFilters();q.focus();};
   return bar;
 }
@@ -17821,20 +17839,31 @@ function fillSelect(sel,items,cur,anyLabel) {
 function captureTableFocus() {
   const a=document.activeElement;
   if (!a || !a.closest || !a.closest("#feed .t415, #feed .t415-empty")) return null;
-  const row=a.closest("[data-key]");
+  const row=a.closest("[data-key]"), body=a.closest(".t415-body");
+  // A #N or @name chip inside an expanded post: remember which one (#434.4).
+  if (body && row) {
+    const chips=Array.from(body.querySelectorAll("button.ref-chip"));
+    return {key:row.dataset.key,t:"ref",n:chips.indexOf(a),text:a.textContent};
+  }
   return {key:row ? row.dataset.key : "",t:a.dataset.t||""};
 }
 function restoreTableFocus(f) {
   if (!f || (document.activeElement && document.activeElement!==document.body)) return;
   let el=null;
   if (f.t==="sort") el=document.querySelector("#feed .t415-sort");
-  else if (f.key) el=document.querySelector('#feed [data-key="'+f.key+'"] [data-t="'+f.t+'"]') ||
+  else if (f.t==="ref") {
+    const chips=Array.from(document.querySelectorAll('#feed tr.t415-detail[data-key="'+f.key+'"] .t415-body button.ref-chip'));
+    el=(chips[f.n] && chips[f.n].textContent===f.text ? chips[f.n] : null) ||
+      chips.find(function(c){return c.textContent===f.text;}) ||
+      document.querySelector('#feed tr.t415-row[data-key="'+f.key+'"] [data-t="expand"]');
+  } else if (f.key) el=document.querySelector('#feed [data-key="'+f.key+'"] [data-t="'+f.t+'"]') ||
     document.querySelector('#feed tr.t415-row[data-key="'+f.key+'"] [data-t="expand"]');
   // The row left the filtered view: the count says what is shown now.
   if (!el) el=document.getElementById("t415-count");
   if (el) el.focus({preventScroll:true});
 }
 function redrawTable() {
+  clearTimeout(tableQTimer);tableQTimer=0;
   if (feedView!=="table" || !lastTable) return;
   const fWrap=document.getElementById("feed"), keep=captureTableFocus();
   fWrap.replaceChildren();
@@ -17856,13 +17885,37 @@ function tableClose(key) {
   const el=document.querySelector('#feed tr.t415-row[data-key="'+key+'"] [data-t="expand"]');
   if (el) el.focus({preventScroll:true}); else restoreTableFocus(keep);
 }
+// Open puts the selected item itself on screen in Threads and focuses it, taking no action on it
+// (#434.3): a draft by its draft key, a post after revealing it from folded or closed History.
 async function tableOpenThreads(r) {
+  const room=currentRoom, api=API_PREFIX;
+  const q=r.kind==="held" ? ((lastTable && lastTable.d.quarantine)||[]).find(function(x){return x.qid===r.id;}) : null;
   await jumpToThread(r.jt);
-  const el=r.kind==="held" ? null : document.getElementById("post-"+r.id);
-  if (el) el.scrollIntoView({block:"center"});
+  if (loadingFeed) await loadingFeed;
+  if (room!==currentRoom || api!==API_PREFIX) return;
+  const shown=function(el){return el && el.getClientRects().length;};
+  let el=null;
+  if (q) {
+    const card=document.getElementById("held-"+q.qid);
+    el=card && card.dataset.draftKey===planKey(q) ? card : null;
+  } else {
+    el=document.getElementById("post-"+r.id);
+    if (!shown(el)) {
+      historyOpen.add(API_PREFIX+"|"+currentRoom+"|"+r.jt);saveHistoryOpen();
+      collapsedThreads.delete(r.jt);saveFolds();
+      await refreshState();
+      if (room!==currentRoom || api!==API_PREFIX) return;
+      el=document.getElementById("post-"+r.id);
+    }
+  }
+  if (!shown(el)) {toast(q ? "That draft is no longer waiting for review." : "Post #"+r.id+" is not loaded here.");return;}
+  el.scrollIntoView({block:"center"});
+  if (!el.hasAttribute("tabindex")) el.tabIndex=-1;
+  el.focus({preventScroll:true});
 }
 function drawTable(fWrap,topicsMap,d,focus) {
-  if (!tableState || tableState.scope!==tableScope()) tableState=freshTableState();
+  if (tableState && tableState.scope!==tableScope()) resetTableState();
+  if (!tableState) tableState=freshTableState();
   lastTable={topics:topicsMap,d:d};
   const st=tableState, owner=tableOwner, now=Date.now();
   const topics=new Map(Array.from(topicsMap.values(),function(t){return [t.tid,t.topic];}));
@@ -18204,6 +18257,7 @@ async function loadFeedPage(older) {
         '<div class="slc-body">' + esc(st.content) + '<span class="cursor-block"></span></div>';
       card.onclick = function(ev) {
         if (ev.target.closest("button")) return;
+        if (st.room !== currentRoom) resetTableState();
         currentRoom = st.room;
         selectThread(st.thread_id, st.thread_topic);
       };
@@ -18299,9 +18353,10 @@ async function loadFeedPage(older) {
   currentThreadsSummary = Array.from(threadsMap.values()).map(function(t) { return { tid: t.tid, topic: t.topic }; });
   updateInviteThreadDropdown();
   paintViewSwitch();
+  tableOwner = !!d.is_owner;
+  if (tableState && tableState.scope !== tableScope()) resetTableState();
   if (feedView === "table") {
     // 4.15.0: the Table view draws the same loaded posts; folding does not apply to it.
-    tableOwner = !!d.is_owner;
     ["fold-all","expand-all"].forEach(function(id){ document.getElementById(id).disabled = true; });
     drawTable(fWrap, threadsMap, d, tableFocus);
     tableFocus = null;

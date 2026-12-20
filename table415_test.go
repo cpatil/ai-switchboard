@@ -105,6 +105,16 @@ func TestTable415PageShape(t *testing.T) {
 		// The "N new" pill finds a post's row in either view.
 		`return document.getElementById("post-"+id) || document.getElementById("t415-p"+id);`,
 		"afterRedraw(tFresh);",
+		// #434: stack by the table's own width; text read at once, redraw debounced; exact Open
+		// targets; detail rows anchor; reset on every topic change.
+		".t415-wrap {min-width:0;container-type:inline-size;}",
+		"@container (max-width:759.98px){",
+		"if (tableState) tableState.q=q.value;",
+		"el=card && card.dataset.draftKey===planKey(q) ? card : null;",
+		"historyOpen.add(API_PREFIX+\"|\"+currentRoom+\"|\"+r.jt);",
+		"#feed tr.t415-row,#feed tr.t415-detail",
+		"function roomChanged() {\n  resetTableState();",
+		"if (st.room !== currentRoom) resetTableState();",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page missing %q", want)
