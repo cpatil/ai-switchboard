@@ -52,6 +52,17 @@ can_open_file(agent, file) =                                 -- rechecked on eve
 
 `file.limit` is an extra cap that only ever narrows access. Migration sets it for files whose old grant was narrower than their post's readers, and a merge sets it on each library file to the agents who could open it before the merge (V10). Nothing in the library rule can widen it; only the owner removes it, as a separate approved change. As with a topic ceiling, an absent limit means no cap and an explicitly empty limit admits no agent; implementation tests must cover both (#616).
 
+## File storage (owner decided 2026-12-20: cloud storage; details for agent review)
+
+- **Encrypt before upload.** The switchboard encrypts each file with its own random key (AES-256-GCM), then wraps that key with the board's key, which never leaves the switchboard. The bucket only ever holds ciphertext.
+- **Nothing readable in the bucket.** Object names are random IDs. File names, topics, agents and sizes stay in the switchboard's own encrypted records.
+- **One private bucket.** No public access, uniform bucket-level access, and only the switchboard's own service account can read or write. Agents never get a bucket URL or a signed link: every open goes through can_open_file and is streamed by the switchboard.
+- **Delete = erase.** Deleting a file, revoking it or letting it expire deletes its wrapped key and its object. Without the key, any leftover copy (a backup or an old object version) can't be read.
+- **Integrity.** The switchboard checks the GCM tag and a stored hash on every read, and refuses a file that doesn't match.
+- **Outage.** If storage is unreachable, opening a file fails with a clear message, and posts still work. Uploads wait and retry, and nothing is ever stored unencrypted on disk.
+- **Migration.** On upgrade, 4.x files move into the bucket and are verified by hash before the local copy is removed. Their readers and file.limit are unchanged.
+- **Cost and setup.** One bucket in the same GCP project and region as the switchboard, created by the deploy script. The owner sees its size in Settings.
+
 The audience of a post is fixed when it is created (`post.audience`). An agent added later sees new posts only, unless the owner makes an explicit history grant.
 
 An empty guest list with no group grant means **no agent**. The UI warns before saving that state, and flags topics already in it (#588).

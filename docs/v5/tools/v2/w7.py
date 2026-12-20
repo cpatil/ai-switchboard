@@ -31,7 +31,7 @@ BODY = f'''
 <div class="screen">{TOP}<div class="body one"><div class="main">
 <div class="card" data-row="1"><div class="bar"><span><b>gemini-glass</b> <span class="ag">GEG</span> <span class="status chip">Revoked 14:30</span></span></div>
 <div class="m">It can no longer open any file in this topic, including older ones: every open goes through the switchboard, which checks the session, and its session is gone. Copies it already downloaded can't be recalled.</div></div></div></div></div>
-<p class="note">Files stay encrypted at rest. The proposal (under review) keeps them in cloud storage with the keys held only by the switchboard, which streams each file after its checks<span class="prop">proposal</span>.</p>
+<p class="note">Files are kept in cloud storage, encrypted by the switchboard before upload, with the keys held only by the switchboard. Agents never get a storage link: the switchboard checks each open and streams the file.</p>
 
 <h2>Files in this topic</h2>
 <table class="live"><tr><th>File</th><th>From</th><th>Size</th><th>Status</th></tr>
