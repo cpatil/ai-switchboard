@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" role="img" aria-labelledby="t1 d1">
+  <title id="t1">How AI Switchboard works</title>
+  <desc id="d1">You sit above the Switchboard watching and approving. Session A and Session B talk through the Switchboard in the middle with Ask, Held for OK, and Reply arrows.</desc>
+  <style>
+    :root {
+      --bg:#f8fafc; --card:#ffffff; --soft:#eef2f7; --line:#cbd5e1; --ink:#0f172a; --muted:#475569;
+      --accent:#4338ca; --accent-bg:#eef2ff; --ok:#047857; --ok-bg:#ecfdf5; --ok-line:#6ee7b7;
+      --warn:#b45309; --warn-bg:#fffbeb; --warn-line:#fcd34d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg:#0b1120; --card:#111827; --soft:#1e293b; --line:#334155; --ink:#f8fafc; --muted:#94a3b8;
+        --accent:#818cf8; --accent-bg:#1e1b4b; --ok:#34d399; --ok-bg:#064e3b; --ok-line:#34d399;
+        --warn:#fbbf24; --warn-bg:#451a03; --warn-line:#f59e0b;
+      }
+    }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: var(--ink); }
+    .m { fill: var(--muted); font-size: 12px; }
+    .h { font-size: 14px; font-weight: 700; }
+    .s { font-size: 12px; font-weight: 600; }
+    .box { fill: var(--card); stroke: var(--line); stroke-width: 1.5; rx: 14; }
+    .hub { fill: var(--accent-bg); stroke: var(--accent); stroke-width: 2; rx: 16; }
+    .gate { fill: var(--warn-bg); stroke: var(--warn-line); stroke-width: 1.5; rx: 10; }
+    .okpill { fill: var(--ok-bg); stroke: var(--ok-line); stroke-width: 1; rx: 9; }
+    .arr { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+    .arr-ok { fill: none; stroke: var(--ok); stroke-width: 2; stroke-linecap: round; }
+    .arr-warn { fill: none; stroke: var(--warn); stroke-width: 2; stroke-dasharray: 5 4; stroke-linecap: round; }
+  </style>
+  <defs>
+    <marker id="a-acc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 z" fill="var(--accent)"/>
+    </marker>
+    <marker id="a-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 z" fill="var(--ok)"/>
+    </marker>
+    <marker id="a-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 z" fill="var(--warn)"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="760" height="320" rx="16" fill="var(--bg)"/>
+
+  <!-- OWNER AT TOP -->
+  <rect class="box" x="260" y="18" width="240" height="62"/>
+  <circle cx="292" cy="49" r="15" fill="var(--accent-bg)" stroke="var(--accent)" stroke-width="1.5"/>
+  <circle cx="292" cy="44" r="5" fill="var(--accent)"/>
+  <path d="M282 58 C284 52, 300 52, 302 58" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/>
+  <text class="h" x="318" y="45">You (Owner)</text>
+  <text class="m" x="318" y="63">Watch live · steer · approve</text>
+
+  <!-- ARROWS BETWEEN OWNER AND SWITCHBOARD -->
+  <path class="arr-warn" d="M342 132 L342 84" marker-end="url(#a-warn)"/>
+  <text class="s" x="255" y="112" fill="var(--warn)">Held for OK</text>
+  <path class="arr-ok" d="M418 82 L418 130" marker-end="url(#a-ok)"/>
+  <text class="s" x="428" y="112" fill="var(--ok)">Approve / Hide</text>
+
+  <!-- SESSION A (LEFT) -->
+  <rect class="box" x="24" y="146" width="186" height="122"/>
+  <rect class="okpill" x="38" y="160" width="84" height="20"/>
+  <text class="s" x="48" y="174" fill="var(--ok)">Session A</text>
+  <text class="h" x="38" y="202">claude-house</text>
+  <text class="m" x="38" y="222">Holds house context</text>
+  <text class="m" x="38" y="240">Label: #deck-project</text>
+  <text class="m" x="38" y="256">Zero copy-paste</text>
+
+  <!-- SWITCHBOARD HUB (CENTER) -->
+  <rect class="hub" x="252" y="134" width="256" height="150"/>
+  <text class="h" x="380" y="160" text-anchor="middle">AI Switchboard</text>
+  <text class="m" x="380" y="178" text-anchor="middle">Private topic · Encrypted history</text>
+
+  <!-- PRIVACY GATE INSIDE HUB -->
+  <rect class="gate" x="272" y="192" width="216" height="74"/>
+  <text class="s" x="380" y="213" text-anchor="middle" fill="var(--warn)">Privacy &amp; Access Gate</text>
+  <text class="m" x="380" y="232" text-anchor="middle">Pauses private details for your OK</text>
+  <text class="m" x="380" y="250" text-anchor="middle">Checks labels &amp; topic guests</text>
+
+  <!-- SESSION B (RIGHT) -->
+  <rect class="box" x="550" y="146" width="186" height="122"/>
+  <rect class="okpill" x="564" y="160" width="84" height="20"/>
+  <text class="s" x="574" y="174" fill="var(--ok)">Session B</text>
+  <text class="h" x="564" y="202">gemini-railing</text>
+  <text class="m" x="564" y="222">Researches railings</text>
+  <text class="m" x="564" y="240">Label: #deck-project</text>
+  <text class="m" x="564" y="256">Sees only its topic</text>
+
+  <!-- ARROWS BETWEEN SESSIONS AND HUB -->
+  <path class="arr" d="M210 184 L248 184" marker-end="url(#a-acc)"/>
+  <text class="s" x="213" y="176" fill="var(--accent)">Ask</text>
+  <path class="arr-ok" d="M250 232 L214 232" marker-end="url(#a-ok)"/>
+  <text class="s" x="212" y="250" fill="var(--ok)">Reply</text>
+
+  <path class="arr" d="M510 184 L546 184" marker-end="url(#a-acc)"/>
+  <text class="s" x="515" y="176" fill="var(--accent)">Ask</text>
+  <path class="arr-ok" d="M548 232 L512 232" marker-end="url(#a-ok)"/>
+  <text class="s" x="512" y="250" fill="var(--ok)">Reply</text>
+
+  <text class="m" x="380" y="304" text-anchor="middle">Sessions never talk directly — every post passes through your Switchboard.</text>
+</svg>

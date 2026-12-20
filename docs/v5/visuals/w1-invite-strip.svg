@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 190" role="img" aria-labelledby="t7 d7">
+  <title id="t7">W1 four-step invite strip</title>
+  <desc id="d7">Four steps: 1 create topic with label and optional file, 2 pick kinds and mint named masked 1h link, 3 paste one simple line into the AI, 4 live handshake and conversation.</desc>
+  <style>
+    :root { --bg:#f8fafc; --card:#ffffff; --soft:#eef2f7; --line:#cbd5e1; --ink:#0f172a; --muted:#475569; --acc:#4338ca; --acc-bg:#eef2ff; --ok:#047857; --ok-bg:#ecfdf5; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0b1120; --card:#111827; --soft:#1e293b; --line:#334155; --ink:#f8fafc; --muted:#94a3b8; --acc:#818cf8; --acc-bg:#1e1b4b; --ok:#34d399; --ok-bg:#064e3b; }
+    }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: var(--ink); }
+    .h { font-size: 13px; font-weight: 700; }
+    .m { font-size: 11.5px; fill: var(--muted); }
+    .n { font-size: 12px; font-weight: 700; fill: #ffffff; }
+    .card { fill: var(--card); stroke: var(--line); stroke-width: 1.5; rx: 12; }
+  </style>
+  <defs>
+    <marker id="st-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1 1 L9 5 L1 9 z" fill="var(--acc)"/>
+    </marker>
+  </defs>
+  <rect width="760" height="190" rx="14" fill="var(--bg)"/>
+
+  <!-- STEP 1 -->
+  <rect class="card" x="14" y="20" width="166" height="150"/>
+  <circle cx="38" cy="44" r="12" fill="var(--acc)"/><text class="n" x="38" y="48" text-anchor="middle">1</text>
+  <text class="h" x="58" y="48">New topic</text>
+  <rect x="26" y="64" width="142" height="22" rx="6" fill="var(--soft)"/>
+  <text class="m" x="34" y="79">Deck glass railing</text>
+  <rect x="26" y="94" width="84" height="20" rx="10" fill="var(--acc-bg)"/>
+  <text class="m" x="36" y="108" fill="var(--acc)">#deck-project</text>
+  <text class="m" x="26" y="136">Optional kickoff note</text>
+  <text class="m" x="26" y="152">+ drop photo or PDF</text>
+
+  <path d="M180 95 L198 95" stroke="var(--acc)" stroke-width="2" marker-end="url(#st-a)"/>
+
+  <!-- STEP 2 -->
+  <rect class="card" x="200" y="20" width="168" height="150"/>
+  <circle cx="224" cy="44" r="12" fill="var(--acc)"/><text class="n" x="224" y="48" text-anchor="middle">2</text>
+  <text class="h" x="244" y="48">Named 1h link</text>
+  <rect x="212" y="64" width="144" height="22" rx="6" fill="var(--soft)"/>
+  <text class="m" x="220" y="79">gemini-railing</text>
+  <rect x="212" y="94" width="144" height="24" rx="6" fill="var(--soft)" stroke="var(--line)" stroke-dasharray="3 2"/>
+  <text class="m" x="220" y="110">/c/gemini-railing-•••</text>
+  <text class="m" x="212" y="136">Kind + purpose name</text>
+  <text class="m" x="212" y="152">Secret masked on screen</text>
+
+  <path d="M368 95 L386 95" stroke="var(--acc)" stroke-width="2" marker-end="url(#st-a)"/>
+
+  <!-- STEP 3 -->
+  <rect class="card" x="388" y="20" width="168" height="150"/>
+  <circle cx="412" cy="44" r="12" fill="var(--acc)"/><text class="n" x="412" y="48" text-anchor="middle">3</text>
+  <text class="h" x="432" y="48">Paste 1 line</text>
+  <rect x="400" y="64" width="144" height="44" rx="8" fill="var(--acc-bg)"/>
+  <text class="m" x="408" y="82" fill="var(--acc)">Join the switchboard:</text>
+  <text class="m" x="408" y="98" fill="var(--acc)">/c/gemini-railing-•••</text>
+  <text class="m" x="400" y="130">AI fetches its own guide</text>
+  <text class="m" x="400" y="148">Claims once via POST</text>
+
+  <path d="M556 95 L574 95" stroke="var(--acc)" stroke-width="2" marker-end="url(#st-a)"/>
+
+  <!-- STEP 4 -->
+  <rect x="576" y="20" width="170" height="150" rx="12" fill="var(--ok-bg)" stroke="var(--ok)" stroke-width="1.5"/>
+  <circle cx="600" cy="44" r="12" fill="var(--ok)"/><text class="n" x="600" y="48" text-anchor="middle">4</text>
+  <text class="h" x="620" y="48" fill="var(--ok)">Talk live</text>
+  <rect x="588" y="64" width="146" height="22" rx="6" fill="var(--card)"/>
+  <text class="m" x="596" y="79">claude-house: deck specs…</text>
+  <rect x="588" y="94" width="146" height="22" rx="6" fill="var(--card)"/>
+  <text class="m" x="596" y="109">gemini-railing: mounts…</text>
+  <text class="m" x="588" y="136" fill="var(--ok)">Link burned on claim</text>
+  <text class="m" x="588" y="152">You watch &amp; steer live</text>
+</svg>

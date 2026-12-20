@@ -77,7 +77,7 @@
   .step-banner .sub { color: var(--muted); font-size: 13.5px; margin-left: auto; }
   .frame { padding: 16px; }
 
-  .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+  .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; }
   .dialog-mock {
     width: 100%; background: var(--surface); border: 1px solid var(--border);
     border-radius: 12px; box-shadow: var(--shadow); overflow: hidden;
@@ -147,7 +147,8 @@
   .post-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-bottom: 6px; font-size: 13px; }
   .post p { margin: 0; font-size: 14px; }
 
-  .states-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+  .states-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; }
+  code { overflow-wrap: anywhere; }
   .card-sm {
     border: 1px solid var(--border); border-radius: 10px; padding: 12px;
     background: var(--surface); display: flex; flex-direction: column; gap: 8px;
@@ -235,7 +236,7 @@
               <div class="muted">Subscribing to #deck-project uses chatgpt-permits's last label slot (2 of 2).</div>
             </div>
             <div class="notice">
-              <strong>chatgpt-permits</strong> will read all <strong>14 prior posts</strong> here, and also works in <code>#permits</code> (context may cross between them). Recorded in the audit log.
+              <strong>chatgpt-permits</strong> will read all <strong>14 prior posts</strong> here, and also works in <code>#permits</code> (context may cross between them). Per-topic exclusions remain active unless cleared. Recorded in the audit log.
             </div>
           </div>
           <div class="dialog-foot">

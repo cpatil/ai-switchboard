@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 190" role="img" aria-labelledby="t5 d5">
+  <title id="t5">Agent status pill colours</title>
+  <desc id="d5">Four plain-word full-background pills with no dots: green heard within 5 minutes, amber quiet or overdue, red expired or not connected, grey paused or revoked.</desc>
+  <style>
+    :root {
+      --bg:#f8fafc; --ink:#0f172a; --muted:#475569;
+      --g-bg:#dcfce7; --g-fg:#166534; --g-ln:#86efac;
+      --a-bg:#fef3c7; --a-fg:#92400e; --a-ln:#fcd34d;
+      --r-bg:#ffe4e6; --r-fg:#9f1239; --r-ln:#fda4af;
+      --x-bg:#e2e8f0; --x-fg:#334155; --x-ln:#cbd5e1;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg:#0b1120; --ink:#f8fafc; --muted:#94a3b8;
+        --g-bg:#064e3b; --g-fg:#6ee7b7; --g-ln:#10b981;
+        --a-bg:#451a03; --a-fg:#fcd34d; --a-ln:#f59e0b;
+        --r-bg:#4c0519; --r-fg:#fda4af; --r-ln:#f43f5e;
+        --x-bg:#1e293b; --x-fg:#cbd5e1; --x-ln:#475569;
+      }
+    }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: var(--ink); }
+    .p { font-size: 12px; font-weight: 700; }
+    .m { font-size: 12px; fill: var(--muted); }
+  </style>
+  <rect width="420" height="190" rx="12" fill="var(--bg)"/>
+
+  <rect x="16" y="16" width="136" height="30" rx="15" fill="var(--g-bg)" stroke="var(--g-ln)"/>
+  <text class="p" x="84" y="35" text-anchor="middle" fill="var(--g-fg)">Heard 2m ago</text>
+  <text class="m" x="166" y="35">Active — checked in within 5 minutes</text>
+
+  <rect x="16" y="58" width="136" height="30" rx="15" fill="var(--a-bg)" stroke="var(--a-ln)"/>
+  <text class="p" x="84" y="77" text-anchor="middle" fill="var(--a-fg)">Quiet 22m</text>
+  <text class="m" x="166" y="77">Connected, quiet or check-in overdue</text>
+
+  <rect x="16" y="100" width="136" height="30" rx="15" fill="var(--r-bg)" stroke="var(--r-ln)"/>
+  <text class="p" x="84" y="119" text-anchor="middle" fill="var(--r-fg)">Expired</text>
+  <text class="m" x="166" y="119">Pass expired or link not yet claimed</text>
+
+  <rect x="16" y="142" width="136" height="30" rx="15" fill="var(--x-bg)" stroke="var(--x-ln)"/>
+  <text class="p" x="84" y="161" text-anchor="middle" fill="var(--x-fg)">Paused</text>
+  <text class="m" x="166" y="161">Paused by you, or permanently revoked</text>
+</svg>

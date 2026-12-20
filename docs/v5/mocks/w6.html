@@ -78,7 +78,7 @@
   .frame { padding: 16px; }
 
   .grid-2 { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; }
-  .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+  .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; }
   .panel {
     border: 1px solid var(--border); border-radius: 10px; padding: 12px;
     background: var(--bg); display: flex; flex-direction: column; gap: 10px; min-width: 0;
@@ -137,7 +137,8 @@
   }
   details.more { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
   details.more summary { cursor: pointer; font-size: 13px; color: var(--muted); font-weight: 600; }
-  .states-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+  .states-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; }
+  code { overflow-wrap: anywhere; }
   .card-sm {
     border: 1px solid var(--border); border-radius: 10px; padding: 12px;
     background: var(--surface); display: flex; flex-direction: column; gap: 8px;
@@ -276,9 +277,9 @@
     <div class="frame">
       <div class="notice ok" style="margin-bottom:12px">
         <div>
-          <strong>gemini-railing extended +24h</strong> (expires tomorrow 14:30). Tell gemini-railing's open session to continue now.
+          <strong>Pass extended +24h</strong> (expires tomorrow 14:30 · waiting for gemini-railing to check in). Tell gemini-railing's open session to continue; status flips to <em>Heard now</em> only after a verified check-in (duplicate extend clicks are idempotent).
         </div>
-        <span class="badge ok">24h left</span>
+        <span class="badge warn">Extended · awaiting check-in</span>
       </div>
       <div class="card-sm">
         <div class="row" style="justify-content:space-between">
