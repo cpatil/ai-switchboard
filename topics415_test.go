@@ -39,6 +39,15 @@ func TestTopics415ClosedByDefault(t *testing.T) {
 			t.Fatal("#omega listed for an uninvited AI")
 		}
 	}
+	// An AI kept out of #general does not see it listed either.
+	pol = f.b.GetPolicy()
+	pol.RoomACLs["general"] = []string{"admin", "gemini"}
+	if err := f.b.UpdatePolicy(f.admin, pol); err != nil {
+		t.Fatal(err)
+	}
+	if rooms, _ := f.b.ListRooms(f.cred(t, "chatgpt")); len(rooms) != 0 {
+		t.Fatalf("uninvited AI lists %v", rooms)
+	}
 	// Invited, the same AI can read and post there.
 	f.invite(t, "chatgpt", "omega")
 	agent = f.cred(t, "chatgpt")

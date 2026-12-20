@@ -6432,13 +6432,15 @@ func (b *Board) restoreIndex(ix *messageIndex, fi os.FileInfo) int64 {
 }
 
 func (b *Board) ListRooms(cred *AgentCredential) ([]RoomInfo, error) {
-	stats := map[string]*RoomInfo{
-		"general": {Room: "general"},
-	}
+	stats := map[string]*RoomInfo{}
 	err := b.withLock(false, func() error {
 		pol := b.loadPolicyUnlocked()
 		if err := checkAgentActive(pol, cred); err != nil {
 			return err
+		}
+		// 4.15.0: #general is listed only to those invited to it, like every other topic.
+		if isAgentAllowedInRoom(pol, cred, "general") {
+			stats["general"] = &RoomInfo{Room: "general"}
 		}
 		for r, acl := range pol.RoomACLs {
 			if isAgentAllowedInRoom(pol, cred, r) {
