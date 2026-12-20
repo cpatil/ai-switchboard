@@ -82,7 +82,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.14.0"
+	boardVersion         = "4.14.1"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -12231,7 +12231,13 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .thread-box .quick-reply {bottom:68px;}
   .feed-tools #mobile-reply {display:none;}
   .checkin-bar {display:flex;flex-wrap:wrap;gap:6px;padding:6px 16px;border-bottom:1px solid var(--border);font-size:12px;}
-  .checkin-bar .checkin-chip::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px;background:hsl(var(--agent-h,220) 60% 55%);}
+  /* 4.14.1: an initial badge in the agent's colour instead of a status-like dot (PILL4141). */
+  .checkin-chip .ci-badge {flex:0 0 auto;display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;
+    border:1.5px solid hsl(var(--agent-h,220) 62% var(--agent-l));color:hsl(var(--agent-h,220) 62% var(--agent-l));
+    font-size:10px;font-weight:700;line-height:1;font-style:normal;}
+  .checkin-chip .ci-why {font-weight:600;}
+  .checkin-chip .ci-why-amber {color:var(--ux-amber);}
+  .checkin-chip .ci-why-red {color:var(--ux-red);}
   .checkin-bar .checkin-chip.ci-invited {border-style:dashed;}
   .checkin-bar > [hidden] {display:none!important;}
   .checkin-bar .ci-more {all:unset;box-sizing:border-box;display:inline-flex;align-items:center;min-height:26px;padding:0 9px;border-radius:999px;border:1px solid var(--ux-line);color:var(--tx-soft);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;}
@@ -12253,8 +12259,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .checkin-chip.ci-stale {color:var(--error);border-color:var(--error);}
   .checkin-chip.ci-unknown {font-style:italic;opacity:.8;}
   .checkin-chip {position:relative;}
-  .checkin-chip.ci-amber {color:var(--ux-amber);border-color:var(--ux-amber);}
-  .checkin-chip.ci-red {color:var(--ux-red);border-color:var(--ux-red);}
+  /* 4.14.1: the pill stays neutral at every level; only its reason tags carry colour (with words). */
+  .checkin-chip.ci-amber,.checkin-chip.ci-red {color:var(--ux-muted);border-color:var(--ux-line);}
   .checkin-chip .ci-detail {display:none;position:absolute;left:0;top:calc(100% + 4px);z-index:35;width:max-content;max-width:min(340px,80vw);
     flex-direction:column;gap:3px;padding:8px 10px;border-radius:10px;background:var(--ux-raised);color:var(--ux-text);border:1px solid var(--ux-line);
     box-shadow:0 8px 24px rgba(0,0,0,.35);white-space:normal;font-style:normal;}
@@ -12490,6 +12496,18 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     padding:2px 9px;border-radius:999px;border:1px solid var(--ux-line);color:var(--ux-muted);cursor:pointer;white-space:nowrap;}
   .req-badge:hover {filter:brightness(1.08);}
   .req-badge:focus-visible {outline:2px solid var(--tx-info);outline-offset:2px;}
+  .older-hist {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0;}
+  .older-count {color:var(--ux-muted);font-size:13px;}
+  .older-status {flex-basis:100%;font-size:13px;color:var(--ux-text);}
+  .older-status:empty {display:none;}
+  .older-open {background:none;border:1px solid var(--ux-line);border-radius:999px;color:var(--ux-text);font-size:12px;min-height:24px;padding:0 8px;cursor:pointer;}
+  .req-pill {display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;}
+  .req-inline-done {flex:0 0 auto;background:none;border:1px solid var(--ux-line);border-radius:999px;color:var(--ux-text);
+    font-size:12px;min-height:24px;padding:0 8px;cursor:pointer;}
+  .req-inline-done.req-hinted {border-style:dashed;}
+  .req-inline-done:focus-visible {outline:2px solid var(--ux-text);outline-offset:2px;}
+  .req-line {display:block;color:var(--ux-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;}
+  .req-carried {display:block;color:var(--ux-muted);font-size:12px;}
   .req-dot {flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:hsl(var(--agent-h,230) 70% 55%);}
   .req-owner .req-dot {background:var(--pill-owner-accent);}
   .req-pill-lead {white-space:pre;}
@@ -12554,7 +12572,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   /* 4.12.2: a folded message keeps its head line and shows two lines of its text below it. */
   .msg.message-folded .fold-preview {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;flex:1 0 100%;min-width:0;overflow:hidden;white-space:normal;color:var(--tx-soft);order:10;padding-left:40px;line-height:1.45;}
   .msg.message-folded .msg-head>:not(.fold-preview) {flex:0 0 auto;white-space:nowrap;margin-right:0;}
-  .msg.message-folded .req-badge {order:6;}
+  .msg.message-folded .req-pill {order:6;}
   .msg.is-latest .msg-body {max-height:none!important;-webkit-mask-image:none!important;mask-image:none!important;}
   /* + composer */
   #compose-fab {position:fixed;right:16px;bottom:16px;z-index:41;width:56px;height:56px;border-radius:50%;border:0;
@@ -12626,7 +12644,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     #theme-chip .theme-label {display:none;}
     .bar-menu {position:static;}
     .bar-pop {left:8px;right:8px;width:auto;top:100%;}
-    .msg.message-folded .req-badge {max-width:min(190px,60vw);}
+    .msg.message-folded .req-badge {max-width:min(150px,44vw);}
     .msg.message-folded .req-pill-lead {display:none;}
     .msg.message-folded .post-time {max-width:64px;overflow:hidden;text-overflow:ellipsis;}
     #compose-panel {left:0;right:0;bottom:0;width:100%;border-radius:16px 16px 0 0;max-height:80vh;}
@@ -13348,6 +13366,15 @@ const UX412=(function(){
       .replace(/\b(?:conversation|conv|thread)\s*(?::|#|\s)\s*#?\d+/gi," ");
   }
   function cites(text,id){return new RegExp("(?:^|[^\\w#:])(?:#|msg:)"+id+"(?!\\d)").test(citable(text));}
+  // Every message number a line cites, once each.
+  function citedIds(text){
+    const out=[],re=/(?:^|[^\w#:])(?:#|msg:)(\d+)(?!\d)/g, t=citable(text);
+    let m;
+    while ((m=re.exec(t))!==null) {const n=Number(m[1]);if (out.indexOf(n)<0) out.push(n);}
+    return out;
+  }
+  // 4.14.1: the one reminder form. "Reminder:" or "Still waiting:" at the start of a line.
+  const REMINDER=/^\s*(?:[-*\u2022]\s*)?(?:reminder|still waiting)\s*:/i;
   // Statements of plain text (quotes and code removed), split at line ends and sentence ends.
   function statements(text){
     const out=[];
@@ -13399,11 +13426,18 @@ const UX412=(function(){
     opt=opt||{};
     const known=opt.known||null, done=opt.done||new Set(), now=opt.now||Date.now();
     const all=new Map();
-    function add(m,assignee,author,fromList,created){
+    // line: the plain line that created the request (provenance); carriedFrom: the earliest request
+    // this one restates, whose start time it keeps.
+    function add(m,assignee,author,fromList,created,line,carriedFrom){
       const key=m.tid+":"+m.id+":"+assignee;
       if (all.has(key)) return;
       all.set(key,{key:key,tid:m.tid,src:m.id,assignee:assignee,author:author,fromList:fromList,
-        created:created||m.createdMs,dueMs:m.dueMs||0,closed:"",closedBy:0,hints:[]});
+        created:created||m.createdMs,dueMs:m.dueMs||0,closed:"",closedBy:0,hints:[],
+        line:String(line||"").replace(/\s+/g," ").trim().slice(0,160),carriedFrom:carriedFrom||0,reminders:[]});
+    }
+    // The line of this message that names the assignee, else its first non-empty line.
+    function lineFor(lines,h,author){
+      return lines.find(function(l){return names(l,author,known).indexOf(h)>=0;}) || lines.find(function(l){return l.trim();}) || "";
     }
     msgs.slice().sort(function(a,b){return a.id-b.id;}).forEach(function(m){
       const author=who(m.sender),text=String(m.content||"");
@@ -13412,29 +13446,51 @@ const UX412=(function(){
         if (r.closed || r.tid!==m.tid || r.src>=m.id) return;
         if (m.resolves && m.resolves===r.src) {r.closed="resolved";r.closedBy=m.id;return;}
         if (r.assignee!==author) return;
-        if (answers(text,r.src)) {r.closed="answered";r.closedBy=m.id;}
-        else if (cites(text,r.src) || verdict(text)) r.hints.push(m.id);
+        // A reminder's number names the same request, so a verdict citing it answers too.
+        const ids=[r.src].concat(r.reminders);
+        if (ids.some(function(id){return answers(text,id);})) {r.closed="answered";r.closedBy=m.id;}
+        else if (ids.some(function(id){return cites(text,id);}) || verdict(text)) r.hints.push(m.id);
       });
       // 2. What this message asks. Labels first: an explicit Action needed or Time sensitive
       // request is never part of a list, so a later list cannot supersede it.
-      const lines=plainLines(text),list=expectedLines(lines),carry={};
-      if ((m.flags||[]).some(function(f){return f==="action_needed" || f==="time_sensitive";})) {
+      const flagged=(m.flags||[]).some(function(f){return f==="action_needed" || f==="time_sensitive";});
+      const lines=plainLines(text),carry={},carryFrom={},reminded=new Set();
+      // 4.14.1: a reminder line refreshes the one open request it names instead of adding one, but
+      // only when it names one assignee and cites one message holding exactly one open request to
+      // that assignee in this conversation. Anything else is an ordinary line. A labeled message is
+      // always its own request.
+      const plain=lines.map(function(l){
+        if (flagged || !REMINDER.test(l)) return l;
+        const hs=names(l,author,known), ids=citedIds(l);
+        if (hs.length!==1 || ids.length!==1) return l;
+        const cand=[];
+        all.forEach(function(r){if (!r.closed && r.tid===m.tid && r.src===ids[0] && r.src<m.id && r.assignee===hs[0]) cand.push(r);});
+        if (cand.length!==1) return l;
+        if (cand[0].reminders.indexOf(m.id)<0) cand[0].reminders.push(m.id);
+        reminded.add(cand[0].key);
+        return "";
+      });
+      const list=expectedLines(plain);
+      if (flagged) {
         const to=m.recipient && m.recipient!=="all" ? [m.recipient==="admin" ? "owner" : m.recipient] : [];
         lines.forEach(function(l){names(l,author,known).forEach(function(h){if (to.indexOf(h)<0) to.push(h);});});
-        to.filter(function(h){return h!==author;}).forEach(function(h){add(m,h,author,false);});
+        to.filter(function(h){return h!==author;}).forEach(function(h){add(m,h,author,false,0,lineFor(lines,h,author));});
       }
       if (list) {
         const named=[];
-        list.forEach(function(l){names(l,author,known).forEach(function(h){if (named.indexOf(h)<0) named.push(h);});});
-        // A full replacement list supersedes this author's earlier lists in this conversation.
+        const from={};
+        list.forEach(function(l){names(l,author,known).forEach(function(h){if (named.indexOf(h)<0) {named.push(h);from[h]=l;}});});
+        // A full replacement list supersedes this author's earlier lists in this conversation. A
+        // request this message only reminds about stays as it is.
         all.forEach(function(r){
-          if (r.closed || r.tid!==m.tid || r.author!==author || !r.fromList || r.src>=m.id) return;
-          if (named.indexOf(r.assignee)>=0) carry[r.assignee]=Math.min(carry[r.assignee]||Infinity,r.created);
+          if (r.closed || r.tid!==m.tid || r.author!==author || !r.fromList || r.src>=m.id || reminded.has(r.key)) return;
+          if (named.indexOf(r.assignee)>=0 && r.created<(carry[r.assignee]||Infinity)) {carry[r.assignee]=r.created;carryFrom[r.assignee]=r.carriedFrom||r.src;}
           r.closed=named.indexOf(r.assignee)>=0 ? "restated" : "superseded";r.closedBy=m.id;
         });
-        named.forEach(function(h){add(m,h,author,true,carry[h]);});
+        named.forEach(function(h){add(m,h,author,true,carry[h],from[h],carryFrom[h]);});
       }
-      lines.forEach(function(l){if (ASK_LINE.test(l)) names(l,author,known).forEach(function(h){add(m,h,author,false);});});
+      // An ask line, or a reminder that did not link above, is its own request.
+      plain.forEach(function(l){if (ASK_LINE.test(l) || REMINDER.test(l)) names(l,author,known).forEach(function(h){add(m,h,author,false,0,l);});});
     });
     const open=[],marked=[];
     all.forEach(function(r){
@@ -14351,15 +14407,19 @@ function syncRequestMarks() {
   const actRow=actKey && act.closest(".msg[id^='post-']");
   const want=new Map();
   openRequests.forEach(function(r){want.set(r.key,r);});
-  document.querySelectorAll("#feed .req-badge").forEach(function(b){
-    const r=want.get(b.dataset.reqKey), head=r && document.getElementById("post-"+r.src);
-    if (!r || !head || !head.contains(b)) b.remove();
+  // 4.14.1: each pill is a wrapper holding two sibling buttons, the pill and its ✓ Done.
+  const actDone=act && act.classList && act.classList.contains("req-inline-done") ? act.dataset.reqKey : "";
+  document.querySelectorAll("#feed .req-pill").forEach(function(w){
+    const r=want.get(w.dataset.reqKey), head=r && document.getElementById("post-"+r.src);
+    if (!r || !head || !head.contains(w)) w.remove();
   });
   openRequests.forEach(function(r){
     const row=document.getElementById("post-"+r.src), head=row && row.querySelector(".msg-head");
     if (!head) return;
     let badge=Array.from(head.querySelectorAll(".req-badge")).find(function(x){return x.dataset.reqKey===r.key;});
     if (!badge) {
+      const wrap=document.createElement("span");
+      wrap.className="req-pill";wrap.dataset.reqKey=r.key;
       badge=document.createElement("button");
       badge.type="button";badge.dataset.reqKey=r.key;
       const dot=document.createElement("span"), who=document.createElement("span"), age=document.createElement("span");
@@ -14367,7 +14427,11 @@ function syncRequestMarks() {
       const lead=document.createElement("span");lead.className="req-pill-lead";lead.textContent="Waiting on ";
       badge.append(dot,lead,who,age);
       badge.onclick=function(e){e.stopPropagation();openRequestFromPill(this.dataset.reqKey,this);};
-      head.appendChild(badge);
+      const done=document.createElement("button");
+      done.type="button";done.className="req-inline-done";done.dataset.reqKey=r.key;done.textContent="\u2713 Done";
+      done.onclick=function(e){e.stopPropagation();markRequestDoneInline(this.dataset.reqKey,this);};
+      wrap.append(badge,done);
+      head.appendChild(wrap);
     }
     badge.className="req-badge req-"+r.level+(r.assignee==="owner" ? " req-owner" : "");
     if (r.assignee!=="owner") badge.style.setProperty("--agent-h",agentHue(r.assignee)); else badge.style.removeProperty("--agent-h");
@@ -14375,13 +14439,36 @@ function syncRequestMarks() {
     badge.querySelector(".req-pill-age").textContent="\u00b7 "+requestAge(r);
     badge.title=reqLabel(r);
     badge.setAttribute("aria-label",reqLabel(r));
+    const done=badge.parentElement.querySelector(".req-inline-done");
+    if (done) {
+      done.setAttribute("aria-label","Mark request #"+r.src+" for "+(r.assignee==="owner" ? "you" : r.assignee)+" done");
+      done.title=r.hints.length ? "Maybe answered in #"+r.hints.join(", #")+". Mark done" : "Mark done";
+      done.classList.toggle("req-hinted",r.hints.length>0);
+    }
   });
   // The focused badge left (its request was answered or marked done): the nearest badge in the same
   // row, else a visible control where the owner is reading.
+  if (actDone && !document.body.contains(act)) {
+    const same=Array.from(document.querySelectorAll("#feed .req-inline-done")).find(function(b){return b.dataset.reqKey===actDone;});
+    const to=same || readingControl();
+    if (to) to.focus({preventScroll:true});
+  }
   if (actKey && !document.body.contains(act)) {
     const near=(actRow && document.body.contains(actRow) && actRow.querySelector(".req-badge")) || readingControl();
     if (near) near.focus({preventScroll:true});
   }
+}
+// 4.14.1: ✓ Done on a pill marks that request done (the same store as Open requests, where Undo
+// stays under Show done). Focus moves to the next pill opener, never another ✓ Done, else to a
+// visible control where the owner is reading.
+function markRequestDoneInline(key,btn) {
+  const pills=Array.from(document.querySelectorAll("#feed .req-badge")).filter(reqBadgeVisible);
+  const mine=btn.parentElement && btn.parentElement.querySelector(".req-badge"), at=pills.indexOf(mine);
+  doneSet.add(key);saveDone();requestsChanged();
+  const left=Array.from(document.querySelectorAll("#feed .req-badge")).filter(reqBadgeVisible);
+  const next=left.find(function(b){return pills.indexOf(b)>at;}) || left.filter(function(b){const i=pills.indexOf(b);return i>=0 && i<at;}).pop();
+  (next || readingControl() || document.body).focus({preventScroll:true});
+  undoToast("Marked done. Undo stays in Open requests under Show done.",function(){doneSet.delete(key);saveDone();requestsChanged();});
 }
 // Enter, Space or a click on a badge opens Open requests on that request: nothing is checked in
 // or changed. Escape returns to the badge (#312).
@@ -14518,8 +14605,14 @@ function drawRequests() {
     const who=add("req-who",r.assignee==="owner" ? "You" : "@"+r.assignee);
     if (r.assignee!=="owner") who.style.setProperty("--agent-h",agentHue(r.assignee));
     add("req-age",requestAge(r));
-    const src=cachedPosts.get(r.src);
-    add("req-what","#"+r.src+(src && src.content ? " \u00b7 "+String(src.content).replace(/\s+/g," ").slice(0,90) : ""));
+    const src=cachedPosts.get(r.src), preview=src && src.content ? String(src.content).replace(/\s+/g," ").slice(0,90) : "";
+    add("req-what","#"+r.src+(preview ? " \u00b7 "+preview : ""));
+    // 4.14.1: where the request came from: the line that created it, any restated request whose
+    // age it carries, and reminders that refreshed it.
+    if (r.line && preview.indexOf(r.line)<0) add("req-line","\u201c"+r.line+"\u201d");
+    else if (!src) add("req-line","Line not loaded");
+    if (r.carriedFrom) add("req-carried","Carried from #"+r.carriedFrom);
+    if (r.reminders && r.reminders.length) add("req-carried","Reminded in #"+r.reminders.join(", #"));
     if (r.hints.length) add("req-hint","Maybe answered in #"+r.hints.join(", #"));
     go.setAttribute("aria-label","Waiting on "+(r.assignee==="owner" ? "you" : r.assignee)+" for "+requestAge(r)+", message "+r.src+(r.hints.length ? ", maybe answered in "+r.hints.join(", ") : "")+". Open it.");
     go.onclick=function(){menu.open=false;jumpWithBack({kind:"msg",n:r.src},go);};
@@ -17115,16 +17208,116 @@ function stoppedHistoryButton(container) {
   wrap.append(more,cancel,status);
   container.appendChild(wrap);
 }
+/*HIST4141-BEGIN*/
+// 4.14.1 (#369 C): older history with honest counts by scope. Pure helpers first, for tests.
+const HIST4141={
+  PAGE:50, PAGES:10,
+  // Room view: loaded of the room's released + stopped; held drafts are counted apart.
+  // Conversation view: no reliable server total, so only what is loaded here.
+  countText:function(scope){
+    if (scope.thread) return scope.loaded+" loaded here"+(scope.hasOlder ? " \u00b7 older messages may exist" : "");
+    let t="Loaded "+scope.loaded+(scope.total!=null ? " of "+Math.max(scope.total,scope.loaded) : "")+" released and stopped";
+    if (scope.held) t+=" \u00b7 "+scope.held+" held (all shown)";
+    return t;
+  },
+  // What a run added, per conversation, largest first; ids already loaded never count.
+  added:function(beforeIds,after){
+    const by=new Map();
+    after.forEach(function(m){
+      if (beforeIds.has(m.id)) return;
+      const tid=m.thread_id||m.id;
+      by.set(tid,(by.get(tid)||0)+1);
+    });
+    const parts=Array.from(by.entries()).map(function(e){return {tid:e[0],n:e[1]};}).sort(function(a,b){return b.n-a.n || a.tid-b.tid;});
+    return {total:parts.reduce(function(a,p){return a+p.n;},0),parts:parts};
+  },
+  progress:function(page){return "Loading page "+page+" of up to "+HIST4141.PAGES+"\u2026";}
+};
+/*HIST4141-END*/
+let roomTotals=null, olderRun=null, olderNote=null;
+function olderScope() {
+  let loaded=0;
+  cachedPosts.forEach(function(m){if (m.status!=="held" && m.status!=="pending") loaded++;});
+  const t=roomTotals && roomTotals.room===currentRoom ? roomTotals : null;
+  return {thread:!!focusedThreadId,loaded:loaded,hasOlder:hasOlder,total:t ? t.released+t.stopped : null,held:t ? t.held : 0};
+}
+// Runs 1 page (Load 50 older) or up to 10 (Load up to 500 older). Stops on a room, conversation or
+// filter change, on Cancel, when the oldest id does not move back, or when nothing older remains.
+async function runOlder(pages,btn) {
+  if (olderRun) return;
+  const run={page:0,pages:pages,cancel:false,room:currentRoom,thread:focusedThreadId,filter:statusFilter,api:API_PREFIX};
+  const beforeIds=new Set(cachedPosts.keys());
+  const same=function(){return olderRunHere(run);};
+  olderRun=run;olderNote=null;
+  try {
+    while (run.page<pages && !run.cancel && hasOlder && same()) {
+      run.page++;
+      paintOlderStatus();
+      const oldest=cachedPosts.keys().next().value||0;
+      await refreshState(true);
+      const now=cachedPosts.keys().next().value||0;
+      if (!same() || run.cancel || !(now<oldest || oldest===0)) break;
+    }
+  } finally {olderRun=null;}
+  if (!same()) return; // the owner moved on: nothing to report here
+  const add=HIST4141.added(beforeIds,Array.from(cachedPosts.values()));
+  olderNote={key:API_PREFIX+"|"+currentRoom+"|"+focusedThreadId,run:run,add:add,capped:run.page>=pages && pages>1 && hasOlder && !run.cancel};
+  await refreshState();
+  // Focus goes back to the button only if the owner did not move it meanwhile.
+  const act=document.activeElement;
+  if (!act || act===document.body || !document.body.contains(act) || act===btn) {
+    const again=document.querySelector('#feed [data-older="'+(pages>1 ? "many" : "one")+'"]:not([hidden])') || document.querySelector('#feed .older-status') ;
+    if (again) again.focus({preventScroll:true});
+  }
+}
+// A run belongs to the room, conversation and filter it started in, and shows only there.
+function olderRunHere(run) {return !!run && run.room===currentRoom && run.thread===focusedThreadId && run.filter===statusFilter && run.api===API_PREFIX;}
+function paintOlderStatus() {
+  const st=document.querySelector("#feed .older-status");
+  if (st && olderRunHere(olderRun)) st.textContent=HIST4141.progress(olderRun.page);
+}
 function historyButton(container) {
   if (statusFilter==="pending") return;
   if (statusFilter==="blocked") {stoppedHistoryButton(container);return;}
-  if (!hasOlder) return;
-  const more = document.createElement("button");
-  more.className = "btn";
-  more.type = "button";
-  more.textContent = "Load older history";
-  more.onclick = function() { refreshState(true); };
-  container.appendChild(more);
+  const scope=olderScope(), running=olderRunHere(olderRun) ? olderRun : null;
+  const note=olderNote && olderNote.key===API_PREFIX+"|"+currentRoom+"|"+focusedThreadId ? olderNote : null;
+  if (!hasOlder && !note && !running && (!roomTotals || !scope.loaded)) return;
+  const wrap=document.createElement("div");wrap.className="older-hist";
+  const count=document.createElement("span");count.className="older-count";count.textContent=HIST4141.countText(scope);
+  wrap.appendChild(count);
+  const mk=function(kind,text,fn){const b=document.createElement("button");b.type="button";b.className="btn";b.dataset.older=kind;b.textContent=text;b.onclick=fn;wrap.appendChild(b);return b;};
+  if (running) {
+    const c=mk("cancel","Cancel",function(){running.cancel=true;c.disabled=true;});
+  } else if (hasOlder && !olderRun) {
+    const one=mk("one","Load 50 older",function(){runOlder(1,one);});
+    const many=mk("many",note && note.capped ? "Continue: up to 500 more" : "Load up to 500 older",function(){runOlder(HIST4141.PAGES,many);});
+  }
+  const status=document.createElement("div");status.className="older-status";status.setAttribute("role","status");status.tabIndex=-1;
+  if (running) status.textContent=HIST4141.progress(running.page);
+  else if (note) {
+    const r=note.run, a=note.add;
+    const lead=a.total ? "Added "+a.total+" older" : r.cancel ? "Cancelled; nothing added" : "Nothing older was added";
+    status.append(document.createTextNode(lead+(r.cancel && a.total ? " before Cancel" : "")+(note.capped ? " (500 loaded; more remain)" : "")+(a.parts.length ? ": " : ".")));
+    a.parts.slice(0,6).forEach(function(p,i){
+      const folded=collapsedThreads.has(p.tid);
+      status.append(document.createTextNode((i ? ", " : "")+p.n+" to "+convName(p.tid)+(folded ? " (folded)" : "")+" "));
+      const open=document.createElement("button");open.type="button";open.className="older-open";open.textContent="Open";
+      open.setAttribute("aria-label","Open "+convName(p.tid));
+      open.onclick=function(){selectThread(p.tid,"");};
+      status.appendChild(open);
+    });
+    if (a.parts.length>6) status.append(document.createTextNode(", and "+(a.parts.length-6)+" more conversations."));
+  }
+  wrap.appendChild(status);
+  container.appendChild(wrap);
+  // While a run redraws the feed, the button that started it is replaced by Cancel: keep keyboard
+  // focus there unless the owner has moved it somewhere else.
+  if (running && (document.activeElement===document.body || !document.activeElement)) {
+    setTimeout(function(){
+      const c=wrap.querySelector('[data-older="cancel"]');
+      if (c && c.isConnected && (document.activeElement===document.body || !document.activeElement)) c.focus({preventScroll:true});
+    },0);
+  }
 }
 let loadingFeed = null, reloadFeed = false, queuedOlder = false;
 function refreshState(older) {
@@ -17167,6 +17360,8 @@ async function loadFeedPage(older) {
     rows.forEach(function(m){priorities.delete(m.thread_id);});
     Object.entries(d.priorities || {}).forEach(function(entry){priorities.set(Number(entry[0]),entry[1]);});
     Object.entries(d.summaries || {}).forEach(function(entry){threadPins.set(Number(entry[0]),entry[1]);});
+    // 4.14.1: a cancelled older run drops the page that was in flight (#369 C).
+    if (backward && olderRun && olderRun.cancel) break;
     if (backward || !cursor) hasOlder = rows.length === size && rows[0].id > 1;
     if (backward) {
       if (jump) newestPost=jump-1;
@@ -17179,6 +17374,8 @@ async function loadFeedPage(older) {
     cursor = newestPost;
   } while (true);
   d.messages = Array.from(cachedPosts.values());
+  const tot=(d.rooms||[]).find(function(r){return r.room===room;});
+  roomTotals=tot ? {room:room,released:tot.count||0,stopped:tot.blocked_count||0,held:tot.held_count||0} : null;
   loadFolds(d.board_id || "default");
   if (d.board_id && !API_PREFIX) {
     API_PREFIX = "/b/" + d.board_id;
@@ -17711,6 +17908,39 @@ function fitCheckinBar(bar,tid) {
     if (!more.isConnected) bar.appendChild(more);
   }
 }
+/*PILL4141-BEGIN*/
+const PILL4141={
+  // Under 15 minutes is recent activity here; longer is quiet. Never "quiet just now".
+  hereText:function(s){
+    if (!Number.isFinite(s)) return "not seen here yet";
+    if (s<60) return "active here just now";
+    if (s<900) return "active here "+PILL4141.ago(s)+" ago";
+    return "quiet here "+PILL4141.ago(s);
+  },
+  agoWords:function(s){return s<60 ? "just now" : PILL4141.ago(s)+" ago";},
+  ago:function(s){s=Math.max(0,Math.round(s));return s<3600 ? Math.max(1,Math.floor(s/60))+"m" : s<86400 ? Math.floor(s/3600)+"h" : Math.floor(s/86400)+"d";},
+  // The badge letter: the agent family's first letter, except ChatGPT, which gets "O" (OpenAI) so it
+  // never shares "C" with Claude.
+  initial:function(name){const f=String(name||"").replace(/-\d+$/,"").toLowerCase();return f==="chatgpt" ? "O" : (f.charAt(0)||"?").toUpperCase();}
+};
+/*PILL4141-END*/
+// The agent's newest loaded post in another conversation of this room (released only).
+function lastPostElsewhere(tid,agent) {
+  let best=null;
+  cachedPosts.forEach(function(m){
+    if (String(m.thread_id||m.id)===String(tid) || m.sender!==agent || m.status==="blocked") return;
+    const at=Date.parse(m.created_at)||0;
+    if (!best || at>best.at) best={at:at,id:m.id,tid:m.thread_id||m.id};
+  });
+  if (!best) return null;
+  best.ago=Math.max(0,(Date.now()-best.at)/1000);
+  return best;
+}
+// A conversation by its topic when its first message is loaded, else by number.
+function convName(tid) {
+  const root=cachedPosts.get(Number(tid));
+  return root && root.thread_topic ? "\u201c"+String(root.thread_topic).slice(0,60)+"\u201d" : "Conversation #"+tid;
+}
 function lastSaidAgo(tid,agent) {
   let at=0;
   cachedPosts.forEach(function(m){if (String(m.thread_id||m.id)===String(tid) && m.sender===agent && m.status!=="blocked") at=Math.max(at,Date.parse(m.created_at)||0);});
@@ -17759,22 +17989,33 @@ async function drawCheckins() {
       const lateReq=mine.find(function(r){return r.level==="red";}), late=!!lateReq;
       const waitReq=mine.find(function(r){return r.level==="amber";});
       const level=(ask && ask.status==="expired") || late ? "red" : owes || waitReq || (ask && ask.status!=="checked_in") ? "amber" : "quiet";
-      // 4.12.1: each part says what it measures. "seen" is the AI's last check-in or message here.
+      // 4.14.1: each part says what it measures. "here" is this conversation: the AI's last
+      // check-in or message in it. A newer post elsewhere is an observation from loaded messages.
       const state=sess ? sess.state.replace("_"," ") : !Number.isFinite(said) ? "invited" : "";
-      let text=agent+(state ? " \u00b7 "+state : "")+" \u00b7 "+(!Number.isFinite(seen) ? "not seen yet" : seen<60 ? "seen just now" : "seen "+agoText(seen)+" ago");
+      const elsewhere=lastPostElsewhere(tid,agent);
+      let text=agent+(state ? " \u00b7 "+state : "")+" \u00b7 "+PILL4141.hereText(seen);
+      if (elsewhere && (!Number.isFinite(seen) || elsewhere.ago<seen)) text+=" \u00b7 messaged elsewhere "+PILL4141.agoWords(elsewhere.ago);
       // Reasons in order of urgency: whatever made the chip red comes first, then the next one.
+      // Only these tags are coloured, and each says in words why it is there.
       const why=[];
-      if (late) why.push("request #"+lateReq.src+(lateReq.reason==="due" ? " past due" : " open over 1h"));
-      if (ask && ask.status==="expired") why.push("check-in went unanswered");
-      if (owes) why.push("hasn't acknowledged "+(sess.oldest_unanswered_id ? "#"+sess.oldest_unanswered_id : "your message")+" for "+agoText(sess.oldest_unanswered_s));
-      if (waitReq) why.push("request #"+waitReq.src+" waiting "+agoText(Math.round((Date.now()-waitReq.created)/1000)));
-      if (ask && ask.status!=="checked_in" && ask.status!=="expired") why.push("check-in asked "+(ask.sent_s_ago<60 ? "just now" : agoText(ask.sent_s_ago)+" ago"));
-      why.slice(0,2).forEach(function(w){text+=" \u00b7 "+w;});
+      if (late) why.push({level:"red",text:"Late: request #"+lateReq.src+(lateReq.reason==="due" ? " past due" : " open over 1h")});
+      if (ask && ask.status==="expired") why.push({level:"red",text:"Late: check-in went unanswered"});
+      if (owes) why.push({level:"amber",text:"Waiting: hasn't acknowledged "+(sess.oldest_unanswered_id ? "#"+sess.oldest_unanswered_id : "your message")+" for "+agoText(sess.oldest_unanswered_s)});
+      if (waitReq) why.push({level:"amber",text:"Waiting: request #"+waitReq.src+" open "+agoText(Math.round((Date.now()-waitReq.created)/1000))});
+      if (ask && ask.status!=="checked_in" && ask.status!=="expired") why.push({level:"amber",text:"Waiting: check-in asked "+(ask.sent_s_ago<60 ? "just now" : agoText(ask.sent_s_ago)+" ago")});
       chip.className="checkin-chip ci-"+level+(state==="invited" ? " ci-invited" : "");
       chip.style.setProperty("--agent-h",agentHue(agent));
+      const badge=document.createElement("span");
+      badge.className="ci-badge";badge.setAttribute("aria-hidden","true");badge.textContent=PILL4141.initial(agent);
       const label=document.createElement("span");
       label.textContent=text;
-      chip.appendChild(label);
+      chip.append(badge,label);
+      why.slice(0,2).forEach(function(w){
+        const tag=document.createElement("span");
+        tag.className="ci-why ci-why-"+w.level;tag.textContent=w.text;
+        chip.appendChild(tag);
+        text+=" \u00b7 "+w.text;
+      });
       const tip=[];
       if (sess) {
         tip.push("State: "+sess.state.replace("_"," ")+" \u00b7 checked in "+agoText(sess.checked_in_s_ago)+" ago");
@@ -17785,8 +18026,11 @@ async function drawCheckins() {
           tip.push("Saw #"+a.id+" \u00b7 "+(left>=0 ? "back in ~"+agoText(left) : "ETA passed "+agoText(-left)+" ago")+(a.note ? " \u00b7 "+a.note : ""));
         });
         tip.push(sess.next_by_in_s>=0 ? "Next check-in in "+agoText(sess.next_by_in_s) : "Check-in overdue by "+agoText(-sess.next_by_in_s));
-      } else tip.push("No check-in from this AI in this conversation");
+      } else tip.push("Session: no check-in from this AI in this conversation");
+      // The listener answering a check-in request is not the session reading or answering.
+      if (ask) tip.push(ask.listener_answered ? "Listener: answered the check-in request"+(ask.listener_ms ? " in "+Math.max(1,Math.round(ask.listener_ms/1000))+"s" : "")+" (the session itself may not have read it)" : "Listener: no answer to the check-in request yet");
       if (Number.isFinite(said)) tip.push("Last message here "+agoText(said)+" ago");
+      if (elsewhere) tip.push("Latest loaded message elsewhere: #"+elsewhere.id+" in "+convName(elsewhere.tid)+", "+PILL4141.agoWords(elsewhere.ago)+" (from loaded messages only)");
       const more=document.createElement("span");
       more.className="ci-detail";more.setAttribute("role","tooltip");
       tip.forEach(function(t){const l=document.createElement("span");l.textContent=t;more.appendChild(l);});
