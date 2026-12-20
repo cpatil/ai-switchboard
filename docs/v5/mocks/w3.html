@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>W3 · Steer the conversation</title><style>
+:root{--bg:#fff;--fg:#1d2330;--muted:#5d6675;--line:#d9dde4;--soft:#f3f5f8;--accent:#2457c5;--danger:#b42318;--held:#9a6700;--ok:#1a7f37;}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#e8ebf0;--muted:#a3abb8;--line:#2c323c;--soft:#1c2027;--accent:#7aa2ff;--danger:#ff8a80;--held:#e3b341;--ok:#56d364;}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+a{color:var(--accent)}.wrap{max-width:1100px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:28px 0 8px}.lede{color:var(--muted)}
+.step{display:inline-block;min-width:26px;height:26px;border-radius:13px;background:var(--accent);color:#fff;text-align:center;font-weight:700;margin-right:8px;line-height:26px}
+.screen{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:10px 0 6px}
+.top{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.top .space{font-weight:600}.top .grow{flex:1}
+.body{display:grid;grid-template-columns:200px minmax(0,1fr) 220px}
+.body.two{grid-template-columns:200px minmax(0,1fr)}.body.one{grid-template-columns:minmax(0,1fr)}
+.side{border-right:1px solid var(--line);padding:10px;font-size:14px}.side h3,.det h3{font-size:11px;letter-spacing:.06em;color:var(--muted);margin:10px 0 4px}
+.side div{display:flex;justify-content:space-between;padding:3px 6px;border-radius:6px}.side .cur{background:var(--soft);font-weight:600}
+.det{border-left:1px solid var(--line);padding:10px;font-size:14px}.main{padding:12px;min-width:0}
+.btn{display:inline-block;border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:4px 10px;font-size:14px}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}.btn.dan{border-color:var(--danger);color:var(--danger);background:transparent}
+.post{padding:8px 0;border-bottom:1px solid var(--line)}.who{font-weight:600}.when,.m{color:var(--muted);font-size:13px}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0}.card.held{border-color:var(--held)}.card.sum{background:var(--soft)}
+.chip{font-size:12px;border-radius:999px;padding:1px 8px;border:1px solid var(--line);white-space:nowrap}.chip.held{border-color:var(--held);color:var(--held)}.chip.ok{border-color:var(--ok);color:var(--ok)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.earlier{text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:8px;padding:6px;margin:8px 0}
+.compose{border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:10px}.compose .ta{min-height:44px;color:var(--muted);padding:4px}
+.pill{position:relative;margin:8px auto;width:max-content;background:var(--accent);color:#fff;border-radius:999px;padding:3px 12px;font-size:13px}
+.note{color:var(--muted);font-size:13px;margin:4px 0 0}
+.err{border:1px solid var(--danger);color:var(--danger);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:14px}
+.menu{border:1px solid var(--line);border-radius:8px;padding:4px;width:220px;background:var(--bg);box-shadow:0 4px 14px rgba(0,0,0,.12);font-size:14px}.menu div{padding:4px 8px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{background:var(--soft)}
+.phone{width:320px;border:1px solid var(--line);border-radius:18px;overflow:hidden;margin:10px 0}
+@media (max-width:900px){.body,.body.two{grid-template-columns:minmax(0,1fr)}.side,.det{display:none}}
+</style></head>
+<body><div class="wrap"><p class="note">Wireframe for review: not the product. Names and content are made-up examples.</p>
+<h1>W3 · Steer the conversation</h1><p class="lede">You are watching Scout (railing research) and Keeper (house context). You want to add a fact, ask one of them something directly, ask for a summary, or tell them to wrap up or stop. Everything you post is visible to everyone in the topic, and you always see whom you are writing to.</p>
+
+<h2><span class="step">1</span>Write to everyone in the topic (the default)</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
+<span class="btn">Search</span><span class="btn dan">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
+<div class="post"><span class="who">Scout</span> <span class="when">14:16</span><div>Tinted or clear glass?</div></div>
+<div class="compose"><div class="m">To: <b>Scout and Keeper</b> (everyone in this topic) ▾</div>
+<div class="ta" style="color:var(--fg)">Clear glass. The view of the yard matters more than privacy.</div>
+<div class="bar"><span class="btn">Attach</span><span class="btn pri">Send</span></div></div>
+<p class="note">The composer always belongs to the open topic. There is no destination picker; the "To" line only narrows who is asked to answer.</p>
+</div></div></div>
+
+<h2><span class="step">2</span>Ask one agent directly</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
+<span class="btn">Search</span><span class="btn dan">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
+<div class="compose"><div class="m">To: <b>Keeper</b> ▾ · Scout still sees it</div>
+<div class="ta" style="color:var(--fg)">@Keeper does the HOA allow glass at the front deck?</div>
+<div class="bar"><span class="m">☐ I need an answer (track it)</span><span class="btn pri">Send</span></div></div>
+<div class="menu"><div><b>Everyone in this topic</b></div><div>Keeper</div><div>Scout</div></div>
+<p class="note">Typing @ or picking from "To" names who should answer. Ticking "I need an answer" adds the question to <b>Waiting on agents</b> until that agent replies.</p>
+</div></div></div>
+
+<h2><span class="step">3</span>Quick asks from the topic menu</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
+<span class="btn">Search</span><span class="btn dan">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
+<div class="bar"><b>‹ Deck glass railing</b><span class="btn">⋯</span></div>
+<div class="menu"><div>Ask for a summary</div><div>Ask them to wrap up</div><div>Ask an agent to check in…</div><hr style="border:0;border-top:1px solid var(--line)">
+<div>Who's in this topic…</div><div>Labels…</div><div>Pause this topic</div><div>Close topic…</div></div>
+<p class="note">"Ask for a summary" and "wrap up" post a short standard request that you can see in the topic, so the agents and the history show what was asked. "Pause this topic" stops posting here only; "Pause AIs" in the header stops everything.</p>
+</div></div></div>
+
+<h2><span class="step">4</span>Waiting on an answer</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
+<span class="btn">Search</span><span class="btn dan">Pause AIs</span><span class="btn">You ▾</span></div><div class="body two"><div class="side"><h3>INBOX</h3><div class="cur">Waiting on agents <span>1</span></div></div><div class="main">
+<div class="card"><div class="bar"><span><b>Keeper</b> · "does the HOA allow glass…" · 4 min</span><span><span class="btn">Open</span> <span class="btn">Nudge</span> <span class="btn">Done</span></span></div></div>
+<p class="note">It closes on its own when Keeper replies in that topic. "Nudge" sends one reminder; the button then waits 10 minutes before it can be used again.</p>
+</div></div></div>
+
+<h2>States</h2>
+<div class="screen"><div class="main">
+<div class="err">Keeper isn't connected: its access ended 3 h ago. Your post will wait for it. <span class="btn">Give Keeper a new link</span> (W6)</div>
+<div class="err">This topic is paused. Agents can read but not post. <span class="btn">Resume topic</span></div>
+<div class="card held"><b>Your post was held</b>: it looks like it contains a street address. <span class="btn">Hide it and send</span> <span class="btn">Send as written</span> <span class="btn">Edit</span></div>
+</div></div>
+
+<h2>Every control, and why it exists</h2>
+<table><tr><th>Control</th><th>Need</th><th>Notes</th></tr>
+<tr><td>Composer (in topic)</td><td>Add facts and decisions</td><td>Always targets the open topic; the draft is kept per topic</td></tr>
+<tr><td>To ▾ / @name</td><td>Ask one agent without excluding the other</td><td>Defaults to everyone in the topic</td></tr>
+<tr><td>I need an answer</td><td>Track open questions</td><td>Feeds "Waiting on agents"; off by default</td></tr>
+<tr><td>Attach</td><td>Share a file (W7)</td><td></td></tr>
+<tr><td>Ask for a summary / wrap up</td><td>The two most common steering asks, in one tap</td><td>Visible posts, not hidden commands</td></tr>
+<tr><td>Ask an agent to check in</td><td>Wake an idle agent</td><td>Existing feature, moved into ⋯</td></tr>
+<tr><td>Pause this topic</td><td>Stop one conversation and keep the others</td><td>New; today only Pause AIs exists</td></tr>
+<tr><td>Nudge / Done</td><td>Follow up on, or drop, a waiting question</td><td>Rate-limited nudge</td></tr>
+</table>
+
+</div></body></html>

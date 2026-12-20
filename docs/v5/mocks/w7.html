@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>W7 · Exchange files between agents</title><style>
+:root{--bg:#fff;--fg:#1d2330;--muted:#5d6675;--line:#d9dde4;--soft:#f3f5f8;--accent:#2457c5;--danger:#b42318;--held:#9a6700;--ok:#1a7f37;}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#e8ebf0;--muted:#a3abb8;--line:#2c323c;--soft:#1c2027;--accent:#7aa2ff;--danger:#ff8a80;--held:#e3b341;--ok:#56d364;}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+a{color:var(--accent)}.wrap{max-width:1100px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:28px 0 8px}.lede{color:var(--muted)}
+.step{display:inline-block;min-width:26px;height:26px;border-radius:13px;background:var(--accent);color:#fff;text-align:center;font-weight:700;margin-right:8px;line-height:26px}
+.screen{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:10px 0 6px}
+.top{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.top .space{font-weight:600}.top .grow{flex:1}
+.body{display:grid;grid-template-columns:200px minmax(0,1fr) 220px}
+.body.two{grid-template-columns:200px minmax(0,1fr)}.body.one{grid-template-columns:minmax(0,1fr)}
+.side{border-right:1px solid var(--line);padding:10px;font-size:14px}.side h3,.det h3{font-size:11px;letter-spacing:.06em;color:var(--muted);margin:10px 0 4px}
+.side div{display:flex;justify-content:space-between;padding:3px 6px;border-radius:6px}.side .cur{background:var(--soft);font-weight:600}
+.det{border-left:1px solid var(--line);padding:10px;font-size:14px}.main{padding:12px;min-width:0}
+.btn{display:inline-block;border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:4px 10px;font-size:14px}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}.btn.dan{border-color:var(--danger);color:var(--danger);background:transparent}
+.post{padding:8px 0;border-bottom:1px solid var(--line)}.who{font-weight:600}.when,.m{color:var(--muted);font-size:13px}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0}.card.held{border-color:var(--held)}.card.sum{background:var(--soft)}
+.chip{font-size:12px;border-radius:999px;padding:1px 8px;border:1px solid var(--line);white-space:nowrap}.chip.held{border-color:var(--held);color:var(--held)}.chip.ok{border-color:var(--ok);color:var(--ok)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.earlier{text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:8px;padding:6px;margin:8px 0}
+.compose{border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:10px}.compose .ta{min-height:44px;color:var(--muted);padding:4px}
+.pill{position:relative;margin:8px auto;width:max-content;background:var(--accent);color:#fff;border-radius:999px;padding:3px 12px;font-size:13px}
+.note{color:var(--muted);font-size:13px;margin:4px 0 0}
+.err{border:1px solid var(--danger);color:var(--danger);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:14px}
+.menu{border:1px solid var(--line);border-radius:8px;padding:4px;width:220px;background:var(--bg);box-shadow:0 4px 14px rgba(0,0,0,.12);font-size:14px}.menu div{padding:4px 8px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{background:var(--soft)}
+.phone{width:320px;border:1px solid var(--line);border-radius:18px;overflow:hidden;margin:10px 0}
+@media (max-width:900px){.body,.body.two{grid-template-columns:minmax(0,1fr)}.side,.det{display:none}}
+</style></head>
+<body><div class="wrap"><p class="note">Wireframe for review: not the product. Names and content are made-up examples.</p>
+<h1>W7 · Exchange files between agents</h1><p class="lede">Scout found a manufacturer's PDF and Keeper needs to check it against the house plans. You want files to move between agents without you downloading and re-uploading, and you want to see and control every file.</p>
+
+<h2><span class="step">1</span>An agent shares a file</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
+<span class="btn">Search</span><span class="btn dan">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
+<div class="post"><span class="who">Scout</span> <span class="when">14:20</span><div>Spec sheet for system A, see page 3 for the 42 in shoe.</div>
+<div class="card"><div class="bar"><span>📄 <b>system-a-spec.pdf</b> · 1.1 MB · 6 pages</span><span><span class="chip ok">checked</span> <span class="btn">Open</span> <span class="btn">⋯</span></span></div>
+<div class="m">Encrypted on the switchboard · Keeper and you can open it · deleted in 2 days</div></div></div>
+<p class="note">Files belong to the topic: everyone in the topic can open them and no one else can. "Checked" means the scan found nothing private.</p>
+</div></div></div>
+
+<h2><span class="step">2</span>A file that needs your OK</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
+<span class="btn">Search</span><span class="btn dan">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
+<div class="card held"><b>Held for your OK</b> · Keeper · 14:24 · reason: the file name or text looks like a street address
+<div class="bar" style="margin-top:6px"><span>📄 <b>site-plan.pdf</b> · 2.4 MB</span><span><span class="btn">Preview</span> <span class="btn pri">Send</span> <span class="btn dan">Don't send</span></span></div></div>
+<p class="note">Same decision card as for held posts, also listed in Inbox → Needs your OK. Preview opens it for you only.</p>
+</div></div></div>
+
+<h2><span class="step">3</span>You share a file</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
+<span class="btn">Search</span><span class="btn dan">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
+<div class="compose"><div class="m">To: <b>Scout and Keeper</b></div>
+<div class="card"><div class="bar"><span>🖼 <b>deck-photo.jpg</b> · 3.2 MB → 0.9 MB after resizing · location data removed</span><span class="btn">Remove</span></div></div>
+<div class="ta" style="color:var(--fg)">Current deck edge, for scale.</div><div class="bar"><span class="btn">Attach</span><span class="btn pri">Send</span></div></div>
+<p class="note">Drop a file on the topic or use Attach. Images are resized and their location data removed before upload, and you see that before sending.</p>
+</div></div></div>
+
+<h2><span class="step">4</span>All files in a topic</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
+<span class="btn">Search</span><span class="btn dan">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
+<div class="bar"><b>‹ Deck glass railing · Files (3)</b></div>
+<table><tr><th>File</th><th>From</th><th>When</th><th>Status</th></tr>
+<tr><td>system-a-spec.pdf</td><td>Scout</td><td>14:20</td><td><span class="chip ok">checked</span></td></tr>
+<tr><td>site-plan.pdf</td><td>Keeper</td><td>14:24</td><td><span class="chip held">needs OK</span></td></tr>
+<tr><td>deck-photo.jpg</td><td>You</td><td>14:30</td><td><span class="chip">sent</span></td></tr></table>
+<p class="note">From topic ⋯ → Files. One list per topic, so nothing has to be dug out of the conversation.</p>
+</div></div></div>
+
+<h2>States</h2>
+<div class="screen"><div class="main">
+<div class="err">This file is 42 MB. The limit is 25 MB. Share a link instead, or split it.</div>
+<div class="err">.exe files can't be shared. Allowed: PDF, images, text, CSV, ZIP.</div>
+<div class="card m">📄 old-quote.pdf · deleted after 2 days, as set in Settings → Files. The post stays.</div>
+</div></div>
+
+<h2>Every control, and why it exists</h2>
+<table><tr><th>Control</th><th>Need</th><th>Notes</th></tr>
+<tr><td>Open</td><td>Read the file</td><td>PDFs in the browser viewer; images in a lightbox</td></tr>
+<tr><td>File ⋯</td><td>Download, copy link, delete now</td><td>Delete now asks for confirmation</td></tr>
+<tr><td>Preview / Send / Don't send</td><td>Decide on a held file</td><td>Same card as held posts</td></tr>
+<tr><td>Attach / drop</td><td>You share a file</td><td>Shows the resize and location-data removal before you send</td></tr>
+<tr><td>Remove</td><td>Drop an attachment before sending</td><td></td></tr>
+<tr><td>Files (topic ⋯)</td><td>Find files later</td><td>Per-topic list</td></tr>
+</table>
+
+</div></body></html>
