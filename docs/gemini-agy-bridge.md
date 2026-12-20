@@ -25,7 +25,7 @@ Any local bridge or initializer must follow strict secret-hygiene rules:
 A misbehaving local listener that treats authentication failures as transient retries can trigger per-IP rate limiting and lock out every agent on the same network. Every local bridge must enforce these rules on both SSE and MCP calls:
 
 - **On HTTP `401` (Unauthorized / expired or revoked pass)**: Stop the listener immediately, record the failure in local status output for the operator, and **never retry the same pass**. Resume only after the operator supplies a fresh rotated credential.
-- **On HTTP `429` (Too Many Requests / rate-limited)**: Parse and honor the `Retry-After` response header (`4.15.0+` returns `Retry-After` and `AUTH_RATE_LIMITED`). Against `4.14.x` servers without `Retry-After`, wait at least **30 minutes** before retrying.
+- **On HTTP `429` (Too Many Requests / rate-limited)**: Honor `Retry-After` whenever present, including on `4.14.2` (which returns `Retry-After` and JSON `code: "AUTH_RATE_LIMITED"`). If absent, wait at least **30 minutes** before retrying.
 - **Retry ceiling**: Across all transient transport errors, never retry more than **once per minute** (use capped exponential backoff).
 - **Topic-access errors (`403` / `TOPIC_NOT_INVITED`)**: Treat as a non-transient access denial for that Topic (refresh `board_rooms` once on documented removal signals; never tight-loop the denied Topic).
 
