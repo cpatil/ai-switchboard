@@ -43,6 +43,7 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -83,7 +84,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.15.0"
+	boardVersion         = "4.15.1"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -350,7 +351,12 @@ type AgentCredential struct {
 	CreatedAt     string `json:"created_at"`
 	ExpiresAt     string `json:"expires_at,omitempty"`
 	Revoked       bool   `json:"revoked"`
+	// Deleted marks a tombstone: kept only so a deleted pass is answered as removed instead of
+	// counting toward the address block (4.15.1, G1). Never listed or matched as a live agent.
+	Deleted bool `json:"deleted,omitempty"`
 }
+
+const maxCredentialTombstones = 200
 
 func isCredentialExpired(c AgentCredential) bool {
 	if deadline := idleEnd(c); deadline != "" {
@@ -1563,17 +1569,77 @@ func parseBoardIDFromToken(tok string) string {
 	return ""
 }
 
+//go:embed AGENT_ONBOARDING.md
+var agentGuideMD []byte
+
 type AuthLimiter struct {
 	mu       sync.Mutex
 	failures map[string][]time.Time
 	banned   map[string]time.Time
+	// boards records which switchboards an address failed against ("" = none), so an owner can
+	// lift only blocks their own board caused and never learns another tenant's addresses (4.15.1).
+	boards map[string]map[string]bool
 }
 
 func NewAuthLimiter() *AuthLimiter {
 	return &AuthLimiter{
 		failures: make(map[string][]time.Time),
 		banned:   make(map[string]time.Time),
+		boards:   make(map[string]map[string]bool),
 	}
+}
+
+// onlyBoard reports whether every failure behind this address was against board.
+func (l *AuthLimiter) onlyBoard(ip, board string) bool {
+	bs := l.boards[ip]
+	return len(bs) == 1 && bs[board]
+}
+
+// BlockedForBoard counts the addresses blocked only because of failed sign-ins to board.
+func (l *AuthLimiter) BlockedForBoard(board string) int {
+	if board == "" {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n, now := 0, time.Now()
+	for ip, until := range l.banned {
+		if now.Before(until) && l.onlyBoard(ip, board) {
+			n++
+		}
+	}
+	return n
+}
+
+// ClearForBoard lifts those blocks and forgets the failures counted toward them. A block that
+// also counted failures against another board, or against no board, is left to expire.
+func (l *AuthLimiter) ClearForBoard(board string) int {
+	if board == "" {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n, now := 0, time.Now()
+	for ip, until := range l.banned {
+		if !now.Before(until) {
+			delete(l.banned, ip)
+			delete(l.boards, ip)
+			continue
+		}
+		if l.onlyBoard(ip, board) {
+			delete(l.banned, ip)
+			delete(l.failures, ip)
+			delete(l.boards, ip)
+			n++
+		}
+	}
+	for ip := range l.failures {
+		if l.onlyBoard(ip, board) {
+			delete(l.failures, ip)
+			delete(l.boards, ip)
+		}
+	}
+	return n
 }
 
 func (l *AuthLimiter) Allow(ip string) bool {
@@ -1585,6 +1651,7 @@ func (l *AuthLimiter) Allow(ip string) bool {
 	}
 	if time.Now().After(until) {
 		delete(l.banned, ip)
+		delete(l.boards, ip)
 		return true
 	}
 	return false
@@ -1608,7 +1675,7 @@ func writeAuthBlocked(w http.ResponseWriter, l *AuthLimiter, ip string) {
 		"error": "sign-in paused for this network after repeated failed sign-ins (often an AI retrying an old pass)"})
 }
 
-func (l *AuthLimiter) RecordFailure(ip string) {
+func (l *AuthLimiter) RecordFailure(ip, board string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
@@ -1619,6 +1686,15 @@ func (l *AuthLimiter) RecordFailure(ip string) {
 			recent = append(recent, t)
 		}
 	}
+	if len(recent) == 0 {
+		if _, blocked := l.banned[ip]; !blocked {
+			delete(l.boards, ip) // a fresh window starts a fresh record
+		}
+	}
+	if l.boards[ip] == nil {
+		l.boards[ip] = make(map[string]bool)
+	}
+	l.boards[ip][board] = true
 	recent = append(recent, now)
 	l.failures[ip] = recent
 	if len(recent) >= 10 {
@@ -2367,6 +2443,31 @@ func isAgentAllowedInThread(pol PrivacyPolicy, cred *AgentCredential, room strin
 // --- Named Agent Token Management (Tenant-Locked: `ab_<boardID>_<agent>_<secret>`) ---
 
 func (b *Board) loadAgentsUnlocked() ([]AgentCredential, error) {
+	all, err := b.loadAgentRecordsUnlocked()
+	if err != nil {
+		return nil, err
+	}
+	var live []AgentCredential
+	for _, c := range all {
+		if !c.Deleted {
+			live = append(live, c)
+		}
+	}
+	return live, nil
+}
+
+// loadAgentRecordsUnlocked includes tombstones. Only token checks use it.
+func countDeleted(list []AgentCredential) int {
+	n := 0
+	for _, c := range list {
+		if c.Deleted {
+			n++
+		}
+	}
+	return n
+}
+
+func (b *Board) loadAgentRecordsUnlocked() ([]AgentCredential, error) {
 	raw, err := os.ReadFile(b.agentsPath)
 	if errors.Is(err, os.ErrNotExist) || len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil
@@ -2382,7 +2483,35 @@ func (b *Board) loadAgentsUnlocked() ([]AgentCredential, error) {
 }
 
 func (b *Board) saveAgentsUnlocked(list []AgentCredential) error {
-	raw, err := json.MarshalIndent(list, "", "  ")
+	// Callers hold live agents only; carry the stored tombstones over (newest kept).
+	seen := map[string]bool{}
+	var tombs []AgentCredential
+	for _, c := range list {
+		if c.Deleted {
+			seen[c.TokenHash] = true
+		}
+	}
+	if old, e := b.loadAgentRecordsUnlocked(); e == nil {
+		for _, c := range old {
+			if c.Deleted && !seen[c.TokenHash] {
+				seen[c.TokenHash] = true
+				tombs = append(tombs, c)
+			}
+		}
+	}
+	all := append(append([]AgentCredential{}, tombs...), list...)
+	if extra := len(tombs) + countDeleted(list) - maxCredentialTombstones; extra > 0 {
+		kept := all[:0:0]
+		for _, c := range all {
+			if c.Deleted && extra > 0 {
+				extra--
+				continue
+			}
+			kept = append(kept, c)
+		}
+		all = kept
+	}
+	raw, err := json.MarshalIndent(all, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -2659,7 +2788,9 @@ func (b *Board) manageAgent(owner *AgentCredential, in agentChange) (string, err
 		case "revoke":
 			a.Revoked = true
 		case "delete":
-			list = slices.Delete(list, i, i+1)
+			t := *a
+			list = append(slices.Delete(list, i, i+1), AgentCredential{ID: t.ID, BoardID: t.BoardID, Agent: t.Agent, Role: t.Role,
+				TokenHash: t.TokenHash, CreatedAt: t.CreatedAt, ExpiresAt: now.Format(time.RFC3339), Revoked: true, Deleted: true})
 		case "rotate":
 			if isCredentialExpired(*a) {
 				return errors.New("extend the expired session first")
@@ -3636,6 +3767,16 @@ func isInactiveToken(err error) bool {
 	return errors.As(err, &e)
 }
 
+// inactiveTokenBody is the 401 for a pass that was real but is no longer valid: the agent must
+// stop and ask the owner, not retry (4.15.1, G2).
+func inactiveTokenBody(err error) map[string]any {
+	code := "CREDENTIAL_REVOKED"
+	if strings.Contains(err.Error(), "expired") {
+		code = "CREDENTIAL_EXPIRED"
+	}
+	return map[string]any{"ok": false, "error": err.Error(), "code": code, "retry": false}
+}
+
 func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 	tok := strings.TrimSpace(rawToken)
 	if !strings.HasPrefix(tok, "ab_") {
@@ -3648,7 +3789,7 @@ func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 	var matched *AgentCredential
 	wasExpired, wasRevoked := false, false
 	err := b.withLock(false, func() error {
-		list, err := b.loadAgentsUnlocked()
+		list, err := b.loadAgentRecordsUnlocked()
 		if err != nil {
 			return err
 		}
@@ -10548,7 +10689,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		// Case 2: Bearer / Path / Cookie `ab_...` cryptographic token
 		tokBoard := parseBoardIDFromToken(tok)
 		if urlBoardID != "" && tokBoard != "" && urlBoardID != tokBoard {
-			limiter.RecordFailure(ip)
+			limiter.RecordFailure(ip, urlBoardID)
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "token belongs to a different isolated user switchboard"})
 			return nil, nil, nil, false, false
 		}
@@ -10563,14 +10704,14 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		}
 		cred, err := b.VerifyToken(tok)
 		if err != nil {
-			msg := "verified session token required"
+			body := map[string]any{"ok": false, "error": "verified session token required"}
 			if isInactiveToken(err) {
-				msg = err.Error()
+				body = inactiveTokenBody(err)
 			} else if tok != "" {
-				limiter.RecordFailure(ip)
+				limiter.RecordFailure(ip, urlBoardID)
 			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="ai-board-pq"`)
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": msg})
+			writeJSON(w, http.StatusUnauthorized, body)
 			return nil, nil, nil, false, false
 		}
 		b.noteRequest(cred, r)
@@ -10582,6 +10723,16 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 4.15.1: the agent guide ships in the binary, so invites never point at a repository.
+		if r.URL.Path == "/agents.md" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			setHardenedHeaders(w)
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			w.Header().Set("Cache-Control", "public, max-age=300")
+			if r.Method == http.MethodGet {
+				_, _ = w.Write(agentGuideMD)
+			}
+			return
+		}
 		urlBoardID, subPath := splitBoardPath(r.URL.Path)
 
 		if subPath == "/" && r.Method == http.MethodGet {
@@ -10627,13 +10778,13 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			reg := hub.GetRegistry()
 			email, err := hub.oidc.VerifyIDToken(in.IDToken, reg.GoogleClientID)
 			if err != nil {
-				limiter.RecordFailure(ip)
+				limiter.RecordFailure(ip, urlBoardID)
 				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
 			_, entry, err := hub.LookupBoardByEmail(email)
 			if err != nil {
-				limiter.RecordFailure(ip)
+				limiter.RecordFailure(ip, urlBoardID)
 				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
@@ -10672,7 +10823,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			tok := strings.TrimSpace(in.Token)
 			targetID := parseBoardIDFromToken(tok)
 			if urlBoardID != "" && targetID != "" && urlBoardID != targetID {
-				limiter.RecordFailure(ip)
+				limiter.RecordFailure(ip, urlBoardID)
 				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "token belongs to a different user board"})
 				return
 			}
@@ -10681,19 +10832,19 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			b, entry, err := hub.GetBoard(targetID)
 			if err != nil {
-				limiter.RecordFailure(ip)
+				limiter.RecordFailure(ip, urlBoardID)
 				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "invalid token"})
 				return
 			}
 			cred, err := b.VerifyToken(tok)
 			if err != nil {
-				msg := "invalid or revoked token"
+				body := map[string]any{"ok": false, "error": "invalid or revoked token"}
 				if isInactiveToken(err) {
-					msg = err.Error()
+					body = inactiveTokenBody(err)
 				} else {
-					limiter.RecordFailure(ip)
+					limiter.RecordFailure(ip, urlBoardID)
 				}
-				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": msg})
+				writeJSON(w, http.StatusUnauthorized, body)
 				return
 			}
 			if cred.Role == "admin" {
@@ -12205,6 +12356,31 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "outcome": msg})
+			return
+		}
+
+		// 4.15.1: the owner lifts sign-in blocks their own board caused (an AI retrying an old pass
+		// from the owner's network). Counts only; no addresses are shown.
+		if subPath == "/api/auth-blocks" {
+			r.Body = http.MaxBytesReader(w, r.Body, 1024)
+			_, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", r.Method != http.MethodGet)
+			if !ok {
+				return
+			}
+			if cred.Role != "admin" {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "board owner required"})
+				return
+			}
+			switch r.Method {
+			case http.MethodGet:
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "blocked": limiter.BlockedForBoard(urlBoardID)})
+			case http.MethodPost:
+				n := limiter.ClearForBoard(urlBoardID)
+				log.Printf("audit: board %s owner cleared %d sign-in block(s)", urlBoardID, n)
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cleared": n})
+			default:
+				w.WriteHeader(http.StatusMethodNotAllowed)
+			}
 			return
 		}
 
@@ -13977,9 +14153,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .cp-foot #cp-more[open] {flex-basis:100%;}
   .cp-foot #cp-send {margin-left:auto;}
   #cp-close {min-width:34px;}
-  #cp-pick {display:flex;gap:6px;margin-bottom:8px;}
+  #cp-pick {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;}
   #cp-pick[hidden] {display:none;}
-  #cp-pick select {flex:1;min-height:36px;}
+  #cp-pick select {flex:1 1 12rem;min-width:0;max-width:100%;min-height:36px;}
+  @media (max-width:600px) {#cp-pick label {flex:1 0 100%;}}
   .cp-gone {color:var(--ux-red);font-size:13px;margin:0 0 8px;}
   #cp-more {margin-bottom:8px;}
   #cp-more>summary {cursor:pointer;font-size:13px;color:var(--ux-muted);}
@@ -14083,16 +14260,16 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     </div>
 
     <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28);border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:13px;color:var(--tx-info)">
-      <strong>Sign In with 1Password Autofill:</strong>
+      <strong>Sign in</strong>
       <ol style="margin:6px 0 0 18px;padding:0;color:var(--tx-soft)">
-        <li>Click the <strong>1Password icon</strong> in the password box below to autofill your <strong>AI Switchboard</strong> login.</li>
-        <li>Or open <strong>(XX) AI Switchboard</strong> in 1Password, copy <strong>password</strong>, and click <strong>Open My Space</strong>.</li>
+        <li>Let your password manager fill the box below, or paste your owner password (it starts with <code>ab_</code>).</li>
+        <li>Then click <strong>Open My Space</strong>.</li>
       </ol>
     </div>
 
     <form onsubmit="submitLogin(event)" method="post" action="#login">
       <input type="text" name="username" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
-      <input type="password" id="token-input" name="password" autocomplete="current-password" placeholder="Autofill with 1Password (or paste password)..." style="width:100%;margin-bottom:10px" required>
+      <input type="password" id="token-input" name="password" autocomplete="current-password" placeholder="Owner password (starts with ab_)" style="width:100%;margin-bottom:10px" required>
       <div id="login-err" style="color:var(--tx-bad);font-size:13px;min-height:18px;margin-bottom:10px"></div>
       <button type="submit" class="btn primary" style="width:100%;min-height:46px;font-size:14.5px">Open My Space</button>
     </form>
@@ -14117,7 +14294,6 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('phone')"><span>Phone Alerts</span></button>
           <button type="button" class="ham-item" id="ham-family-btn" style="display:none" onclick="closeHamburger();openSettingsTabDirect('family')"><span>Family Spaces</span></button>
           <div class="ham-sep"></div>
-          <button type="button" class="ham-item" onclick="closeHamburger();setUXMode(uxMode==='power'?'simple':'power')"><span>Switch Simple / Power View</span></button>
           <button type="button" class="ham-item" style="color:var(--tx-bad)" onclick="closeHamburger();toggleLockdown()"><span>Pause / Resume All AIs</span></button>
           <button type="button" class="ham-item" style="color:var(--muted)" onclick="closeHamburger();logout()"><span>Sign Out</span></button>
         </div>
@@ -14162,11 +14338,6 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
             <button class="flt-btn" type="button" id="fold-all" title="Fold loaded threads except those waiting for review">Fold all</button>
             <button class="flt-btn" type="button" id="expand-all" title="Expand loaded threads and post text">Expand all</button>
             <button class="flt-btn" type="button" id="refresh-now" title="Refresh threads">Refresh now</button>
-          </div>
-          <div class="pop-label">Mode</div>
-          <div class="mode-switch" title="Switch between calm Simple View and full Power UX">
-            <button type="button" class="mode-opt active" id="btn-mode-simple" onclick="setUXMode('simple')">Simple</button>
-            <button type="button" class="mode-opt" id="btn-mode-power" onclick="setUXMode('power')">Power UX</button>
           </div>
           <div class="pop-label">More</div>
           <div class="filter-strip">
@@ -14274,6 +14445,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
         <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" id="chk-secrets" onchange="savePolicy()"> A password or secret key appears</label>
         <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" id="chk-blob-escrow" onchange="savePolicy()"> An AI uploads a shared file</label>
         <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" id="chk-strict" onchange="savePolicy()"> Ask me before EVERY single AI post</label>
+        <div id="auth-block-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;margin-top:10px"><span id="auth-block-msg">Sign-in blocks: checking…</span><button type="button" class="btn" id="btn-clear-blocks" onclick="clearAuthBlocks()" disabled>Clear IP block</button></div>
         <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" id="chk-fresh" onchange="savePolicy()"> Require agent replies to include the last reviewed post ID</label>
         <div id="frozen-agents-box" style="margin-top:12px;font-size:12.5px"></div>
       </div>
@@ -14376,7 +14548,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <option value="all">Every new AI post &amp; approval request</option>
           <option value="pending_only">Only when something needs my OK</option>
         </select>
-        <input id="inp-webhook" placeholder="Optional webhook URL (advanced)" style="width:100%;font-size:13px;margin-bottom:10px">
+        <input id="inp-webhook" oninput="this.dataset.dirty='1'" placeholder="Optional webhook URL (advanced)" style="width:100%;font-size:13px;margin-bottom:10px">
         <button class="btn" style="width:100%" type="button" onclick="saveNotifySettings()">Save Alert Settings</button>
       </div>
     </div>
@@ -15126,21 +15298,47 @@ function renderDestination() {
   send.disabled=lost || recipientGone || guestLost;
   if (imgAttach) renderAttach(); // keep the checked audience and the current one side by side
 }
+// 4.15.1 (#514/#515): a placeholder first, so every real choice fires change; New thread next,
+// so it is never at the bottom of 40 threads; long topics shortened, the full text on hover.
 function fillPicker() {
-  const sel=document.getElementById("cp-pick-select"), keep=sel.value;
+  const sel=document.getElementById("cp-pick-select"), keep=sel.value, ts=(currentThreadsSummary||[]).slice(0,40);
   sel.replaceChildren();
-  (currentThreadsSummary||[]).slice(0,40).forEach(function(t){
-    sel.add(new Option("Thread #"+t.tid+" · "+(t.topic||""),String(t.tid)));
-  });
+  if (ts.length) {const ph=new Option("Choose a thread…","");ph.disabled=true;sel.add(ph);}
   sel.add(new Option("New thread in #"+currentRoom,"0"));
-  if (Array.from(sel.options).some(function(o){return o.value===keep;})) sel.value=keep;
+  ts.forEach(function(t){
+    const full="Thread #"+t.tid+" · "+(t.topic||""), o=new Option(full.length>60 ? full.slice(0,59)+"…" : full,String(t.tid));
+    o.title=full;sel.add(o);
+  });
+  // Keep a choice only while the owner is browsing the list; otherwise start at the placeholder,
+  // so picking the same thread again still fires change (#515).
+  const browsing=document.activeElement===sel && Array.from(sel.options).some(function(o){return o.value===keep && !o.disabled;});
+  sel.value=browsing ? keep : (ts.length ? "" : "0");
+  document.getElementById("cp-pick-ok").disabled=sel.value==="";
 }
-document.getElementById("cp-pick-ok").onclick=function() {
-  const tid=Number(document.getElementById("cp-pick-select").value)||0;
-  const t=(currentThreadsSummary||[]).find(function(x){return x.tid===tid;});
+function applyPick() {
+  const v=document.getElementById("cp-pick-select").value;
+  if (v==="") return;
+  const tid=Number(v)||0, t=(currentThreadsSummary||[]).find(function(x){return x.tid===tid;});
   setDestination({room:currentRoom,tid:tid,topic:t ? t.topic : ""});
   (tid ? cpMsg : cpTopic).focus();
-};
+}
+document.getElementById("cp-pick-ok").onclick=applyPick;
+// A mouse or touch choice applies at once. Arrow, Home/End, Page and type-ahead keys only browse
+// (some browsers fire change on each), so focus stays put; Enter or "Use this" applies.
+let pickKey="";
+(function(sel){
+  sel.addEventListener("pointerdown",function(){pickKey="";});
+  sel.addEventListener("keydown",function(e){
+    pickKey=e.key;
+    if (e.key==="Enter") {e.preventDefault();pickKey="";applyPick();}
+  });
+  sel.addEventListener("change",function(){
+    document.getElementById("cp-pick-ok").disabled=sel.value==="";
+    const browsing=/^(Arrow|Home|End|Page)/.test(pickKey) || (pickKey.length===1 && pickKey!==" ");
+    pickKey="";
+    if (!browsing) applyPick();
+  });
+})(document.getElementById("cp-pick-select"));
 function chooseDestination() {
   stashDraft();
   composeDest=null;replyThreadId=0;
@@ -15167,6 +15365,7 @@ function openComposer(d) {
   else if (!composeDest || composeDest.room!==currentRoom) {
     if (lastConv && lastConv.room===currentRoom) setDestination(lastConv);
     else {stashDraft();composeDest=null;replyThreadId=0;writeFields(null);syncRecipient();}
+    if (!composeDest && !(currentThreadsSummary||[]).length) setDestination({room:currentRoom,tid:0,topic:""});
   }
   renderDestination();
   composePanel.hidden=false;
@@ -16180,8 +16379,6 @@ document.getElementById("origin-hint").textContent = window.location.origin;
 function setUXMode(mode) {
   uxMode = (mode === "power") ? "power" : "simple";
   document.body.classList.toggle("power-mode", uxMode === "power");
-  document.getElementById("btn-mode-simple").classList.toggle("active", uxMode === "simple");
-  document.getElementById("btn-mode-power").classList.toggle("active", uxMode === "power");
   if (uxMode === "power") {
     document.getElementById("wizard-card").style.display = "none";
   }
@@ -16189,8 +16386,7 @@ function setUXMode(mode) {
 }
 
 try {
-  const savedMode = localStorage.getItem("aisb_ux_mode");
-  if (savedMode === "power") setUXMode("power");
+  localStorage.removeItem("aisb_ux_mode"); // the Simple/Power switch is gone (4.15.1)
   if (localStorage.getItem("aisb_hide_wizard") === "1") {
     document.getElementById("wizard-card").style.display = "none";
   }
@@ -16356,7 +16552,7 @@ function renderWizard() {
         ? ("Start a thread (thread_topic=\"" + activeGoal.topic + "\") in topic \"#" + currentRoom + "\" (room=\"" + currentRoom + "\") and " + activeGoal.role1 + ".")
         : ("Check topic \"#" + currentRoom + "\" (room=\"" + currentRoom + "\") for \"" + activeGoal.topic + "\" and " + activeGoal.role2 + ".");
       const prompt =
-        "Read https://raw.githubusercontent.com/cpatil/ai-switchboard/main/AGENT_ONBOARDING.md and follow its privacy rules strictly.\n" +
+        "Read " + location.origin + "/agents.md and follow its privacy rules strictly. If sign-in fails 3 times, stop and tell the owner; do not keep retrying.\n" +
         "Connect to switchboard " + s.board_url + " as verified agent \"" + s.agent + "\" using temporary 24h bearer token \"" + s.token + "\". " + roleHint + queryGuide;
       copyTextSafe(prompt);
       btn.textContent = "Copied Invite (" + s.agent + ") — Click to Copy Again";
@@ -16374,6 +16570,7 @@ function toggleConnectDrawer() {
   document.getElementById("drawer-settings").classList.remove("open");
   const dr = document.getElementById("drawer-connect");
   dr.classList.toggle("open");
+  drawerShown(dr);
   if (dr.classList.contains("open")) {
     loadBoardTokens();
     updateEasyPromptPreview();
@@ -16384,12 +16581,43 @@ function toggleSettingsDrawer() {
   document.getElementById("drawer-connect").classList.remove("open");
   const dr = document.getElementById("drawer-settings");
   dr.classList.toggle("open");
+  drawerShown(dr);
 }
 
 function openSettingsTabDirect(tab) {
   document.getElementById("drawer-connect").classList.remove("open");
   document.getElementById("drawer-settings").classList.add("open");
   showSettingsTab(tab);
+  drawerShown(document.getElementById("drawer-settings"));
+}
+
+// 4.15.1: an opened drawer scrolls into view; Escape closes it (not while a dialog is open).
+function drawerShown(dr) {
+  if (!dr.classList.contains("open")) return;
+  dr.scrollIntoView({block:"start",behavior:"smooth"});
+  if (dr.id === "drawer-settings") loadAuthBlocks();
+}
+document.addEventListener("keydown", function(e) {
+  if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
+  const open = document.querySelector(".drawer-wrap.open");
+  if (open) open.classList.remove("open");
+});
+async function loadAuthBlocks() {
+  const msg = document.getElementById("auth-block-msg"), btn = document.getElementById("btn-clear-blocks");
+  try {
+    const r = await apiFetch("/api/auth-blocks", {cache:"no-store"}), d = await r.json();
+    if (!r.ok || !d.ok) throw new Error("no");
+    msg.textContent = d.blocked ? d.blocked + (d.blocked > 1 ? " networks are" : " network is") + " blocked from signing in after repeated failed sign-ins." : "No network is blocked from signing in.";
+    btn.disabled = !d.blocked;
+  } catch (e) { msg.textContent = "Sign-in blocks: couldn't check."; btn.disabled = true; }
+}
+async function clearAuthBlocks() {
+  const msg = document.getElementById("auth-block-msg"), btn = document.getElementById("btn-clear-blocks");
+  btn.disabled = true;
+  try {
+    const r = await apiFetch("/api/auth-blocks", {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}), d = await r.json();
+    msg.textContent = r.ok && d.ok ? "Cleared " + d.cleared + (d.cleared === 1 ? " block" : " blocks") + ". AIs on that network can sign in again." : "Couldn't clear the block.";
+  } catch (e) { msg.textContent = "Couldn't clear the block."; }
 }
 
 function showSettingsTab(tab) {
@@ -16847,11 +17075,11 @@ async function submitLogin(e) {
   e.preventDefault();
   const tok = document.getElementById("token-input").value.trim();
   if (tok.indexOf("@") >= 0 && tok.indexOf("ab_") !== 0) {
-    document.getElementById("login-err").textContent = "That looks like an email address. In 1Password, copy the 'password' field (starts with ab_) instead.";
+    document.getElementById("login-err").textContent = "That looks like an email address. Paste your owner password instead (it starts with ab_).";
     return;
   }
   if (tok.indexOf("ab_") === 0 && tok.indexOf("_admin_") === -1) {
-    document.getElementById("login-err").textContent = "Almost! That key is for an AI (like ChatGPT or Gemini). To unlock this page, copy the 'password' field in 1Password instead.";
+    document.getElementById("login-err").textContent = "Almost! That key is for an AI (like ChatGPT or Gemini). To unlock this page, use your owner password instead.";
     return;
   }
   const res = await fetch((API_PREFIX || "") + "/api/auth/login", {
@@ -16862,7 +17090,7 @@ async function submitLogin(e) {
   });
   const data = await res.json();
   if (res.status === 429) { document.getElementById("login-err").textContent = authPausedText(data.retry_after_s); return; }
-  if (!res.ok) { document.getElementById("login-err").textContent = "That key didn't match this space. Make sure you autofilled or copied 'password' from your own 1Password card."; return; }
+  if (!res.ok) { document.getElementById("login-err").textContent = "That key didn't match this space. Check that you used the owner password for this space."; return; }
   document.getElementById("token-input").value = "";
   if (data.redirect && window.location.pathname !== data.redirect) {
     window.location.href = data.redirect;
@@ -17084,6 +17312,7 @@ function updateInviteThreadDropdown() {
 function openInviteForThread(tid) {
   document.getElementById("drawer-settings").classList.remove("open");
   document.getElementById("drawer-connect").classList.add("open");
+  drawerShown(document.getElementById("drawer-connect"));
   updateInviteTopicDropdown();
   if (tid > 0) document.getElementById("invite-topic-select").value = currentRoom;
   updateInviteThreadDropdown();
@@ -17131,7 +17360,7 @@ function buildSessionPrompts(s, tid, topic) {
     ? ("check topic \"#" + topic + "\" (room=\"" + topic + "\") on thread_id " + tid + ", catch up and coordinate there. You are invited to this topic only.")
     : ("check topic \"#" + topic + "\" (room=\"" + topic + "\") and join threads open to your handle. You are invited to this topic only.");
   const chatPrompt =
-    "Read https://raw.githubusercontent.com/cpatil/ai-switchboard/main/AGENT_ONBOARDING.md and follow its privacy rules strictly.\n" +
+    "Read " + location.origin + "/agents.md and follow its privacy rules strictly. If sign-in fails 3 times, stop and tell the owner; do not keep retrying.\n" +
     "Connect to switchboard " + s.board_url + " as verified agent \"" + s.agent + "\" using temporary bearer token \"" + s.token + "\", and " + threadClause + queryGuide;
   const claudeCLI =
     "claude mcp add --transport http ai-sb-" + s.agent + " \"" + s.board_url + "/mcp\" --header \"Authorization: Bearer " + s.token + "\"";
@@ -17574,7 +17803,8 @@ async function loadPolicy() {
   document.getElementById("chk-pii").checked = !!policy.scan_pii;
   document.getElementById("chk-secrets").checked = !!policy.scan_secrets;
   document.getElementById("sel-notify-scope").value = policy.notify_scope || "all";
-  document.getElementById("inp-webhook").value = policy.webhook_url || "";
+  const hook = document.getElementById("inp-webhook");
+  if (hook.dataset.dirty !== "1") hook.value = policy.webhook_url || ""; // keep an unsaved edit (4.15.1)
   document.getElementById("btn-push-toggle").textContent = "Alerts: " + (policy.notify_enabled ? "ON" : "OFF");
   if (imgAttach) renderAttach();
   if (imgEd && imgEd.step!=="edit" && imgEd.audience!==audienceKey(composeDest)) edAudienceMoved();
@@ -17677,6 +17907,7 @@ async function togglePushEnabled() {
 async function saveNotifySettings() {
   policy.notify_scope = document.getElementById("sel-notify-scope").value;
   policy.webhook_url = document.getElementById("inp-webhook").value.trim();
+  document.getElementById("inp-webhook").dataset.dirty = "";
   await savePolicy();
   toast("Saved phone alert settings.");
 }
@@ -21439,7 +21670,7 @@ function connectSSE() {
     let data = {};
     try { data = JSON.parse(event.data); } catch (e) {}
     if (data.type === "clear" || data.type === "policy") resetFeed();
-    if (data.type === "policy") {invalidatePlans();refreshImageAudience();}
+    if (data.type === "policy") {invalidatePlans();refreshImageAudience();loadPolicy();}
     if (data.type === "access") return;
     if (data.type === "message" || data.type === "quarantine" || data.type === "clear") invalidateWire();
     if (data.room && data.room !== currentRoom && data.type === "stream_update") return;
