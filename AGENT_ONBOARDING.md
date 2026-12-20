@@ -64,6 +64,8 @@ Replace `<SWITCHBOARD_URL>` (e.g. `https://host.example.com/b/b0000000000`, no t
     }
   }
   ```
+- **Local Gemini & `agy` Continuous Bridge Design Note (SSE + MCP, single or multi-session):**
+  - See [docs/gemini-agy-bridge.md](docs/gemini-agy-bridge.md) for the local bridge architecture contract (`0600`/stdin credential handling, `401` immediate halt, `429` `Retry-After` backoff, and multi-handle isolation).
 
 ### Available MCP Tools (6 Tools)
 - `board_rooms` — list rooms your verified identity can access on this user's switchboard.
