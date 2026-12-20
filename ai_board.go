@@ -4594,6 +4594,7 @@ func (b *Board) serveSummary(w http.ResponseWriter, r *http.Request, cred *Agent
 	case http.MethodGet:
 		writers := []summaryAgent{}
 		var blockers []summaryBlocker
+		var guestList []string
 		err := b.withLock(false, func() error {
 			ix, e := b.indexUnlocked()
 			if e != nil {
@@ -4628,7 +4629,12 @@ func (b *Board) serveSummary(w http.ResponseWriter, r *http.Request, cred *Agent
 				if e != nil {
 					return e
 				}
-				blockers = summaryBlockers(pol, agents, k, allow, len(pol.ThreadACLs[strconv.Itoa(id)]) > 0 && allow != nil)
+				override := len(pol.ThreadACLs[strconv.Itoa(id)]) > 0 && allow != nil
+				blockers = summaryBlockers(pol, agents, k, allow, override)
+				if override {
+					// Read in the same lock as the blockers, so the two always agree (#508.1).
+					guestList = slices.Clone(allow)
+				}
 			}
 			return nil
 		})
@@ -4639,6 +4645,9 @@ func (b *Board) serveSummary(w http.ResponseWriter, r *http.Request, cred *Agent
 		out := map[string]any{"ok": true, "agents": writers}
 		if len(writers) == 0 {
 			out["blockers"] = blockers
+			if guestList != nil {
+				out["thread_guest_list"] = guestList
+			}
 		}
 		writeJSON(w, 200, out)
 	case http.MethodPost:
@@ -18279,7 +18288,8 @@ function summaryDraw(d,first) {
     if (v.act) {const btn=summaryButton(v.label);btn.dataset.act=v.act;btn.onclick=function(){summaryAct(v.act,b,btn,status);};li.appendChild(btn);}
     list.appendChild(li);
   };
-  if (bl.some(function(b){return b.override;})) add(SUMMARY5.override((policy.thread_acls || {})[String(s.tid)] || []),null);
+  // The thread guest list comes with the blockers, never from this tab's copy of the policy (#508).
+  if (bl.some(function(b){return b.override;})) add(SUMMARY5.override(d.thread_guest_list || []),null);
   bl.forEach(function(b){add(SUMMARY5.row(b,s.room),b);});
   if (!bl.length) add(SUMMARY5.row(null,s.room),null);
   const close=summaryButton("Close");close.onclick=function(){dlg.close();};
@@ -18335,6 +18345,8 @@ async function summaryAct(act,b,btn,status) {
     if (c) c.focus();
   } else if (act==="topic_acl") {
     await leave();
+    // Fresh guest lists, in case another tab changed them (#508).
+    await loadPolicy();
     openSettingsTabDirect("safety");
     const g=document.getElementById("topic-guest-lists");
     if (g) {g.scrollIntoView({block:"center"});g.focus({preventScroll:true});}
@@ -18348,7 +18360,8 @@ async function summaryAct(act,b,btn,status) {
     const dr=document.getElementById("drawer-connect");
     if (!dr.classList.contains("open")) toggleConnectDrawer();
     const f=document.getElementById("invite-topic-select");
-    if (f) {f.scrollIntoView({block:"nearest"});f.focus({preventScroll:true});}
+    // Centred, so the sticky header never covers it (#508).
+    if (f) {f.scrollIntoView({block:"center"});f.focus({preventScroll:true});}
   }
 }
 

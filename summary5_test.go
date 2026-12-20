@@ -117,7 +117,7 @@ func TestSummary5Blockers(t *testing.T) {
 		f.narrowPost(t, tid, "for chatgpt", "chatgpt")
 		f.narrowPost(t, tid, "for gemini only", "gemini")
 		p := f.summary5(t, tid)
-		if len(p.Agents) != 0 || p.codes() != "disjoint:chatgpt|gemini" {
+		if len(p.Agents) != 0 || p.codes() != "disjoint:chatgpt|gemini" || strings.Contains(p.raw, "thread_guest_list") {
 			t.Fatalf("got %q", p.codes())
 		}
 		// A thread guest list replaces each post's audience: chatgpt may then write, and read the
@@ -150,8 +150,9 @@ func TestSummary5Blockers(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.restrictRooms(t, map[string][]string{"general": {"chatgpt", "chatgpt-2", "gemini"}})
-		if got := f.summary5(t, tid).codes(); got != "topic_excluded:claude:override" {
-			t.Fatalf("got %q", got)
+		p := f.summary5(t, tid)
+		if got := p.codes(); got != "topic_excluded:claude:override" || !strings.Contains(p.raw, `"thread_guest_list":["claude"]`) {
+			t.Fatalf("got %q: %s", got, p.raw)
 		}
 	})
 	t.Run("none left", func(t *testing.T) {
@@ -362,6 +363,9 @@ func TestSummary5PageShape(t *testing.T) {
 		"if (s.seq!==seq || !dlg.open || currentRoom!==room || authGen!==gen) return;",
 		`if (r && r.status===429 && d && d.code==="AUTH_RATE_LIMITED")`,
 		`openACLModal(s.tid,(policy.thread_acls || {})[String(s.tid)] || [],SUMMARY5.WARN);`,
+		"add(SUMMARY5.override(d.thread_guest_list || []),null);",
+		"await loadPolicy();\n    openSettingsTabDirect(\"safety\");",
+		`if (f) {f.scrollIntoView({block:"center"});f.focus({preventScroll:true});}`,
 		"if (!dr.classList.contains(\"open\")) toggleConnectDrawer();",
 		"if (!s.away) summaryReturnFocus();",
 		`const menu=box && box.querySelector(".post-menu > summary");`,
