@@ -1,0 +1,48 @@
+import sys,os
+CSS=r"""
+:root{--bg:#fff;--fg:#1d2330;--muted:#535e70;--line:#d9dde4;--soft:#f3f5f8;--accent:#2457c5;--danger:#b42318;--held:#9a6700;--ok:#167336;}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#e8ebf0;--muted:#b2bbc9;--line:#383f4b;--soft:#1e232c;--accent:#8dafff;--danger:#ff8a80;--held:#e3b341;--ok:#6edc8a;}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--fg)}
+a{color:var(--accent)}.wrap{max-width:1100px;margin:0 auto;padding:16px}
+h1{font-size:18px;margin:8px 0}h2{font-size:15px;margin:20px 0 6px}.lede{color:var(--muted)}
+.step{display:inline-block;min-width:26px;height:26px;border-radius:13px;background:var(--accent);color:#fff;text-align:center;font-weight:700;margin-right:8px;line-height:26px}
+.screen{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:10px 0 6px}
+.top{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.top .space{font-weight:600}.top .grow{flex:1}
+.body{display:grid;grid-template-columns:200px minmax(0,1fr) 220px}
+.body.two{grid-template-columns:200px minmax(0,1fr)}.body.one{grid-template-columns:minmax(0,1fr)}
+.side{border-right:1px solid var(--line);padding:10px;font-size:14px}.side h3,.det h3{font-size:11px;letter-spacing:.06em;color:var(--muted);margin:10px 0 4px}
+.side div{display:flex;justify-content:space-between;padding:3px 6px;border-radius:6px}.side .cur{background:var(--soft);font-weight:600}
+.det{border-left:1px solid var(--line);padding:10px;font-size:14px}.main{padding:12px;min-width:0}
+.btn{display:inline-block;border:1px solid var(--line);background:var(--soft);border-radius:6px;padding:4px 10px;font-size:13px;line-height:20px}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}.btn.dan{border-color:var(--danger);color:var(--danger);background:transparent}
+.post{padding:8px 0;border-bottom:1px solid var(--line)}.who{font-weight:600}.when,.m{color:var(--muted);font-size:13px}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0}.card.held{border-color:var(--held)}.card.sum{background:var(--soft)}
+.chip{font-size:12px;border-radius:999px;padding:1px 8px;border:1px solid var(--line);white-space:nowrap}.chip.held{border-color:var(--held);color:var(--held)}.chip.ok{border-color:var(--ok);color:var(--ok)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.earlier{text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:8px;padding:6px;margin:8px 0}
+.compose{border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:10px}.compose .ta{min-height:44px;color:var(--muted);padding:4px}
+.pill{position:relative;margin:8px auto;width:max-content;background:var(--accent);color:#fff;border-radius:999px;padding:3px 12px;font-size:13px}
+.note{color:var(--muted);font-size:13px;margin:4px 0 0}
+.err{border:1px solid var(--danger);color:var(--danger);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:14px}
+.menu{border:1px solid var(--line);border-radius:8px;padding:4px;width:220px;background:var(--bg);box-shadow:0 4px 14px rgba(0,0,0,.12);font-size:14px}.menu div{padding:4px 8px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{background:var(--soft)}
+.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:6px 12px;border-radius:6px;font-size:13px;display:none;z-index:9}
+.btn.off{opacity:.6;pointer-events:none}.post.ask{color:var(--muted)}.compose .ta[contenteditable]{outline:none;border-radius:6px}.compose .ta[contenteditable]:focus{box-shadow:0 0 0 2px var(--accent)}
+.phone{width:min(320px,100%);border:1px solid var(--line);border-radius:18px;overflow:hidden;margin:10px 0}
+@media (max-width:900px){.body,.body.two{grid-template-columns:minmax(0,1fr)}.side,.det{display:none}}
+"""
+LIVE=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"live.js")).read()
+def page(title, lede, body):
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title><style>{CSS}</style></head>
+<body><div class="wrap"><p class="note">Live mock for review, not the product: click, type and send. Names and content are made-up examples, and nothing is saved or sent anywhere.</p>
+<h1>{title}</h1><p class="lede">{lede}</p>
+{body}
+</div><script>{LIVE}</script></body></html>
+"""
+if __name__=="__main__":
+    src,out=sys.argv[1],sys.argv[2]
+    ns={}; exec(open(src).read(),ns)
+    open(out,"w").write(page(ns["TITLE"],ns["LEDE"],ns["BODY"])); print("wrote",out)
