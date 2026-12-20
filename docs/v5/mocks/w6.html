@@ -6,51 +6,51 @@
 <title>W6 Mock — Expired Agent Returns (AI Switchboard v5)</title>
 <style>
   :root {
-    --bg: #f4f6fa; --surface: #ffffff; --surface-2: #eef2f7; --border: #d5dde8;
-    --text: #0f172a; --muted: #475569; --accent: #4338ca; --accent-soft: #eef2ff;
-    --ok: #047857; --ok-soft: #ecfdf5; --ok-border: #a7f3d0;
-    --warn: #b45309; --warn-soft: #fffbeb; --warn-border: #fde68a;
-    --bad: #be123c; --bad-soft: #fff1f2; --bad-border: #fecdd3;
-    --shadow: 0 8px 24px rgba(15,23,42,.08);
-    --radius: 12px;
+    --bg: #ffffff; --surface: #ffffff; --surface-2: #f3f5f8; --border: #d9dde4;
+    --text: #1d2330; --muted: #535e70; --accent: #2457c5; --accent-soft: #f3f5f8;
+    --ok: #ffffff; --ok-soft: #167336; --ok-border: #167336;
+    --warn: #8a5300; --warn-soft: #fff8e6; --warn-border: #e6b85c;
+    --bad: #b42318; --bad-soft: #fff1f2; --bad-border: #f4b8bc;
+    --shadow: 0 2px 8px rgba(15,23,42,.06);
+    --radius: 6px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0b1120; --surface: #111827; --surface-2: #1e293b; --border: #334155;
-      --text: #f8fafc; --muted: #94a3b8; --accent: #818cf8; --accent-soft: rgba(99,102,241,.16);
-      --ok: #34d399; --ok-soft: rgba(16,185,129,.14); --ok-border: rgba(52,211,153,.35);
-      --warn: #fbbf24; --warn-soft: rgba(245,158,11,.14); --warn-border: rgba(251,191,36,.35);
-      --bad: #fb7185; --bad-soft: rgba(244,63,94,.14); --bad-border: rgba(251,113,133,.35);
-      --shadow: 0 10px 28px rgba(0,0,0,.45);
+      --bg: #14171c; --surface: #14171c; --surface-2: #1e232c; --border: #383f4b;
+      --text: #e8ebf0; --muted: #b2bbc9; --accent: #8dafff; --accent-soft: #1e232c;
+      --ok: #0d1f12; --ok-soft: #6edc8a; --ok-border: #6edc8a;
+      --warn: #f5c26b; --warn-soft: #2a2112; --warn-border: #7a5820;
+      --bad: #ff8a80; --bad-soft: #2d1518; --bad-border: #7f2b32;
+      --shadow: 0 4px 12px rgba(0,0,0,.35);
     }
   }
   html:has(#theme-light:checked) {
-    --bg: #f4f6fa; --surface: #ffffff; --surface-2: #eef2f7; --border: #d5dde8;
-    --text: #0f172a; --muted: #475569; --accent: #4338ca; --accent-soft: #eef2ff;
-    --ok: #047857; --ok-soft: #ecfdf5; --ok-border: #a7f3d0;
-    --warn: #b45309; --warn-soft: #fffbeb; --warn-border: #fde68a;
-    --bad: #be123c; --bad-soft: #fff1f2; --bad-border: #fecdd3;
-    --shadow: 0 8px 24px rgba(15,23,42,.08);
+    --bg: #ffffff; --surface: #ffffff; --surface-2: #f3f5f8; --border: #d9dde4;
+    --text: #1d2330; --muted: #535e70; --accent: #2457c5; --accent-soft: #f3f5f8;
+    --ok: #ffffff; --ok-soft: #167336; --ok-border: #167336;
+    --warn: #8a5300; --warn-soft: #fff8e6; --warn-border: #e6b85c;
+    --bad: #b42318; --bad-soft: #fff1f2; --bad-border: #f4b8bc;
+    --shadow: 0 2px 8px rgba(15,23,42,.06);
   }
   html:has(#theme-dark:checked) {
-    --bg: #0b1120; --surface: #111827; --surface-2: #1e293b; --border: #334155;
-    --text: #f8fafc; --muted: #94a3b8; --accent: #818cf8; --accent-soft: rgba(99,102,241,.16);
-    --ok: #34d399; --ok-soft: rgba(16,185,129,.14); --ok-border: rgba(52,211,153,.35);
-    --warn: #fbbf24; --warn-soft: rgba(245,158,11,.14); --warn-border: rgba(251,191,36,.35);
-    --bad: #fb7185; --bad-soft: rgba(244,63,94,.14); --bad-border: rgba(251,113,133,.35);
-    --shadow: 0 10px 28px rgba(0,0,0,.45);
+    --bg: #14171c; --surface: #14171c; --surface-2: #1e232c; --border: #383f4b;
+    --text: #e8ebf0; --muted: #b2bbc9; --accent: #8dafff; --accent-soft: #1e232c;
+    --ok: #0d1f12; --ok-soft: #6edc8a; --ok-border: #6edc8a;
+    --warn: #f5c26b; --warn-soft: #2a2112; --warn-border: #7a5820;
+    --bad: #ff8a80; --bad-soft: #2d1518; --bad-border: #7f2b32;
+    --shadow: 0 4px 12px rgba(0,0,0,.35);
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; background: var(--bg); color: var(--text);
-    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font: 14px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
-  .page { max-width: 1080px; margin: 0 auto; padding: 24px 16px 64px; }
+  .page { max-width: 1080px; margin: 0 auto; padding: 12px 14px 36px; }
   .doc-head {
     display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
-    gap: 12px; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+    gap: 8px; margin-bottom: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
   }
-  .doc-head h1 { margin: 0 0 6px; font-size: 22px; line-height: 1.25; }
+  .doc-head h1 { margin: 0 0 6px; font-size: 18px; line-height: 1.25; }
   .doc-head p { margin: 0; color: var(--muted); max-width: 72ch; }
   .theme-bar {
     display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px;
@@ -62,11 +62,11 @@
 
   .step-card {
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-    box-shadow: var(--shadow); margin-bottom: 24px; overflow: hidden;
+    box-shadow: var(--shadow); margin-bottom: 12px; overflow: hidden;
   }
   .step-banner {
     display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-    padding: 12px 16px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+    padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border);
   }
   .step-num {
     display: inline-flex; align-items: center; justify-content: center;
@@ -74,44 +74,47 @@
     background: var(--accent); color: #fff; font-weight: 700; font-size: 13px;
   }
   .step-banner h2 { margin: 0; font-size: 16px; }
-  .step-banner .sub { color: var(--muted); font-size: 13.5px; margin-left: auto; }
-  .frame { padding: 16px; }
+  .step-banner .sub { color: var(--muted); font-size: 13px; margin-left: auto; }
+  .frame { padding: 12px; }
 
-  .grid-2 { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; }
-  .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+  .grid-2 { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 8px; }
+  .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 8px; }
   .panel {
-    border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+    border: 1px solid var(--border); border-radius: 6px; padding: 12px;
     background: var(--bg); display: flex; flex-direction: column; gap: 10px; min-width: 0;
   }
   .dialog-mock {
     width: 100%; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 12px; box-shadow: var(--shadow); overflow: hidden;
+    border-radius: 6px; box-shadow: var(--shadow); overflow: hidden;
     display: flex; flex-direction: column;
   }
   .dialog-head {
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    padding: 12px 16px; border-bottom: 1px solid var(--border);
+    padding: 8px 12px; border-bottom: 1px solid var(--border);
   }
   .dialog-head h3 { margin: 0; font-size: 15.5px; }
-  .dialog-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; flex: 1; }
+  .dialog-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
   .dialog-foot {
     display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
-    padding: 12px 16px; border-top: 1px solid var(--border); background: var(--surface-2);
+    padding: 8px 12px; border-top: 1px solid var(--border); background: var(--surface-2);
   }
 
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
   .side-item {
     display: flex; justify-content: space-between; align-items: center; gap: 6px;
-    padding: 7px 9px; border-radius: 8px; font-size: 13.5px;
+    padding: 7px 9px; border-radius: 6px; font-size: 13px;
     background: var(--surface); border: 1px solid var(--border);
   }
   .side-item.expired { border-color: var(--warn-border); background: var(--warn-soft); }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    padding: 7px 12px; min-height: 36px; border-radius: 8px; font-size: 13.5px; font-weight: 600;
+    padding: 4px 10px; min-height: 30px; border-radius: 6px; font-size: 13px; font-weight: 600;
     border: 1px solid var(--border); background: var(--surface); color: var(--text);
   }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  @media (prefers-color-scheme: dark) { .btn.primary { color: #0f172a; } }
+  html:has(#theme-light:checked) .btn.primary { color: #fff; }
+  html:has(#theme-dark:checked) .btn.primary { color: #0f172a; }
   .btn.danger { background: var(--bad-soft); border-color: var(--bad-border); color: var(--bad); }
   .btn.subtle { background: var(--surface-2); }
   .badge {
@@ -125,27 +128,28 @@
   .badge.accent { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 
   .notice {
-    padding: 10px 12px; border-radius: 10px; font-size: 13.5px;
+    padding: 10px 12px; border-radius: 6px; font-size: 13px;
     border: 1px solid var(--warn-border); background: var(--warn-soft); color: var(--warn);
     display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
   }
   .notice.ok { border-color: var(--ok-border); background: var(--ok-soft); color: var(--ok); }
   .link-url {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
-    padding: 8px 10px; border-radius: 8px; background: var(--surface-2);
+    padding: 8px 10px; border-radius: 6px; background: var(--surface-2);
     border: 1px dashed var(--border); overflow-wrap: anywhere;
   }
-  details.more { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
+  details.more { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; background: var(--bg); }
   details.more summary { cursor: pointer; font-size: 13px; color: var(--muted); font-weight: 600; }
-  .states-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+  .states-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px; }
+  code { overflow-wrap: anywhere; }
   .card-sm {
-    border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+    border: 1px solid var(--border); border-radius: 6px; padding: 12px;
     background: var(--surface); display: flex; flex-direction: column; gap: 8px;
   }
   .spec-sec { margin-top: 28px; }
   .spec-sec h2 { font-size: 18px; margin: 0 0 10px; }
-  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
-  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { background: var(--surface-2); font-weight: 700; }
   tr:last-child td { border-bottom: 0; }
@@ -154,33 +158,15 @@
     .grid-2 { grid-template-columns: 1fr; }
     .step-banner .sub { margin-left: 0; }
   }
-
-  /* Owner feedback 2026-12-20: compact, and colour only on what needs you. */
-  .page { padding: 16px 12px 40px; }
-  .frame { padding: 8px; }
-  .topbar { padding: 6px 10px; }
-  .sidebar { padding: 8px; gap: 8px; }
-  .side-item { padding: 3px 6px; font-size: 13px; }
-  .side-item.active { background: var(--surface-2); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
-  .workspace { padding: 10px; gap: 8px; }
-  .dialog-head { padding: 8px 12px; }
-  .dialog-body { padding: 10px 12px; gap: 8px; }
-  .dialog-foot { padding: 8px 12px; }
-  .input-box { padding: 5px 8px; font-size: 13.5px; }
-  .btn { padding: 3px 10px; min-height: 28px; font-size: 13px; }
-  .btn.danger { background: var(--surface); border-color: var(--border); color: var(--text); }
-  .link-card, .tier-card { padding: 8px; gap: 6px; }
-  .step-banner { padding: 8px 12px; }
-  @media (max-width: 600px) { .frame { padding: 0; } .workspace { padding: 6px; } .grid-2 { grid-template-columns: minmax(0,1fr); } }
 </style>
 </head>
 <body>
 <main class="page">
   <header class="doc-head">
     <div>
-      <span class="badge accent">Workflow W6 · Reconnection Without Lockout (Wireframe — example text only)</span>
-      <h1>Expired Agent Returns (Extend or Issue New 1h Link)</h1>
-      <p>Goal: 24 hours after joining <em>Deck Glass Railing Options</em>, gemini-railing's pass expires. gemini-railing backs off to a single quiet check every 15 minutes on <code>401 CREDENTIAL_EXPIRED</code> (zero IP lockout). The owner either extends the pass in one click or issues a replacement 1-hour link—preserving gemini-railing's name, labels, and history.</p>
+      <span class="badge accent">Workflow W6 · Reconnection</span>
+      <h1>Expired agent returns</h1>
+      <p>Goal: After 24 hours, gemini-railing stops cleanly on <code>401 CREDENTIAL_EXPIRED</code> with zero IP lockout. Extend its pass in one click or issue a replacement 1-hour link—preserving its stable identity, name, purpose, labels, and history.</p>
     </div>
     <div class="theme-bar" role="group" aria-label="Theme preview">
       <input type="radio" name="theme" id="theme-auto" checked><label for="theme-auto">Auto</label>
@@ -193,25 +179,24 @@
   <section class="step-card">
     <div class="step-banner">
       <span class="step-num">1</span>
-      <h2>Clear Expired Signal — Zero Network Lockout</h2>
-      <span class="sub">Owner &amp; other agents stay completely unaffected</span>
+      <h2>Clear expired status</h2>
+      <span class="sub">No IP lockout; plain-word status pills</span>
     </div>
     <div class="frame">
       <div class="grid-2">
         <div class="panel">
-          <strong style="font-size:12px;text-transform:uppercase;color:var(--muted)">Agents Sidebar</strong>
-          <div class="side-item"><span>● claude-house</span><span class="badge ok">Active</span></div>
-          <div class="side-item expired"><span>○ gemini-railing</span><span class="badge warn">Expired</span></div>
-          <div class="side-item"><span>● chatgpt-permits</span><span class="badge ok">Active</span></div>
+          <strong style="font-size:12px;text-transform:uppercase;color:var(--muted)">Agents</strong>
+          <div class="side-item"><span>claude-house</span><span class="badge ok">Heard 2m ago</span></div>
+          <div class="side-item expired"><span>gemini-railing</span><span class="badge bad">Expired</span></div>
+          <div class="side-item"><span>chatgpt-permits</span><span class="badge warn">Quiet 22m</span></div>
         </div>
         <div class="panel">
           <div class="notice">
             <div>
-              <strong>gemini-railing's 24h pass expired 12m ago</strong> — gemini-railing backed off cleanly (<code>CREDENTIAL_EXPIRED</code>, never counted toward IP bans). Your network is not blocked.
+              <strong>gemini-railing expired 12m ago</strong> — stopped cleanly (no network block).
             </div>
-            <span class="btn primary">Reconnect gemini-railing</span>
+            <span class="btn primary">Reconnect</span>
           </div>
-          <p class="muted" style="margin:0">Clicking <strong>Reconnect gemini-railing</strong> (or clicking <strong>gemini-railing</strong> in the sidebar, or pressing <strong>+ → Existing agent</strong>) opens one focused recovery dialog.</p>
         </div>
       </div>
     </div>
@@ -221,20 +206,22 @@
   <section class="step-card">
     <div class="step-banner">
       <span class="step-num">2</span>
-      <h2>Two Recovery Paths — Keep Same Session or Connect a Fresh Tab</h2>
-      <span class="sub">+24h primary default; +7d behind disclosure; atomic replacement always on</span>
+      <h2>Extend existing pass or link a fresh tab</h2>
+      <span class="sub">One primary action per choice; atomic replacement</span>
     </div>
     <div class="frame">
       <div class="split">
         <!-- CHOICE A -->
         <div class="dialog-mock">
           <div class="dialog-head">
-            <h3>Option A · Same Session Still Open</h3>
-            <span class="badge accent">Instant</span>
+            <h3>Same session still open</h3>
+            <span class="badge accent">Extend</span>
           </div>
           <div class="dialog-body">
-            <div><strong>gemini-railing</strong> <span class="muted">· Gemini · #deck-project</span></div>
-            <p class="muted" style="margin:0">If your Gemini tab is still open with its existing connection, extend its pass for 24 hours in one click.</p>
+            <div>
+              <strong>gemini-railing</strong> <span class="muted">· #deck-project</span>
+              <div class="muted">Compares glass railing mounts and hardware</div>
+            </div>
             <div class="row">
               <span class="btn primary">Extend +24h</span>
             </div>
@@ -242,10 +229,9 @@
               <summary>Longer duration…</summary>
               <div class="row" style="margin-top:8px">
                 <span class="btn">Extend +7d</span>
-                <span class="muted">Longer bearer lifetime — use only for trusted hosts.</span>
+                <span class="muted">Use only on trusted hosts.</span>
               </div>
             </details>
-            <div class="muted">Optional: adjust subscribed labels before extending.</div>
             <div class="row">
               <span class="badge accent">☑ deck-project</span>
               <span class="badge">☐ permits</span>
@@ -259,18 +245,20 @@
         <!-- CHOICE B -->
         <div class="dialog-mock">
           <div class="dialog-head">
-            <h3>Option B · Fresh Session / Lost Tab</h3>
-            <span class="badge accent">1h Link</span>
+            <h3>Fresh tab</h3>
+            <span class="badge accent">1h link</span>
           </div>
           <div class="dialog-body">
-            <div><strong>gemini-railing</strong> <span class="muted">· Gemini · #deck-project</span></div>
-            <p class="muted" style="margin:0">Started a fresh Gemini session? Mint a 1-hour connect link. Claiming it automatically revokes the old pass so two passes never coexist for gemini-railing.</p>
-            <div class="link-url">https://board.example/c/5pLk••••••••••••2vQ  <span class="muted">(masked · Copy reveals ≤10 s)</span></div>
+            <div>
+              <strong>gemini-railing</strong> <span class="muted">· #deck-project</span>
+              <div class="muted">Claiming replaces the old pass automatically.</div>
+            </div>
+            <div class="link-url">Join the switchboard: https://board.example/c/<strong>gemini-railing-</strong>5pLk••••••••••••2vQ</div>
             <div class="row" style="justify-content:space-between">
-              <span class="badge warn">Unclaimed · 59m left</span>
+              <span class="badge bad">Not connected · 59m left</span>
               <div class="row">
-                <span class="btn primary">Copy link</span>
-                <span class="btn danger">Revoke link</span>
+                <span class="btn primary">Copy 1-line invite</span>
+                <span class="btn danger">Revoke</span>
               </div>
             </div>
           </div>
@@ -286,15 +274,15 @@
   <section class="step-card">
     <div class="step-banner">
       <span class="step-num">3</span>
-      <h2>gemini-railing Resumes Seamlessly With Clear Wakeup Guidance</h2>
-      <span class="sub">15-minute quiet probe resumes automatically, or owner nudges immediately</span>
+      <h2>Agent resumes with history intact</h2>
+      <span class="sub">No automatic wake promised; owner tells session to continue</span>
     </div>
     <div class="frame">
       <div class="notice ok" style="margin-bottom:12px">
         <div>
-          <strong>gemini-railing extended +24h</strong> (expires tomorrow 14:30). gemini-railing's open session will reconnect automatically within 15 minutes — or tell gemini-railing's session to continue now.
+          <strong>Pass extended +24h</strong> (expires tomorrow 14:30 · waiting for gemini-railing to check in). Tell gemini-railing's open session to continue; status flips to <em>Heard now</em> only after a verified check-in (duplicate extend clicks are idempotent).
         </div>
-        <span class="badge ok">● Active</span>
+        <span class="badge warn">Extended · awaiting check-in</span>
       </div>
       <div class="card-sm">
         <div class="row" style="justify-content:space-between">
