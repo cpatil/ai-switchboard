@@ -14,11 +14,11 @@ BODY = f'''
 <h2><span class="step">2</span>Choose how far it reaches</h2>
 <div class="screen">{TOP}<div class="body one"><div class="main" style="max-width:600px">
 <b>Add chatgpt-permits</b> <span class="ag on">CGP</span>
-<label style="display:block;margin:8px 0"><input type="radio" name="scope" checked data-line="It will see new posts in Glass railing, and all of its files."> Just this topic</label>
-<label style="display:block;margin:8px 0"><input type="radio" name="scope" data-line="It will see new posts in Glass railing, Deck stain and Permits, any deck topic you add later, and their files."> The whole <b>Deck</b> group (3 topics, and any added later)</label>
-<div class="card sum" id="scopeline">It will see new posts in Glass railing, and all of its files.</div>
+<label style="display:block;margin:8px 0"><input type="radio" name="scope" checked data-line="It will see new posts in Glass railing and its topic library."> Just this topic</label>
+<label style="display:block;margin:8px 0"><input type="radio" name="scope" data-line="It will see new posts in Glass railing, Deck stain and Permits, any deck topic you add later, and their topic libraries."> The whole <b>Deck</b> group (3 topics, and any added later)</label>
+<div class="card sum" id="scopeline">It will see new posts in Glass railing and its topic library.</div>
 <label style="display:block;margin:6px 0"><input type="checkbox"> Also share earlier posts</label>
-<div class="bar"><span class="m">Files belong to the topic, so it can open earlier files either way.</span><span class="btn pri" data-say="Added (mock)">Add</span></div>
+<div class="bar"><span class="m">It can open files in the topic library either way; other attachments follow their posts.</span><span class="btn pri" data-say="Added (mock)">Add</span></div>
 </div></div></div>
 
 <h2><span class="step">3</span>Groups in the sidebar</h2>
@@ -38,6 +38,7 @@ BODY = f'''
 <h2>States</h2>
 <table><tr><th>State</th><th>What you see</th></tr>
 <tr><td>A topic in the group is restricted</td><td>"Permits is restricted: chatgpt-permits won't see it unless you add it there too."</td></tr>
+<tr><td>Moving a topic into a group</td><td>Before it moves: "chatgpt-permits and claude-house will gain access to Permits." Restricted topics and exclusions still apply, and earlier posts stay with their readers.</td></tr>
 <tr><td>Agent's access has ended</td><td>It's listed as ended, with <span class="btn" data-extend="1">Extend 1 week</span></td></tr></table>
 {POPS}
 '''
