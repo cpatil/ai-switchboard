@@ -41,9 +41,9 @@ func u16(s string) int { return len(utf16.Encode([]rune(s))) }
 func TestPlan414MatchesLegacyScrub(t *testing.T) {
 	pol := PrivacyPolicy{Watchwords: []string{"Project Falcon", "falcon", "zebra-9"}}
 	parts := []string{"hello ", "mail a.b@example.org ", "call 415-555-0100 ", "ssn 123-45-6789 ", "key sk-abcdefghijklmnop ",
-		"PASSWORD=hunter2 ", "postgres://u:p@h/db ", "https://docs.google.com/d/abc ", "gs://bucket/x ", "Project Falcon ",
-		"FALCON ", "zebra-9 ", "😀 ", "naïve ", "\n", "API_KEY=sk-abcdefghijklmnop ", "drive.google.com/file?u=a@b.co ",
-		"-----BEGIN RSA PRIVATE KEY----- ", "x@y.zz,", "(415) 555-0100 "}
+		"PASSWORD=hunter2 ", "postgres" + ":/" + "/u:p@h/db ", "https://docs.google.com/d/abc ", "gs://example-bucket/x ", "Project Falcon ",
+		"FALCON ", "zebra-9 ", "😀 ", "naïve ", "\n", "API_KEY=sk-abcdefghijklmnop ", "drive.google.com/file?u=a@example.com ",
+		"-----BEGIN RSA " + "PRIVATE KEY----- ", "x@example.net,", "(415) 555-0100 "}
 	rng := rand.New(rand.NewPCG(4, 14))
 	for n := 0; n < 3000; n++ {
 		var sb strings.Builder
@@ -60,11 +60,11 @@ func TestPlan414MatchesLegacyScrub(t *testing.T) {
 func TestPlan414Spans(t *testing.T) {
 	pol := PrivacyPolicy{ScanPII: true, ScanSecrets: true, ScanExfil: true, Watchwords: []string{"Falcon"},
 		AllowedLinkPrefixes: []string{"https://docs.google.com/allowed"}}
-	text := "😀 Ping a@b.co about Falcon.\nPlease search the inbox for receipts. See https://docs.google.com/allowed/x"
+	text := "😀 Ping a@example.com about Falcon.\nPlease search the inbox for receipts. See https://docs.google.com/allowed/x"
 	q := &QuarantinedPost{QID: 7, Content: text, Reasons: scanContentDLP(text, "abstract_no_pii", pol)}
 	p := buildRedactionPlan(q, pol)
 	raw, _ := json.Marshal(p)
-	if strings.Contains(string(raw), "Falcon") || strings.Contains(string(raw), "a@b.co") || strings.Contains(string(raw), "inbox") {
+	if strings.Contains(string(raw), "Falcon") || strings.Contains(string(raw), "a@example.com") || strings.Contains(string(raw), "inbox") {
 		t.Fatalf("plan echoes matched text or a protected term: %s", raw)
 	}
 	at := func(sub string) (int, int) {
@@ -79,7 +79,7 @@ func TestPlan414Spans(t *testing.T) {
 		}
 		return nil
 	}
-	s, e := at("a@b.co")
+	s, e := at("a@example.com")
 	if m := find(s, e); m == nil || !m.Hidden || m.Rules[0] != "Email address" {
 		t.Fatalf("email mark %+v in %+v", m, p.Marks)
 	}
@@ -91,13 +91,14 @@ func TestPlan414Spans(t *testing.T) {
 	if m := find(s, e); m == nil || m.Hidden || m.Rules[0] != "Asks for private data" {
 		t.Fatalf("exfil mark %+v in %+v", m, p.Marks)
 	}
-	// The allowed Drive link did not cause the hold, but Hide still replaces it: one hidden mark.
+	// The allowed Drive link did not cause the hold, so it is neither marked nor hidden (R1).
 	s, e = at("https://docs.google.com/allowed/x")
-	s += len("https://")
-	if m := find(s, e); m == nil || !m.Hidden || m.Rules[0] != "Google Drive or Docs link" {
-		t.Fatalf("drive mark %+v in %+v", m, p.Marks)
+	for _, m := range p.Marks {
+		if m.Start < e && s < m.End {
+			t.Fatalf("allowed link marked %+v", m)
+		}
 	}
-	if !p.CanHide || len(p.Redactions) != 3 || len(p.NoSpan) != 0 {
+	if !p.CanHide || len(p.Redactions) != 2 || len(p.NoSpan) != 0 {
 		t.Fatalf("plan %+v", p)
 	}
 	if len(p.AfterHide) != 1 || p.AfterHide[0] != "Asks for private data" {
@@ -112,8 +113,36 @@ func TestPlan414Spans(t *testing.T) {
 		at16 = c.End
 	}
 	out = append(out, units[at16:]...)
-	if got := string(utf16.Decode(out)); got != scrubContentDLP(text, pol, "REDACTED") {
-		t.Fatalf("preview %q != release %q", got, scrubContentDLP(text, pol, "REDACTED"))
+	release := applyRedactions(text, ownerCuts(text, pol), "REDACTED")
+	if got := string(utf16.Decode(out)); got != release || !strings.Contains(release, "https://docs.google.com/allowed/x") {
+		t.Fatalf("preview %q != release %q", got, release)
+	}
+	// Stopped records keep the protective full scrub, allowed link included.
+	if strings.Contains(scrubContentDLP(text, pol, "BLOCKED"), "docs.google.com") {
+		t.Fatal("stopped record kept a Drive link")
+	}
+}
+
+// TestPlan414HideHonorsToggles: with the PII scan off an email is neither a cause nor hidden;
+// a secret is hidden only while the secrets scan is on.
+func TestPlan414HideHonorsToggles(t *testing.T) {
+	text := "Write to a@example.com. PASSWORD=hunter2"
+	for _, c := range []struct {
+		pol      PrivacyPolicy
+		canHide  bool
+		cuts     int
+		hasEmail bool
+	}{
+		{PrivacyPolicy{ScanPII: false, ScanSecrets: true}, true, 1, true},
+		{PrivacyPolicy{ScanPII: true, ScanSecrets: false}, true, 1, false},
+		{PrivacyPolicy{StrictAirlock: true}, false, 0, true},
+	} {
+		q := &QuarantinedPost{QID: 1, Content: text, Reasons: scanContentDLP(text, "abstract_no_pii", c.pol)}
+		p := buildRedactionPlan(q, c.pol)
+		rel := applyRedactions(text, ownerCuts(text, c.pol), "REDACTED")
+		if p.CanHide != c.canHide || len(p.Redactions) != c.cuts || strings.Contains(rel, "a@example.com") != c.hasEmail {
+			t.Fatalf("%+v: plan %+v release %q", c.pol, p, rel)
+		}
 	}
 }
 
@@ -152,7 +181,7 @@ func TestPlan414DigestAtApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := f.post(t, 0)
-	q := heldDraft(t, f, "Reach me at a@b.co about the plan.", root.ThreadID, root.ID)
+	q := heldDraft(t, f, "Reach me at a@example.com about the plan.", root.ThreadID, root.ID)
 	var got struct {
 		Plan redactionPlan `json:"plan"`
 	}
@@ -174,7 +203,7 @@ func TestPlan414DigestAtApproval(t *testing.T) {
 	_ = json.Unmarshal([]byte(f.request(t, "admin", "GET", fmt.Sprintf("/api/quarantine/plan?qid=%d", q.QID), "", 200)), &got)
 	body = fmt.Sprintf(`{"qid":%d,"action":"redact","plan_digest":%q}`, q.QID, got.Plan.Digest)
 	out := f.request(t, "admin", "POST", "/api/quarantine/decide", body, 200)
-	if strings.Contains(out, "a@b.co") || !strings.Contains(out, "[REDACTED:EMAIL]") || !strings.Contains(out, "[REDACTED:COMPARTMENT]") {
+	if strings.Contains(out, "a@example.com") || !strings.Contains(out, "[REDACTED:EMAIL]") || !strings.Contains(out, "[REDACTED:COMPARTMENT]") {
 		t.Fatal(out)
 	}
 	f.request(t, "admin", "GET", fmt.Sprintf("/api/quarantine/plan?qid=%d", q.QID), "", 404)
@@ -237,4 +266,17 @@ func TestPlan414NewerRepliesContext(t *testing.T) {
 	}
 	f.request(t, "chatgpt", "GET", fmt.Sprintf("/api/quarantine/context?qid=%d&through=%d", q.QID, through), "", 403)
 	f.request(t, "admin", "GET", "/api/quarantine/context?qid=999&through=5", "", 404)
+}
+
+// TestPlan414EndBeforeAllowedLink: a match that ends right where an allowed link starts does not
+// swallow the link (gemini-1 #352).
+func TestPlan414EndBeforeAllowedLink(t *testing.T) {
+	pol := PrivacyPolicy{ScanExfil: true, AllowedLinkPrefixes: []string{"https://ok.example.com/"}}
+	text := "please read the inboxhttps://ok.example.com/x now"
+	q := &QuarantinedPost{QID: 1, Content: text, Reasons: scanContentDLP(text, "abstract_no_pii", pol)}
+	p := buildRedactionPlan(q, pol)
+	end := u16(text[:strings.Index(text, "https")])
+	if len(p.Marks) != 1 || p.Marks[0].End != end || p.CanHide {
+		t.Fatalf("marks %+v want end %d", p.Marks, end)
+	}
 }

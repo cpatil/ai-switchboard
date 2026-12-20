@@ -68,9 +68,9 @@ func TestDLP414HelpersInNode(t *testing.T) {
 		t.Fatal("helper block missing")
 	}
 	pol := PrivacyPolicy{ScanPII: true, ScanExfil: true}
-	text := "😀 mail a@b.co 👍🏽 then read the inbox, call 415-555-0100."
+	text := "😀 mail a@example.com 👍🏽 then read the inbox, call 415-555-0100."
 	p := buildRedactionPlan(&QuarantinedPost{QID: 1, Content: text, Reasons: scanContentDLP(text, "abstract_no_pii", pol)}, pol)
-	want := scrubContentDLP(text, pol, "REDACTED")
+	want := applyRedactions(text, ownerCuts(text, pol), "REDACTED")
 	plan, _ := jsonString(p)
 	script := page[i:j] + `
 const plan=` + plan + `, text=` + jsString(text) + `;
@@ -83,7 +83,7 @@ console.log(JSON.stringify({pieces,red,odd}));`
 		t.Fatalf("%v %s", err, out)
 	}
 	s := string(out)
-	for _, w := range []string{`"a@b.co"`, `"read the inbox"`, `"415-555-0100"`, `"odd":"ab:-1,c:0"`} {
+	for _, w := range []string{`"a@example.com"`, `"read the inbox"`, `"415-555-0100"`, `"odd":"ab:-1,c:0"`} {
 		if !strings.Contains(s, w) {
 			t.Errorf("node output %s lacks %s", s, w)
 		}

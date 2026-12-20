@@ -1108,8 +1108,12 @@ type textSpan struct {
 }
 
 func redactionSpans(text string, pol PrivacyPolicy) []textSpan {
+	return spansFor(text, scrubRules(pol))
+}
+
+func spansFor(text string, rules []scrubRule) []textSpan {
 	var spans []textSpan
-	for _, r := range scrubRules(pol) {
+	for _, r := range rules {
 		for _, m := range r.re.FindAllStringIndex(text, -1) {
 			if m[0] >= m[1] {
 				continue
@@ -1146,9 +1150,9 @@ func scrubContentDLP(text string, pol PrivacyPolicy, prefix string) string {
 	return applyRedactions(text, redactionSpans(text, pol), prefix)
 }
 
-// causeSpans finds what made scanContentDLP hold the text, with the same policy toggles and the
-// same allowed-link masking, mapped back to ranges of the original text.
-func causeSpans(text string, pol PrivacyPolicy) []textSpan {
+// maskedView is the text scanContentDLP reads (allowed links replaced by a placeholder) and a map
+// from its positions back to the original. A position inside a masked link maps to its edge.
+func maskedView(text string, pol PrivacyPolicy) (string, func(int, bool) int) {
 	type seg struct{ effStart, effEnd, origStart, origEnd int }
 	var segs []seg
 	var eff strings.Builder
@@ -1174,13 +1178,11 @@ func causeSpans(text string, pol PrivacyPolicy) []textSpan {
 		}
 	}
 	eff.WriteString(text[at:])
-	effective := eff.String()
-	// Map a position in the effective text back to the original. A position inside a masked
-	// link maps to that link's edge.
 	toOrig := func(p int, isEnd bool) int {
 		shift := 0
 		for _, sg := range segs {
-			if p < sg.effStart {
+			// A range that ends where a masked link starts stops before it.
+			if p < sg.effStart || (isEnd && p == sg.effStart) {
 				break
 			}
 			if p < sg.effEnd || (isEnd && p == sg.effEnd) {
@@ -1193,6 +1195,45 @@ func causeSpans(text string, pol PrivacyPolicy) []textSpan {
 		}
 		return p + shift
 	}
+	return eff.String(), toOrig
+}
+
+// ownerScrubRules is what the owner's Hide Private Info replaces: the rules the policy has turned
+// on, in the replacement order. Stopped and blocked records keep the full list (scrubContentDLP).
+func ownerScrubRules(pol PrivacyPolicy) []scrubRule {
+	var out []scrubRule
+	for _, r := range scrubRules(pol) {
+		switch r.token {
+		case "COMPARTMENT":
+		case "EMAIL", "SSN", "PHONE", "DRIVE_URL":
+			if !pol.ScanPII {
+				continue
+			}
+		default:
+			if !pol.ScanSecrets {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// ownerCuts are the ranges Hide replaces on held drafts: found where the scan looks (allowed links
+// masked, toggles honoured), mapped back to the original text.
+func ownerCuts(text string, pol PrivacyPolicy) []textSpan {
+	effective, toOrig := maskedView(text, pol)
+	spans := spansFor(effective, ownerScrubRules(pol))
+	for i := range spans {
+		spans[i].start, spans[i].end = toOrig(spans[i].start, false), toOrig(spans[i].end, true)
+	}
+	return spans
+}
+
+// causeSpans finds what made scanContentDLP hold the text, with the same policy toggles and the
+// same allowed-link masking, mapped back to ranges of the original text.
+func causeSpans(text string, pol PrivacyPolicy) []textSpan {
+	effective, toOrig := maskedView(text, pol)
 	var out []textSpan
 	add := func(re *regexp.Regexp, label string) {
 		for _, m := range re.FindAllStringIndex(effective, -1) {
@@ -1321,7 +1362,7 @@ func buildRedactionPlan(q *QuarantinedPost, pol PrivacyPolicy) redactionPlan {
 	} else {
 		text := q.Content
 		u := utf16Offsets(text)
-		cuts := redactionSpans(text, pol)
+		cuts := ownerCuts(text, pol)
 		causes := causeSpans(text, pol)
 		for _, c := range cuts {
 			p.Redactions = append(p.Redactions, planCut{u[c.start], u[c.end], "[REDACTED:" + c.token + "]"})
@@ -5684,7 +5725,7 @@ func (b *Board) decideAtHead(cred *AgentCredential, qid int, action string, conf
 			body := target.Content
 			note := "Human Acknowledged & Released"
 			if action == "redact" && target.BlobID == "" && plan.CanHide {
-				body = scrubContentDLP(body, pol, "REDACTED")
+				body = applyRedactions(body, ownerCuts(body, pol), "REDACTED")
 				note = "Human Redacted & Released"
 			} else if target.BlobID != "" {
 				note = "Key Escrow Released by Owner"
@@ -12424,7 +12465,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   mark.dlp-hit.dlp-hidden {border-bottom-style:dashed;}
   mark.dlp-hit.dlp-current {outline:2px solid var(--tx-info);outline-offset:1px;}
   mark.dlp-cut {background:var(--dlp-cut-bg);color:var(--dlp-cut-ink);border-radius:3px;padding:0 2px;font-weight:600;}
-  .dlp-bar {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 8px;font-size:12.5px;}
+  .dlp-bar {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 8px;font-size:12.5px;
+    position:sticky;top:var(--dlp-top,0px);z-index:4;background:var(--ux-surface);padding:6px 0;border-radius:8px;}
   .dlp-bar[hidden] {display:none;}
   .dlp-bar .btn {min-height:30px;padding:3px 10px;font-size:12.5px;}
   .dlp-count {font-weight:650;color:var(--tx-strong);}
@@ -13939,6 +13981,14 @@ function restoreFocus() {
   const f=focusBack;
   focusBack=null;
   if (!f || (document.activeElement && document.activeElement!==document.body)) return;
+  if (f.held) {
+    const card=document.getElementById(f.held.id), usable=function(x){return x && !x.hidden && !x.disabled && x.getClientRects().length;};
+    if (!card || card.dataset.draftKey!==f.held.key) {const r=readingControl();if (r) r.focus({preventScroll:true});return;}
+    const same=f.held.role ? card.querySelector(f.held.role) : card;
+    const to=usable(same) ? same : Array.from(card.querySelectorAll(".action-row button")).find(usable) || card;
+    to.focus({preventScroll:true});
+    return;
+  }
   if (f.reqKey) {
     // A request badge: the same request by key (its age and colour may have changed), else the
     // nearest badge in that row, else a visible control where the owner is reading.
@@ -14039,8 +14089,11 @@ async function openWireItem(i,row) {
   const el=document.getElementById("held-"+i.id);
   if (!el) { toast("That item was already decided."); refreshState(); return; }
   el.scrollIntoView({block:"center"});
-  const b=el.querySelector(".action-row button") || el.querySelector("button");
-  if (b) b.focus({preventScroll:true});
+  // 4.14.0: the first review button that is shown and enabled (Hide is hidden when it would change
+  // nothing, and waits for the plan); while none is ready, the draft itself.
+  const usable=function(x){return !x.hidden && !x.disabled && x.getClientRects().length;};
+  const b=Array.from(el.querySelectorAll(".action-row button")).find(usable);
+  (b || el).focus({preventScroll:true});
 }
 // Wait until the browser has laid out the last redraw.
 function afterLayout() {return new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(r);});});}
@@ -14123,6 +14176,12 @@ backPill.onclick=async function() {
     toast(el ? "That message is no longer here. Showing the one before it." : "That message is no longer available.");
   }
   if (backKeep) backKeep.armed=true;
+  if (!el && b.held) {
+    // The draft was decided while the owner read the conversation.
+    toast("That draft is no longer waiting for review.");
+    const r=readingControl();if (r) r.focus({preventScroll:true});
+    return;
+  }
   if (!el) return;
   scrollBy(0,el.getBoundingClientRect().top-readingTop()-b.offset);
   // The row's contents can change while the preview was open (a newer message arrives, so the
@@ -14191,6 +14250,14 @@ function beforeRedraw() {
   if (active && active!==document.body && active.closest && active.closest("#feed")) {
     const home=active.parentElement && active.parentElement.closest("[id]");
     focusBack={home:home ? home.id : "",tag:active.tagName,cls:active.className,text:active.textContent,reqKey:active.dataset ? active.dataset.reqKey || "" : ""};
+    // A held draft's control is found again by its role: its label changes with live counts.
+    const card=active.closest(".held-card[data-draft-key]");
+    if (card) {
+      const ds=active.dataset||{}, item=active.closest(".held-ctx-item");
+      focusBack.held={id:card.id,key:card.dataset.draftKey,
+        role:ds.held ? '[data-held="'+ds.held+'"]' : ds.dlp ? '[data-dlp="'+ds.dlp+'"]' : ds.trayAct ? '[data-tray-act="'+ds.trayAct+'"]'
+          : item ? '.held-ctx-item[data-id="'+item.dataset.id+'"]' : active.classList.contains("held-tray") ? ".held-tray" : active===card ? "" : null};
+    }
   }
   document.querySelectorAll("#feed .msg.is-latest[id^='post-']").forEach(function(el){
     const r=el.getBoundingClientRect();
@@ -15010,7 +15077,9 @@ function saveHistoryOpen() {try {localStorage.setItem("ab_history_open",JSON.str
 let lastJumpPin = null;
 function historyPanel(t, key, items, open, temp, renderItem) {
   // A conversation's id is its first message: once that is loaded, nothing older exists for it.
-  const older = hasOlder && !cachedPosts.has(t.tid);
+  // 4.14.0: in Needs Your OK and Stopped the per-conversation Load older is not offered (Stopped
+  // has its own bounded search below the feed).
+  const older = hasOlder && !cachedPosts.has(t.tid) && statusFilter!=="pending" && statusFilter!=="blocked";
   if (!items.length && !older) return null;
   const sec = document.createElement("section");
   sec.className = "history-panel" + (open && items.length ? " open" : "");
@@ -15971,7 +16040,7 @@ async function decideQ(qid, action) {
   // 4.14.0: approve exactly what the owner was shown. A text draft cannot be approved before its
   // plan has loaded; the server refuses a plan that changed since.
   const card=document.getElementById("held-"+qid), isText=card && card.dataset.text==="1";
-  const pk=card ? card.dataset.planKey : "", pl=pk ? planCache.get(pk) : null, body={qid: qid, action: action, confirmed_head: head};
+  const pk=card ? card.dataset.draftKey : "", pl=pk ? planCache.get(pk) : null, body={qid: qid, action: action, confirmed_head: head};
   if (action!=="block" && isText) {
     if (!pl || !pl.plan) {toast("Still checking what was flagged. Try again in a moment.");return;}
     body.plan_digest=pl.plan.digest;
@@ -16039,7 +16108,24 @@ const planCache=new Map(), dlpView=new Map();
 let planEpoch=0;
 function invalidatePlans(){planEpoch++;planCache.clear();}
 // A QID can be reused after a draft leaves, so plans and view state are keyed by the draft itself.
-function planKey(q){return q.qid+"|"+q.created_at+"|"+String(q.content||"").length+"|"+q.sender;}
+function planKey(q){return q.room+"|"+q.thread_id+"|"+q.qid+"|"+q.created_at+"|"+String(q.content||"").length+"|"+q.sender;}
+// The latest version of each draft the feed displayed (head and newer count change with arrivals).
+// Late responses repaint only a mounted card of the same draft, with this latest version.
+const heldLatest=new Map();
+// The server lists every held draft in the room: state for a draft that left is dropped, so a late
+// answer for it finds nothing to repaint and a reused QID starts clean.
+function retireHeldState(room,list) {
+  const live=new Set();
+  list.forEach(function(q){const k=planKey(q);live.add(k);heldLatest.set(k,q);});
+  const mine=function(k){return k.indexOf(room+"|")===0 && !live.has(k);};
+  [heldLatest,planCache,dlpView].forEach(function(m){Array.from(m.keys()).forEach(function(k){if (mine(k)) m.delete(k);});});
+  Array.from(trayState.keys()).forEach(function(k){if (k.indexOf(API_PREFIX+"|")===0 && mine(k.slice(API_PREFIX.length+1))) trayState.delete(k);});
+}
+function heldCardFor(key) {
+  const q=heldLatest.get(key);
+  const c=q && document.getElementById("held-"+q.qid);
+  return c && c.dataset.draftKey===key ? {card:c,q:q} : null;
+}
 function heldBodyPaint(card,q,plan,preview) {
   const body=card.querySelector(".msg-body");
   const frag=document.createDocumentFragment();
@@ -16110,12 +16196,20 @@ function heldPaint(card,q,st) {
   pv.setAttribute("aria-pressed",String(view.preview));
   pv.textContent=view.preview ? "Show original" : "Preview hidden version";
   const status=bar.querySelector(".dlp-status");
+  const say=function(){
+    status.textContent=view.preview ? "Showing what Hide Private Info would send."
+      : view.at>=0 ? "Match "+(Math.min(view.at,n-1)+1)+" of "+n+": "+(plan.marks[Math.min(view.at,n-1)].rules||[]).join(", ") : "";
+  };
+  // Keep the bar below the page header and any stuck conversation title while it sticks.
+  const head=card.closest(".thread-box") && card.closest(".thread-box").querySelector(".thread-head");
+  bar.style.setProperty("--dlp-top",Math.round(readingTop()+(head && getComputedStyle(head).position==="sticky" ? head.getBoundingClientRect().height : 0))+"px");
+  say();
   const show=function(i){
     view.at=(i+n)%n;
     card.querySelectorAll("mark.dlp-current").forEach(function(x){x.classList.remove("dlp-current");});
     const m=card.querySelector('mark.dlp-hit[data-mi="'+view.at+'"]');
     if (m) {m.classList.add("dlp-current");m.scrollIntoView({block:"center"});}
-    status.textContent="Match "+(view.at+1)+" of "+n+": "+(plan.marks[view.at].rules||[]).join(", ");
+    say();
   };
   prev.onclick=function(){show(view.at<0 ? n-1 : view.at-1);};
   next.onclick=function(){show(view.at+1);};
@@ -16128,7 +16222,7 @@ function heldPaint(card,q,st) {
 async function heldPlan(q,force) {
   const key=planKey(q);
   let st=planCache.get(key);
-  const paint=function(){const c=document.getElementById("held-"+q.qid);if (c && c.dataset.planKey===key) heldPaint(c,q,planCache.get(key));};
+  const paint=function(){const m=heldCardFor(key);if (m && m.card.dataset.text==="1") heldPaint(m.card,m.q,planCache.get(key));};
   if (st && !force) {paint();return;}
   st={loading:true,epoch:planEpoch};
   planCache.set(key,st);
@@ -16148,7 +16242,7 @@ async function heldPlan(q,force) {
 // Newer replies since a held draft, shown inline. The tray has its own cursor; opening it never
 // moves the feed or the head the owner confirms against. State survives redraws by key.
 const trayState=new Map();
-function trayKey(q){return API_PREFIX+"|"+q.room+"|"+q.thread_id+"|"+planKey(q);}
+function trayKey(q){return API_PREFIX+"|"+planKey(q);}
 function heldNewer(card,q) {
   const box=card.querySelector(".held-newer");
   if (!q.newer_count) {box.hidden=true;return;}
@@ -16158,6 +16252,8 @@ function heldNewer(card,q) {
   if (!st) {st={open:false,items:[],after:0,through:q.current_thread_head,more:true,error:"",seq:0,loading:false};trayState.set(key,st);}
   const head=q.current_thread_head;
   const line=box.querySelector(".held-newer-line"), tray=box.querySelector(".held-tray");
+  // Keep the control the owner is on (by its role) and the list's scroll across repaints.
+  const act=document.activeElement, actRole=act && tray.contains(act) ? (act.dataset.trayAct || (act===tray ? "tray" : "item")) : "";
   line.querySelector(".held-newer-text").textContent=DLP414.plural(q.newer_count,"newer reply","newer replies")+" since this draft (through #"+head+"). Review before approving.";
   const toggle=line.querySelector('[data-held="tray"]');
   toggle.textContent=(st.open ? "Hide " : "Show ")+DLP414.plural(q.newer_count,"newer reply","newer replies");
@@ -16177,10 +16273,14 @@ function heldNewer(card,q) {
     const t=card.querySelector('[data-held="tray"]');if (t) t.focus({preventScroll:true});
   };
   tray.hidden=!st.open;
+  tray.tabIndex=-1;
+  // Only the owner's own scrolling is kept: a redraw, a folded or hidden list, or our own restore
+  // also fire scroll events (clamped to what fits) shortly after we set the position.
+  tray.onscroll=function(){if (performance.now()>(st.quietUntil||0) && tray.clientHeight>0) st.scroll=tray.scrollTop;};
   if (!st.open) return;
   const list=document.createElement("div");
   st.items.forEach(function(m){
-    const it=document.createElement("div");it.className="held-ctx-item";
+    const it=document.createElement("div");it.className="held-ctx-item";it.tabIndex=-1;it.dataset.id=String(m.id);
     const h=document.createElement("div");h.className="held-ctx-head";
     h.textContent=(m.sender==="admin" ? "You" : m.sender)+(m.recipient && m.recipient!=="all" ? " \u2192 @"+m.recipient : "")+" \u00b7 #"+m.id+(m.has_image ? " \u00b7 image" : "");
     const b=document.createElement("div");b.className="held-ctx-body msg-body";b.textContent=m.content;
@@ -16189,19 +16289,41 @@ function heldNewer(card,q) {
   });
   const status=document.createElement("div");status.className="held-tray-status";status.setAttribute("role","status");
   const parts=[list,status];
-  const btn=function(label,fn){const x=document.createElement("button");x.type="button";x.className="btn";x.textContent=label;x.onclick=fn;parts.push(x);return x;};
-  if (st.loading) status.textContent="Loading replies\u2026";
-  else if (st.error) {status.textContent=st.error;btn("Try again",function(){st.error="";trayLoad(q,st);});}
-  else if (st.more) {status.textContent="Showing "+st.items.length+".";btn("Show more",function(){trayLoad(q,st);});}
-  else if (head>st.through) {status.textContent="More replies arrived through #"+head+".";btn("Show them",function(){st.through=head;st.more=true;trayLoad(q,st);});}
-  else if (st.items.length!==q.newer_count) {status.textContent="The reply count changed while you were reading.";btn("Reload replies",function(){st.items=[];st.after=0;st.through=head;st.more=true;trayLoad(q,st);});}
+  // One action button with a stable role, so focus stays on it while it loads and after.
+  const btn=function(role,label,fn){
+    const x=document.createElement("button");x.type="button";x.className="btn";x.dataset.trayAct=role;x.textContent=label;
+    x.onclick=function(){if (!st.loading) fn();};
+    if (st.loading) {x.setAttribute("aria-disabled","true");x.textContent="Loading replies\u2026";}
+    parts.push(x);return x;
+  };
+  const role=st.lastRole||"more";
+  if (st.loading) {status.textContent="Loading replies\u2026";btn(role,"",function(){});}
+  else if (st.error) {status.textContent=st.error;btn("retry","Try again",function(){st.error="";st.lastRole="retry";trayLoad(q,st);});}
+  else if (st.more) {status.textContent="Showing "+st.items.length+".";btn("more","Show more",function(){st.lastRole="more";trayLoad(q,st);});}
+  else if (head>st.through) {status.textContent="More replies arrived through #"+head+".";btn("arrived","Show them",function(){st.lastRole="arrived";st.through=head;st.more=true;trayLoad(q,st);});}
+  else if (st.items.length!==q.newer_count) {status.textContent="The reply count changed while you were reading.";btn("reload","Reload replies",function(){st.lastRole="reload";st.items=[];st.after=0;st.through=head;st.more=true;trayLoad(q,st);});}
   else status.textContent=st.items.length ? "All "+DLP414.plural(st.items.length,"newer reply","newer replies")+" shown." : "";
   tray.replaceChildren.apply(tray,parts);
+  // A card is drawn before it is attached, where scrollTop does not stick: set it again after.
+  if (st.scroll) {
+    const want=st.scroll;
+    st.quietUntil=performance.now()+400;
+    tray.scrollTop=want;
+    requestAnimationFrame(function(){if (tray.isConnected && !tray.hidden && tray.scrollTop!==want) tray.scrollTop=want;});
+  }
+  if (actRole) {
+    // The same button if it is still offered; else the first reply this page added; else the list.
+    const same=actRole==="item" ? null : tray.querySelector('[data-tray-act="'+actRole+'"]') || (actRole==="more" || actRole==="arrived" ? tray.querySelector("[data-tray-act]") : null);
+    const added=st.firstNew ? tray.querySelector('.held-ctx-item[data-id="'+st.firstNew+'"]') : null;
+    const to=same || added || tray;
+    to.focus({preventScroll:true});
+    if (to!==tray) {const tr=tray.getBoundingClientRect(), r=to.getBoundingClientRect();if (r.bottom>tr.bottom || r.top<tr.top) tray.scrollTop+=r.top-tr.top-8;}
+  }
 }
 async function trayLoad(q,st) {
-  const seq=++st.seq, from=st.after;
-  st.loading=true;st.error="";
-  const repaint=function(){const c=document.getElementById("held-"+q.qid);if (c) heldNewer(c,q);};
+  const seq=++st.seq, from=st.after, key=planKey(q), through=st.through;
+  st.loading=true;st.error="";st.firstNew=0;
+  const repaint=function(){const m=heldCardFor(key);if (m && trayState.get(trayKey(m.q))===st) heldNewer(m.card,m.q);};
   repaint();
   let d=null, failed="";
   try {
@@ -16209,11 +16331,12 @@ async function trayLoad(q,st) {
     d=await r.json().catch(function(){return {};});
     if (!r.ok) failed=r.status===404 ? "This draft is no longer waiting for review." : (d.error || "Could not load the replies.");
   } catch (e) {failed="Could not load the replies. Check your connection.";}
-  if (seq!==st.seq) return; // a newer request replaced this one
+  // A newer request replaced this one, or the draft or its list was retired meanwhile.
+  if (seq!==st.seq || trayState.get(trayKey(q))!==st || through!==st.through) return;
   st.loading=false;
   if (failed) {st.error=failed;repaint();return;}
   const have=new Set(st.items.map(function(m){return m.id;}));
-  (d.messages||[]).forEach(function(m){if (!have.has(m.id) && m.id>from) st.items.push(m);});
+  (d.messages||[]).forEach(function(m){if (!have.has(m.id) && m.id>from) {st.items.push(m);if (!st.firstNew) st.firstNew=m.id;}});
   st.items.sort(function(a,b){return a.id-b.id;});
   if (d.more && !(d.next_after>from)) {st.error="Loading stopped making progress.";st.more=true;repaint();return;}
   st.after=d.next_after;st.more=!!d.more;
@@ -16228,6 +16351,13 @@ async function openHeldInAll(q,trigger) {
   backPill.hidden=false;backDismiss.hidden=false;placeBack();
   statusFilter="all";
   ["all","pending","blocked","released"].forEach(function(k){const x=document.getElementById("flt-"+k);if (x) x.classList.toggle("active",k==="all");});
+  // Open the draft's own conversation, so its older replies load even when the room has moved on.
+  const tid=q.thread_id||q.qid;
+  if (tid && focusedThreadId!==tid) {
+    focusedThreadId=tid;
+    document.getElementById("btn-show-all-threads").style.display="inline-flex";
+    noteConversation(tid,q.thread_topic||"");
+  }
   await refreshState();
   await afterLayout();
   const el=document.getElementById("held-"+q.qid);
@@ -16944,6 +17074,8 @@ function stoppedHistoryButton(container) {
       : hasOlder ? "No stopped messages in the last "+run.page*50+" older messages."
       : "No older stopped messages.";
     await refreshState();
+    // The owner moved to another room or filter meanwhile: leave their focus where it is.
+    if (room!==currentRoom || statusFilter!=="blocked") return;
     const again=document.querySelector('#feed [data-stop="more"]:not([hidden])');
     (again || readingControl() || document.body).focus({preventScroll:true});
   };
@@ -17131,6 +17263,7 @@ async function loadFeedPage(older) {
   (d.quarantine || []).forEach(function(q) {
     ensureThread(q.thread_id || q.qid, q.thread_topic, q.allowed_agents).items.push({ kind: "pending", data: q });
   });
+  retireHeldState(d.room || currentRoom, d.quarantine || []);
 
   watchLatest.disconnect();
   toolsBar.hidden=false;
@@ -17355,11 +17488,13 @@ async function loadFeedPage(older) {
       }
       if (item.kind==="pending") {
         const q=item.data;
+        div.dataset.draftKey=planKey(q);
+        div.classList.add("held-card");
+        heldLatest.set(planKey(q),q);
         heldNewer(div,q);
         if (!q.blob_id) {
           div.dataset.text="1";
-          div.dataset.planKey=planKey(q);
-          const st=planCache.get(div.dataset.planKey);
+          const st=planCache.get(div.dataset.draftKey);
           if (st) heldPaint(div,q,st); else heldPlan(q,false);
         }
       }
