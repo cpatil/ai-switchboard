@@ -49,6 +49,23 @@ const none=T.view(rows,{q:"zzz"},topics);
 out.counts=[none.matched,none.loaded,none.filtered,T.countText(none),T.countText(T.view(rows,{},topics)),T.countText(T.view([],{},topics))].join("|");
 out.ages=[T.ageText(0,30000),T.ageText(0,600000),T.ageText(0,7200000),T.ageText(0,3*86400000)].join(",");
 out.preview=T.previewLine("  line one\n\n line two  ")+"|"+T.previewLine("");
+// Stage 3 (#447): To uses the server's derived_to; From and To sort, ties by the date order.
+const p3=[
+  {id:20,thread_id:20,sender:"admin",recipient:"all",derived_to:["claude-1","gemini-1"],content:"a",created_at:at("00")},
+  {id:21,thread_id:20,sender:"gemini-1",recipient:"claude-1",content:"b",created_at:at("10")},
+  {id:22,thread_id:20,sender:"claude-1",recipient:"all",content:"c",created_at:at("20")},
+  {id:23,thread_id:20,sender:"chatgpt-3",recipient:"all",derived_to:["gemini-1"],content:"d",created_at:at("20")},
+  {id:24,thread_id:20,sender:"admin",recipient:"all",content:"e",created_at:at("30")}];
+const r3=T.rows(p3,[]), none3=new Map();
+out.toAll=keys(T.view(r3,{to:"all",order:"asc"},none3));
+out.toClaude=keys(T.view(r3,{to:"claude-1",order:"asc"},none3));
+out.toGemini=keys(T.view(r3,{to:"gemini-1",order:"asc"},none3));
+out.toOpts=T.options(r3,none3).to.join(",");
+out.fromAsc=keys(T.view(r3,{col:"from",dir:"asc",order:"asc"},none3));
+out.fromAscNewest=keys(T.view(r3,{col:"from",dir:"asc",order:"desc"},none3));
+out.fromDesc=keys(T.view(r3,{col:"from",dir:"desc",order:"asc"},none3));
+out.toAsc=keys(T.view(r3,{col:"to",dir:"asc",order:"asc"},none3));
+out.names=[T.toNames(r3[0]).join(","),T.toNames(r3[1]).join(","),T.toNames(r3[2]).join(",")].join("|");
 console.log(JSON.stringify(out));`
 	raw, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
@@ -76,6 +93,16 @@ console.log(JSON.stringify(out));`
 		"counts":   "0|6|true|Showing 0 of 6 loaded posts|Showing all 6 loaded posts|No posts loaded",
 		"ages":     "now,10m,2h,3d",
 		"preview":  "line one line two|(empty)",
+		// Stage 3: "all" is every broadcast; a handle is direct or named by the server.
+		"toAll":         "p20,p22,p23,p24",
+		"toClaude":      "p20,p21",
+		"toGemini":      "p20,p23",
+		"toOpts":        "all,claude-1,gemini-1",
+		"fromAsc":       "p20,p24,p23,p22,p21",
+		"fromAscNewest": "p24,p20,p23,p22,p21",
+		"fromDesc":      "p21,p22,p23,p20,p24",
+		"toAsc":         "p21,p20,p23,p22,p24",
+		"names":         "claude-1,gemini-1|claude-1|",
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -93,7 +120,7 @@ func TestTable415PageShape(t *testing.T) {
 		`id="view-table" aria-pressed="false"`,
 		`<div id="t415-bar" class="t415-bar" role="search" aria-label="Filter loaded posts" hidden></div>
       <div id="feed"`,
-		`dh.setAttribute("aria-sort",st.order==="asc" ? "ascending" : "descending");`,
+		`if (on) h.setAttribute("aria-sort",asc ? "ascending" : "descending");`,
 		`"ab_feed_view|"+(API_PREFIX||location.pathname)`,
 		`body.textContent=r.text;`,
 		`renderReferences(body,r.ms);`,
@@ -109,7 +136,7 @@ func TestTable415PageShape(t *testing.T) {
 		// targets; detail rows anchor; reset on every topic change.
 		".t415-wrap {min-width:0;container-type:inline-size;}",
 		"@container (max-width:759.98px){",
-		"if (tableState) tableState.q=q.value;",
+		"tableState.q=q.value;}",
 		"el=card && card.dataset.draftKey===planKey(q) ? card : null;",
 		"historyOpen.add(API_PREFIX+\"|\"+currentRoom+\"|\"+r.jt);",
 		"#feed tr.t415-row,#feed tr.t415-detail",
@@ -121,6 +148,19 @@ func TestTable415PageShape(t *testing.T) {
 		"ord.disabled=feedView===\"table\";",
 		"clearMap();closeMap();clearTableView();",
 		"var feedView=\"threads\", tableState=null,",
+		// Stage 3 (#447, #448, #450): search is a POST on submit; results end on any change;
+		// sort works on narrow cards; Back returns to the table row; a visibility change reloads.
+		`apiFetch("/api/search",{method:"POST"`,
+		`q.onkeydown=function(ev){if (ev.key==="Enter" && canSearch(tableState))`,
+		"function endSearch() {",
+		"from.onchange=function(){endSearch();",
+		".t415-sortbar {display:flex;}",
+		`sortHead(th(""),"from","From");sortHead(th(""),"to","To");`,
+		"if (b.table) {await backToTable(b);return;}",
+		"src.table ? \"the table\"",
+		"armTableBack(captureSource(trigger));",
+		"if (d.visibility_key && visKey && d.visibility_key!==visKey) {visKey=d.visibility_key;visibilityChanged();resetFeed();reloadFeed=true;return;}",
+		"if (r.kind!==\"held\" && !cachedPosts.has(r.id)) {",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page missing %q", want)
@@ -134,5 +174,13 @@ func TestTable415PageShape(t *testing.T) {
 		if strings.Contains(page[i:j], bad) {
 			t.Errorf("Table view code uses %s", bad)
 		}
+	}
+	// Search terms are never kept: the table saves only the view choice, and no search URL exists.
+	ui := page[i:j]
+	if strings.Count(ui, "localStorage.setItem(") != strings.Count(ui, "localStorage.setItem(viewKey(),") || strings.Contains(ui, "sessionStorage") {
+		t.Error("Table view code stores more than the view choice")
+	}
+	if strings.Contains(page, "/api/search?") {
+		t.Error("search terms in a URL")
 	}
 }

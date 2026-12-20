@@ -174,6 +174,8 @@ type Message struct {
 	TokenID       string       `json:"token_id,omitempty"`
 	PrivacyNote   string       `json:"privacy_note,omitempty"`
 	CreatedAt     string       `json:"created_at"`
+	// Per viewer, per read; never stored (stage 3, #447).
+	DerivedTo []string `json:"derived_to,omitempty"`
 }
 
 type QuarantinedPost struct {
@@ -3796,6 +3798,7 @@ func (b *Board) saveBlobsUnlocked(items []BlobRecord) error {
 }
 
 func (b *Board) appendMessageUnlocked(m Message) error {
+	m.DerivedTo = nil
 	rec, err := encryptPayloadPQ(b.ek, "msg", m.ID, m)
 	if err != nil {
 		return err
@@ -6031,6 +6034,8 @@ type messageHeader struct {
 	ID, ThreadID              int
 	Room, Status, ThreadTopic string
 	AllowedAgents             []string
+	// 4.15.0: a From filter or a cited author needs no decrypt (#450).
+	Sender string
 }
 type messageIndex struct {
 	byWriter   map[string][]int
@@ -6056,6 +6061,7 @@ func (b *Board) decodeMessage(line []byte) (Message, error) {
 	if err := decryptPayloadPQ(b.dk, "msg", rec, &m); err != nil {
 		return m, err
 	}
+	m.DerivedTo = nil
 	if m.Status == "" {
 		m.Status = "released"
 	}
@@ -6160,7 +6166,7 @@ func (b *Board) indexUnlocked() (*messageIndex, error) {
 		if slices.Contains(m.Flags, "open_question") || slices.Contains(m.Flags, "action_needed") {
 			itemOwner = m.TokenID
 		}
-		ix.add(messageHeader{ResolvesID: m.ResolvesID, ItemOwner: itemOwner, Priority: priority, PriorityWriter: writer, DueAt: m.DueAt, FlagMask: flagBits(m.Flags), PriorityCount: uint8(priorityCount(m.Flags)), Summary: m.Summary, ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents}, pos)
+		ix.add(messageHeader{ResolvesID: m.ResolvesID, ItemOwner: itemOwner, Priority: priority, PriorityWriter: writer, DueAt: m.DueAt, FlagMask: flagBits(m.Flags), PriorityCount: uint8(priorityCount(m.Flags)), Summary: m.Summary, ID: m.ID, ThreadID: m.ThreadID, Room: m.Room, Status: m.Status, ThreadTopic: m.ThreadTopic, AllowedAgents: m.AllowedAgents, Sender: m.Sender}, pos)
 		if len(ix.meta)%indexGroup == 0 {
 			b.checkpoint(ix, fi)
 		}
@@ -6299,6 +6305,7 @@ func (b *Board) readWithPins(cred *AgentCredential, room string, threadID, limit
 				_ = f.Close()
 			}
 		}()
+		var der *recipientDeriver
 		loadPin := func(tid int) error {
 			if pins == nil {
 				return nil
@@ -6377,6 +6384,10 @@ func (b *Board) readWithPins(cred *AgentCredential, room string, threadID, limit
 					return err
 				}
 			}
+			if der == nil {
+				der = b.newDeriver(ix, pol, cred, room)
+			}
+			full.DerivedTo = der.derive(full)
 			if priorities != nil && cred.Role == "admin" {
 				k := threadKey{room, m.ThreadID}
 				mark := ix.threadInfo[k].priority
@@ -6394,6 +6405,410 @@ func (b *Board) readWithPins(cred *AgentCredential, room string, threadID, limit
 	return out, held, err
 }
 
+// 4.15.0 stage 3 (#444, #447, #448, #450): who a post sent to @all names, worked out on the server
+// for each viewer from what that viewer can read now, so the Table, search and agents agree.
+// Plain text only: fenced and inline code and quoted lines never count, as in the Requests parser.
+var (
+	derivedFence   = regexp.MustCompile("(?s)```.*?```")
+	derivedSpan    = regexp.MustCompile("`[^`\n]*`")
+	derivedMention = regexp.MustCompile(`(?:^|[^\w@])@([A-Za-z0-9](?:[\w.-]*[A-Za-z0-9])?)`)
+	derivedLink    = regexp.MustCompile(`\[[^\]]*\]\([^)]*\)`)
+	derivedURL     = regexp.MustCompile(`(?i)\b(?:https?|ftp)://\S+`)
+	derivedConv    = regexp.MustCompile(`(?i)\b(?:conversation|conv|thread)\s*(?::|#|\s)\s*#?\d+`)
+	derivedCite    = regexp.MustCompile(`(?:^|[^\w#:])(?:#|msg:)(\d+)`)
+)
+
+func plainTextLines(s string) []string {
+	lines := strings.Split(derivedFence.ReplaceAllString(s, " "), "\n")
+	out := lines[:0]
+	for _, l := range lines {
+		if strings.HasPrefix(strings.TrimLeftFunc(l, unicode.IsSpace), ">") {
+			continue
+		}
+		out = append(out, derivedSpan.ReplaceAllString(l, " "))
+	}
+	return out
+}
+
+// A direct recipient wins: nothing is derived. Otherwise: known handles mentioned in plain text
+// ("@owner" is the owner, "admin"), plus the authors of cited posts this viewer can read now.
+// Never the sender. Sorted, once each. An unreadable, deleted or missing post adds nothing.
+func derivedRecipients(m Message, known func(string) bool, author func(int) (string, bool)) []string {
+	if m.Recipient != "" && m.Recipient != "all" {
+		return nil
+	}
+	if !strings.ContainsAny(m.Content, "@#:") {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, l := range plainTextLines(m.Content) {
+		for _, g := range derivedMention.FindAllStringSubmatch(l, -1) {
+			h := g[1]
+			if h == "owner" {
+				h = "admin"
+			}
+			if known(h) {
+				set[h] = true
+			}
+		}
+		t := derivedConv.ReplaceAllString(derivedURL.ReplaceAllString(derivedLink.ReplaceAllString(l, " "), " "), " ")
+		for _, g := range derivedCite.FindAllStringSubmatch(t, -1) {
+			if id, err := strconv.Atoi(g[1]); err == nil && id > 0 && id != m.ID {
+				if a, ok := author(id); ok {
+					set[a] = true
+				}
+			}
+		}
+	}
+	delete(set, m.Sender)
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for h := range set {
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (ix *messageIndex) slotOf(id int) int {
+	i := sort.Search(len(ix.meta), func(i int) bool { return ix.meta[i].ID >= id })
+	if i < len(ix.meta) && ix.meta[i].ID == id {
+		return i
+	}
+	return -1
+}
+
+// One viewer, one room, one request: handles and cited authors are looked up once each, from
+// the index alone (the sender is in each header), so no cited post is decrypted.
+type recipientDeriver struct {
+	b       *Board
+	ix      *messageIndex
+	pol     PrivacyPolicy
+	cred    *AgentCredential
+	room    string
+	known   map[string]bool
+	authors map[int]string
+	lookups int
+}
+
+func (b *Board) newDeriver(ix *messageIndex, pol PrivacyPolicy, cred *AgentCredential, room string) *recipientDeriver {
+	return &recipientDeriver{b: b, ix: ix, pol: pol, cred: cred, room: room, authors: map[int]string{}}
+}
+
+// Known: the owner, and active agents invited to this room.
+func (d *recipientDeriver) isKnown(h string) bool {
+	if d.known == nil {
+		d.known = map[string]bool{"admin": true}
+		list, _ := d.b.loadAgentsUnlocked()
+		for _, c := range list {
+			if !c.Revoked && !isCredentialExpired(c) && c.Role != "admin" && isAgentAllowedInRoom(d.pol, &c, d.room) {
+				d.known[c.Agent] = true
+			}
+		}
+	}
+	return d.known[h]
+}
+
+func (d *recipientDeriver) author(id int) (string, bool) {
+	if a, ok := d.authors[id]; ok {
+		return a, a != ""
+	}
+	d.lookups++
+	a := ""
+	if i := d.ix.slotOf(id); i >= 0 {
+		h := d.ix.meta[i]
+		if h.Sender != "" && (h.Status != "blocked" || d.cred.Role == "admin") && isAgentAllowedInRoom(d.pol, d.cred, h.Room) && isAgentAllowedInThread(d.pol, d.cred, h.Room, h.ThreadID, h.AllowedAgents) {
+			a = h.Sender
+		}
+	}
+	d.authors[id] = a
+	return a, a != ""
+}
+
+func (d *recipientDeriver) derive(m Message) []string {
+	return derivedRecipients(m, d.isKnown, d.author)
+}
+
+// Changes whenever what this viewer may read can change without a new post: another sign-in, an
+// access-list edit, or a rewrite of the history file (a deleted topic or post). The dashboard drops
+// search results, derived recipients and Back targets from an older key and reloads the topic.
+func (b *Board) VisibilityKey(cred *AgentCredential) string {
+	key := ""
+	_ = b.withLock(false, func() error {
+		pol := b.loadPolicyUnlocked()
+		h := sha256.New()
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00", cred.Role, cred.Agent, cred.ID)
+		acl, _ := json.Marshal([]any{pol.RoomACLs, pol.ThreadACLs, pol.MessageFloor})
+		h.Write(acl)
+		if fi, err := os.Stat(b.messagesPath); err == nil {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				fmt.Fprintf(h, "\x00%d-%d", st.Dev, st.Ino)
+			}
+		}
+		key = hex.EncodeToString(h.Sum(nil))[:16]
+		return nil
+	})
+	return key
+}
+
+// Search (#447, #448, #450). Read-only, with the same visibility as a read: metadata (room, thread,
+// access lists, status, sender, an exact #N) is checked before any post is decrypted. Each request
+// does bounded work and returns a cursor at the scan boundary, so a page with no matches still
+// moves on. The terms are never logged, stored or put in a URL.
+var (
+	searchScanCap  = 5000
+	searchByteCap  = 2 << 20
+	searchTimeCap  = 150 * time.Millisecond
+	searchSlots    = make(chan struct{}, 2)
+	searchExactID  = regexp.MustCompile(`^#([1-9]\d{0,9})$`)
+	errSearchArgs  = errors.New("INVALID_SEARCH")
+	errSearchBusy  = errors.New("SEARCH_BUSY: another search is running; retry in a second")
+	errSearchCurse = errors.New("INVALID_CURSOR: this search cursor is not valid here; start the search again")
+)
+
+const (
+	searchMaxQ     = 200
+	searchMaxLimit = 100
+)
+
+type searchArgs struct {
+	Room     string `json:"room"`
+	Q        string `json:"q"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	ThreadID int    `json:"thread_id"`
+	Cursor   string `json:"cursor"`
+	Limit    int    `json:"limit"`
+}
+
+type searchPage struct {
+	Messages  []Message `json:"messages"`
+	Next      string    `json:"next_cursor"`
+	Done      bool      `json:"done"`
+	Through   string    `json:"searched_through_at,omitempty"`
+	Stopped   string    `json:"stopped,omitempty"`
+	Scanned   int       `json:"-"`
+	BytesRead int       `json:"-"`
+}
+
+// One validation for POST /api/search and MCP board_search. Errors never repeat the terms.
+func (a *searchArgs) normalize() error {
+	a.Room = cleanToken(a.Room, "general")
+	a.Q = strings.TrimSpace(a.Q)
+	if utf8.RuneCountInString(a.Q) > searchMaxQ {
+		return fmt.Errorf("%w: q is limited to %d characters", errSearchArgs, searchMaxQ)
+	}
+	a.From = strings.TrimPrefix(strings.TrimSpace(a.From), "@")
+	a.To = strings.TrimPrefix(strings.TrimSpace(a.To), "@")
+	if len(a.From) > 64 || len(a.To) > 64 || len(a.Cursor) > 64 {
+		return fmt.Errorf("%w: from, to and cursor are limited to 64 characters", errSearchArgs)
+	}
+	if a.ThreadID < 0 {
+		return fmt.Errorf("%w: thread_id must be 0 or a thread number", errSearchArgs)
+	}
+	if a.Q == "" && a.From == "" && a.To == "" {
+		return fmt.Errorf("%w: give q, from or to", errSearchArgs)
+	}
+	if a.Limit == 0 {
+		a.Limit = 50
+	}
+	a.Limit = min(searchMaxLimit, max(1, a.Limit))
+	return nil
+}
+
+func searchCursor(id int) string {
+	return base64.RawURLEncoding.EncodeToString([]byte("search:" + strconv.Itoa(id)))
+}
+
+func parseSearchCursor(c string) (int, bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil || !bytes.HasPrefix(raw, []byte("search:")) {
+		return 0, false
+	}
+	id, err := strconv.Atoi(string(raw[len("search:"):]))
+	return id, err == nil && id > 0
+}
+
+func searchTo(m Message, to string) bool {
+	switch to {
+	case "":
+		return true
+	case "all":
+		return m.Recipient == "" || m.Recipient == "all"
+	case "owner":
+		to = "admin"
+	}
+	return m.Recipient == to || slices.Contains(m.DerivedTo, to)
+}
+
+func (b *Board) Search(ctx context.Context, cred *AgentCredential, a searchArgs) (searchPage, error) {
+	var page searchPage
+	select {
+	case searchSlots <- struct{}{}:
+		defer func() { <-searchSlots }()
+	default:
+		return page, errSearchBusy
+	}
+	err := b.withLock(false, func() error {
+		start := time.Now()
+		pol := b.loadPolicyUnlocked()
+		if err := checkAgentActive(pol, cred); err != nil {
+			return err
+		}
+		if !isAgentAllowedInRoom(pol, cred, a.Room) {
+			return errors.New("room access denied")
+		}
+		ix, err := b.indexUnlocked()
+		if err != nil {
+			return err
+		}
+		var slots []int
+		if a.ThreadID > 0 {
+			k := threadKey{a.Room, a.ThreadID}
+			i, found := ix.roots[k]
+			if !found {
+				return missingThread(a.Room, a.ThreadID)
+			}
+			if !isAgentAllowedInThread(pol, cred, a.Room, a.ThreadID, ix.meta[i].AllowedAgents) {
+				return errors.New("thread access denied")
+			}
+			slots = ix.threads[k]
+		}
+		n := len(ix.meta)
+		if slots != nil {
+			n = len(slots)
+		}
+		slot := func(i int) int {
+			if slots != nil {
+				return slots[i]
+			}
+			return i
+		}
+		hi, lo := n, 0
+		if a.Cursor != "" {
+			before, ok := parseSearchCursor(a.Cursor)
+			if !ok {
+				return errSearchCurse
+			}
+			hi = sort.Search(n, func(i int) bool { return ix.meta[slot(i)].ID >= before })
+		}
+		q, exact := strings.ToLower(a.Q), 0
+		if g := searchExactID.FindStringSubmatch(a.Q); g != nil {
+			exact, _ = strconv.Atoi(g[1])
+			j := sort.Search(n, func(i int) bool { return ix.meta[slot(i)].ID >= exact })
+			if j < hi && ix.meta[slot(j)].ID == exact {
+				lo, hi = j, j+1
+			} else {
+				lo, hi = 0, 0
+			}
+		}
+		title := func(tid int) string {
+			if i, ok := ix.roots[threadKey{a.Room, tid}]; ok && ix.meta[i].ThreadTopic != "" {
+				return ix.meta[i].ThreadTopic
+			}
+			return "Thread #" + strconv.Itoa(tid)
+		}
+		var f *os.File
+		defer func() {
+			if f != nil {
+				_ = f.Close()
+			}
+		}()
+		der := b.newDeriver(ix, pol, cred, a.Room)
+		last, lastRead, through := -1, -1, ""
+		for i := hi - 1; i >= lo; i-- {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			// Hidden posts cost a header check each and never stop a page on their own: the
+			// cursor only ever lands on a post this viewer can read, so it reveals nothing.
+			if page.Scanned > 0 && time.Since(start) > searchTimeCap {
+				page.Stopped = "time"
+				break
+			}
+			s := slot(i)
+			h := ix.meta[s]
+			if h.Room != a.Room || (a.ThreadID != 0 && h.ThreadID != a.ThreadID) || (h.Status == "blocked" && cred.Role != "admin") || !isAgentAllowedInThread(pol, cred, a.Room, h.ThreadID, h.AllowedAgents) {
+				continue
+			}
+			if page.Scanned >= searchScanCap {
+				page.Stopped = "scan"
+				break
+			}
+			if a.From != "" && h.Sender != a.From {
+				page.Scanned++
+				last = i
+				continue
+			}
+			// The first post of a page is always read, however long, so the search moves on.
+			if page.Scanned > 0 && page.BytesRead+ix.pos[s].n > searchByteCap {
+				page.Stopped = "bytes"
+				break
+			}
+			m, err := b.readIndexed(ix, pol, s, &f)
+			if err != nil {
+				return err
+			}
+			page.BytesRead += ix.pos[s].n
+			page.Scanned++
+			last, lastRead, through = i, i, m.CreatedAt
+			if exact > 0 {
+				if m.ID != exact {
+					continue
+				}
+			} else if q != "" && !strings.Contains(strings.ToLower(m.Content), q) && !strings.Contains(strings.ToLower(title(m.ThreadID)), q) {
+				continue
+			}
+			m.DerivedTo = der.derive(m)
+			if !searchTo(m, a.To) {
+				continue
+			}
+			page.Messages = append(page.Messages, m)
+			if len(page.Messages) >= a.Limit {
+				page.Stopped = "limit"
+				break
+			}
+		}
+		if last >= 0 && last != lastRead {
+			if m, err := b.readIndexed(ix, pol, slot(last), &f); err == nil {
+				through = m.CreatedAt
+			}
+		}
+		page.Through = through
+		if page.Stopped == "" || last < 0 {
+			page.Done = true
+		} else {
+			page.Next = searchCursor(ix.meta[slot(last)].ID)
+		}
+		return nil
+	})
+	if page.Messages == nil {
+		page.Messages = []Message{}
+	}
+	return page, err
+}
+
+func formatSearchForAgent(room string, p searchPage) string {
+	var sb strings.Builder
+	if len(p.Messages) == 0 {
+		fmt.Fprintf(&sb, "No matches in this part of #%s.", room)
+	} else {
+		sb.WriteString(strings.TrimRight(formatMessagesForAgent(room, p.Messages, 0), "\n"))
+	}
+	back := ""
+	if p.Through != "" && len(p.Through) >= 16 {
+		back = " (searched back to " + strings.Replace(p.Through[:16], "T", " ", 1) + " UTC)"
+	}
+	if p.Done {
+		fmt.Fprintf(&sb, "\n\nSEARCH DONE%s", back)
+	} else {
+		fmt.Fprintf(&sb, "\n\nSEARCH MORE cursor=%s%s. Pass this cursor to board_search to continue. It is not a since_id.", p.Next, back)
+	}
+	return sb.String()
+}
+
 // Cache only complete groups. No additional writes on the normal single-message
 // path. A missing or unreadable checkpoint simply shortens the restored prefix.
 const indexGroup = 128
@@ -6408,7 +6823,7 @@ func (b *Board) checkpointPath(start int) string {
 }
 func indexDomain(fi os.FileInfo) string {
 	st := fi.Sys().(*syscall.Stat_t)
-	return fmt.Sprintf("offsets-v6-%d-%d", st.Dev, st.Ino)
+	return fmt.Sprintf("offsets-v7-%d-%d", st.Dev, st.Ino)
 }
 func (b *Board) checkpoint(ix *messageIndex, fi os.FileInfo) {
 	n := len(ix.meta)
@@ -6794,6 +7209,7 @@ func (b *Board) ClearRoom(cred *AgentCredential, room string) (int, error) {
 				removed++
 				continue
 			}
+			m.DerivedTo = nil
 			rec, err := encryptPayloadPQ(b.ek, "msg", m.ID, m)
 			if err != nil {
 				return err
@@ -8780,6 +9196,9 @@ func formatMessagesForAgent(room string, msgs []Message, heldCount int) string {
 			}
 			topicInfo += fmt.Sprintf(" [%s through #%d, request #%d]", kind, m.Summary.ThroughID, m.Summary.RequestID)
 		}
+		if len(m.DerivedTo) > 0 {
+			topicInfo += " [names: @" + strings.Join(m.DerivedTo, ", @") + "]"
+		}
 		blobTag := ""
 		if m.BlobID != "" {
 			blobTag = fmt.Sprintf(" [blob_id=%s]", m.BlobID)
@@ -8822,6 +9241,22 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 					"limit":     map[string]any{"type": "integer", "description": "Max messages (1-200, default: 25).", "default": 25},
 					"before_id": map[string]any{"type": "integer", "description": "Return history strictly before this message ID. Omit since_id."},
 					"since_id":  map[string]any{"type": "integer", "description": "Only return messages newer than this ID.", "default": 0},
+				},
+			},
+		},
+		{
+			"name":        "board_search",
+			"description": "Search posts you can read in one room, newest first. q matches post text or thread title (case-insensitive, at most 200 characters), or exactly one post as #N. from filters by sender; to filters by recipient: to=all for posts sent to everyone, to=<handle> for posts sent to that handle or sent to everyone and naming it (an @mention or a cited post of theirs). Each call does bounded work: continue with the cursor from SEARCH MORE until SEARCH DONE. A search cursor is never a since_id.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room":      map[string]any{"type": "string", "description": "Room name (default: 'general').", "default": "general"},
+					"q":         map[string]any{"type": "string", "description": "Text, thread title or #N (at most 200 characters)."},
+					"from":      map[string]any{"type": "string", "description": "Sender handle."},
+					"to":        map[string]any{"type": "string", "description": "Recipient handle, or all."},
+					"thread_id": map[string]any{"type": "integer", "description": "Optional conversation ID (0 = whole room).", "default": 0},
+					"cursor":    map[string]any{"type": "string", "description": "From SEARCH MORE, to continue the same search."},
+					"limit":     map[string]any{"type": "integer", "description": "Max matches per call (1-100, default: 25).", "default": 25},
 				},
 			},
 		},
@@ -9117,6 +9552,19 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 			}
 			return toolResult(idVal, text+fmt.Sprintf("NEXT since_id=%d", next), false)
 
+		case "board_search":
+			a := searchArgs{Room: strArg("room", "general"), Q: strArg("q", ""), From: strArg("from", ""), To: strArg("to", ""), ThreadID: intArg("thread_id", 0), Cursor: strArg("cursor", ""), Limit: intArg("limit", 25)}
+			if err := a.normalize(); err != nil {
+				return toolResult(idVal, err.Error(), true)
+			}
+			page, err := b.Search(ctx, cred, a)
+			if err != nil {
+				if errors.Is(err, errSearchBusy) || errors.Is(err, errSearchCurse) {
+					return toolResult(idVal, err.Error(), true)
+				}
+				return toolResult(idVal, "Access denied: "+err.Error(), true)
+			}
+			return toolResult(idVal, formatSearchForAgent(a.Room, page), false)
 		case "board_read":
 			if intArg("since_id", 0) < 0 || intArg("before_id", 0) < 0 || intArg("since_id", 0) > 0 && intArg("before_id", 0) > 0 {
 				return toolResult(idVal, "use one nonnegative cursor", true)
@@ -10853,6 +11301,54 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			return
 		}
 
+		// Search terms travel only in this POST body: never in a URL, a log line or saved state.
+		if subPath == "/api/search" {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", http.MethodPost)
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "search is a POST with a JSON body"})
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", true)
+			if !ok {
+				return
+			}
+			var a searchArgs
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&a); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": "INVALID_SEARCH", "error": "the body must be JSON with room, q, from, to, thread_id, cursor and limit"})
+				return
+			}
+			if err := a.normalize(); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": "INVALID_SEARCH", "error": err.Error()})
+				return
+			}
+			page, err := b.Search(r.Context(), cred, a)
+			if err != nil {
+				switch {
+				case r.Context().Err() != nil:
+				case errors.Is(err, errSearchBusy):
+					w.Header().Set("Retry-After", "1")
+					writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "code": "SEARCH_BUSY", "error": err.Error()})
+				case errors.Is(err, errSearchCurse):
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": "INVALID_CURSOR", "error": err.Error()})
+				case writeMissingThread(w, err):
+				default:
+					status := http.StatusForbidden
+					if strings.Contains(err.Error(), "lockdown") {
+						status = http.StatusServiceUnavailable
+					}
+					writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+				}
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "room": a.Room, "messages": page.Messages, "next_cursor": page.Next,
+				"done": page.Done, "searched_through_at": page.Through, "stopped": page.Stopped, "visibility_key": b.VisibilityKey(cred)})
+			return
+		}
+
 		if subPath == "/api/messages" {
 			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyCap)
 			b, entry, cred, isOwner, ok := resolveAndAuthenticate(w, r, urlBoardID, "", r.Method != http.MethodGet)
@@ -10942,6 +11438,7 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					"agent":          cred.Agent,
 					"role":           cred.Role,
 					"agent_handles":  agentHandles,
+					"visibility_key": b.VisibilityKey(cred),
 					"held_count":     heldCount,
 					"messages":       msgs,
 					"priorities":     priorities,
@@ -12742,14 +13239,21 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .t415-muted {color:var(--muted);}
   .t415-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;}
   .t415-empty {padding:24px 12px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:12px;}
+  .t415-named {color:var(--text);}
+  .t415-sortbar {display:none;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 6px;font-size:12px;color:var(--muted);}
+  .t415-sortbar select {min-height:32px;font-size:13px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);padding:3px 6px;margin-left:4px;}
+  .t415-sortbar .btn,.t415-searchbar .btn {min-height:32px;font-size:12.5px;}
+  .t415-searchbar {display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 8px;}
+  .t415-searchbar .btn[aria-disabled="true"] {opacity:.65;cursor:progress;}
+  .t415-err {color:var(--tx-bad);font-size:13px;}
   /* Stacked cards when the table itself is narrower than 760 px, whatever the viewport (#434.1):
      below that the fixed columns would leave the preview too little room. */
   @container (max-width:759.98px){
     .t415,.t415 tbody,.t415 tr,.t415 td {display:block;width:auto;}
     .t415 colgroup {display:none;}
-    .t415 thead tr {display:flex;}
-    .t415 thead th {display:none;border:0;}
-    .t415 thead th.t415-date {display:block;padding:4px 2px;}
+    /* Cards have no column headers: the Sort control above them sorts by Date, From or To. */
+    .t415 thead {display:none;}
+    .t415-sortbar {display:flex;}
     .t415 tbody tr.t415-row {display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:8px 2px;border-bottom:1px solid var(--border);}
     .t415 tbody tr.t415-row td {padding:0;border:0;min-width:0;background:none;}
     .t415 tbody tr.t415-row:hover,.t415 tbody tr.t415-row.open {background:var(--surface-2);}
@@ -14264,6 +14768,14 @@ addEventListener("resize",placeBack);
 backDismiss.onclick=clearBack;
 // Where the reader was: the message holding the trigger, or else the row under the reading line.
 function captureSource(trigger) {
+  // From a Table row (4.15.0 stage 3, #441): the row, its control or #N chip, and where it was.
+  // No filter text or search terms are kept here: the table's live state still holds them.
+  if (feedView==="table" && trigger && trigger.isConnected && trigger.closest && trigger.closest("#feed .t415-wrap")) {
+    const keyEl=trigger.closest("[data-key]"), key=keyEl ? keyEl.dataset.key : "", tr=key && document.getElementById("t415-"+key);
+    return {room:currentRoom,focus:focusedThreadId,filter:statusFilter,postId:0,tid:0,opened:[],
+      table:{scope:tableScope(),vis:visKey,key:key,ms:tr ? Number(tr.dataset.ms) : 0,f:tableFocusOf(trigger),
+        offset:tr ? tr.getBoundingClientRect().top-readingTop() : 0,search:!!(tableState && tableState.search)}};
+  }
   const inFeed=trigger && trigger.isConnected && trigger.closest("#feed");
   let post=inFeed ? trigger.closest(".msg[id^='post-'],.msg-pending,.msg-blocked") : null;
   let box=inFeed ? trigger.closest(".thread-box") : null;
@@ -14443,9 +14955,9 @@ async function jumpWithBack(ref,trigger) {
   closeAllPeeks();
   // From the incoming strip: Back returns to that strip row where it was on screen.
   if (src && trigger && trigger.closest && trigger.closest("#wire-tape-box")) {src.wireKey=trigger.dataset.key;src.wireTop=trigger.getBoundingClientRect().top;}
-  if (src && (src.postId || src.tid || src.wireKey)) {
+  if (src && (src.postId || src.tid || src.wireKey || src.table)) {
     backState=src;
-    document.getElementById("back-label").textContent="← Back to "+(src.wireKey ? "Happening right now" : src.postId ? "#"+src.postId : "Thread #"+src.tid);
+    document.getElementById("back-label").textContent="← Back to "+(src.table ? "the table" : src.wireKey ? "Happening right now" : src.postId ? "#"+src.postId : "Thread #"+src.tid);
     backPill.hidden=false;backDismiss.hidden=false;placeBack();
   }
   // A target that is gone leaves no Back behind.
@@ -14458,6 +14970,7 @@ backPill.onclick=async function() {
   if (b.room!==currentRoom) return;
   statusFilter=b.filter;
   ["all","pending","blocked","released"].forEach(function(k){const x=document.getElementById("flt-"+k);if (x) x.classList.toggle("active",k===b.filter);});
+  if (b.table) {await backToTable(b);return;}
   b.opened.forEach(function(k){expandedMsgs.add(k);foldedMessages.delete(k);});
   // The source row comes back open, even if a newer message has arrived below it.
   if (b.postId) {expandedMsgs.add("released:"+b.postId);foldedMessages.delete("released:"+b.postId);}
@@ -17680,14 +18193,14 @@ const TABLE415=(function(){
       if (m.status==="held" || m.status==="pending") return;
       out.push({key:"p"+m.id,kind:m.status==="blocked" ? "stopped" : "released",id:m.id,tid:m.thread_id||m.id,jt:m.thread_id||m.id,
         topic:m.thread_topic||"",from:m.sender||"",to:m.recipient||"all",ms:Date.parse(m.created_at)||0,
-        text:m.content||(m.blob_id ? "(file)" : "")});
+        dto:Array.isArray(m.derived_to) ? m.derived_to.slice() : [],text:m.content||(m.blob_id ? "(file)" : "")});
     });
     (held||[]).forEach(function(q){
       // A draft that starts a new thread has no thread yet: it groups under tid 0, and the Threads
       // view shows it under its own held number (jt).
       out.push({key:"h"+q.qid,kind:"held",id:q.qid,tid:q.thread_id||0,jt:q.thread_id||q.qid,
         topic:q.thread_topic||"",from:q.sender||"",to:q.recipient||"all",ms:Date.parse(q.created_at)||0,
-        text:q.content||(q.blob_id ? "(file)" : "")});
+        dto:[],text:q.content||(q.blob_id ? "(file)" : "")});
     });
     return out;
   }
@@ -17699,7 +18212,8 @@ const TABLE415=(function(){
   // filter itself always uses the thread id.
   function options(list,topics) {
     const from=new Set(), to=new Set(), th=new Map(), abc=function(a,b){return a.localeCompare(b);};
-    list.forEach(function(r){from.add(r.from);to.add(r.to);if (!th.has(r.tid)) th.set(r.tid,threadTitle(r,topics));});
+    // To: "all" (every post sent to everyone) and each handle, direct or named (stage 3, #447).
+    list.forEach(function(r){from.add(r.from);to.add(r.to);r.dto.forEach(function(h){to.add(h);});if (!th.has(r.tid)) th.set(r.tid,threadTitle(r,topics));});
     const uses=new Map();
     th.forEach(function(t){uses.set(t,(uses.get(t)||0)+1);});
     return {from:Array.from(from).sort(abc),to:Array.from(to).sort(abc),
@@ -17718,15 +18232,25 @@ const TABLE415=(function(){
     return r.text.toLowerCase().indexOf(q)>=0 || threadTitle(r,topics).toLowerCase().indexOf(q)>=0;
   }
   const STATUS={all:"",released:"released",blocked:"stopped",pending:"held"};
-  // f: {order:"asc"|"desc", from, to, tid ("" = any), q, status (the feed's All/Needs OK/Sent/Stopped)}.
+  // A post's recipients: its direct recipient, or for a post sent to everyone the handles the server
+  // found it names for this viewer (derived_to). The browser never works these out itself.
+  function toNames(r) {return r.to!=="all" ? [r.to] : r.dto;}
+  // "all" is every post sent to everyone, named handles or not; a handle is direct or named.
+  function toMatch(r,to) {return !to || (to==="all" ? r.to==="all" : r.to===to || r.dto.indexOf(to)>=0);}
+  // Sort keys for From and To. A plain broadcast sorts after every named recipient.
+  const COLS={from:function(r){return r.from;},to:function(r){return r.to!=="all" ? r.to : r.dto.length ? r.dto.join(",") : "\uffff";}};
+  // f: {order:"asc"|"desc" (the date order), col:"date"|"from"|"to", dir:"asc"|"desc" (for From and
+  // To), from, to, tid ("" = any), q, status (the feed's All/Needs OK/Sent/Stopped)}.
+  // Ties on From or To go by the date order, then kind, id and key.
   function view(list,f,topics) {
     f=f||{};
     const q=String(f.q||"").trim().toLowerCase(), tid=f.tid===undefined || f.tid===null || f.tid==="" ? null : Number(f.tid);
     const st=STATUS[f.status||"all"]||"";
+    const date=f.order==="asc" ? cmp : function(a,b){return cmp(b,a);}, key=COLS[f.col], dir=f.dir==="desc" ? -1 : 1;
     const out=list.filter(function(r){
-      return (!st || r.kind===st) && (!f.from || r.from===f.from) && (!f.to || r.to===f.to) &&
+      return (!st || r.kind===st) && (!f.from || r.from===f.from) && toMatch(r,f.to) &&
         (tid===null || r.tid===tid) && textMatch(r,q,topics);
-    }).sort(f.order==="asc" ? cmp : function(a,b){return cmp(b,a);});
+    }).sort(key ? function(a,b){const x=key(a), y=key(b);return (x<y ? -dir : x>y ? dir : 0) || date(a,b);} : date);
     return {rows:out,matched:out.length,loaded:list.length,filtered:!!(f.from || f.to || tid!==null || q)};
   }
   // Matched of loaded; the history line below the table gives loaded of available.
@@ -17740,7 +18264,7 @@ const TABLE415=(function(){
     return s<60 ? "now" : s<3600 ? Math.floor(s/60)+"m" : s<86400 ? Math.floor(s/3600)+"h" : Math.floor(s/86400)+"d";
   }
   function previewLine(text) {return String(text||"").replace(/\s+/g," ").trim().slice(0,240) || "(empty)";}
-  return {rows:rows,options:options,view:view,countText:countText,ageText:ageText,threadTitle:threadTitle,previewLine:previewLine};
+  return {rows:rows,options:options,view:view,countText:countText,ageText:ageText,threadTitle:threadTitle,previewLine:previewLine,toNames:toNames};
 })();
 /*TABLE415-END*/
 /*TABLEUI415-BEGIN*/
@@ -17750,10 +18274,15 @@ const TABLE415=(function(){
 // var, not let: selectThread and roomChanged read these and can run while the page is still loading,
 // before this line; a hoisted var then reads as "not the table" instead of throwing.
 var feedView="threads", tableState=null, lastTable=null, tableOwner=false, tableFocus=null, viewLoadedFor=null, tableQTimer=0;
+// Stage 3: the server's visibility key for this viewer, and the sequence number of the newest search.
+var visKey="", searchSeq=0;
 // A topic or sign-in change ends the table's filters, open and pinned rows, and any pending
 // redraw, in either view, so an A to B to A round trip starts clean (#434.5).
 function resetTableState() {
   clearTimeout(tableQTimer);tableQTimer=0;
+  endSearch();
+  // A Back to a table that no longer exists would land nowhere (#450).
+  try {if (backState && backState.table) clearBack();} catch (e) {}
   tableState=null;lastTable=null;
   const q=document.getElementById("t415-q");
   if (q) q.value="";
@@ -17772,6 +18301,7 @@ function paintViewSwitch() {
   if (bar) bar.hidden=feedView!=="table";
 }
 function setFeedView(v) {
+  if (v!=="table") endSearch();
   if (v!==feedView) {
     feedView=v;
     try {localStorage.setItem(viewKey(),v);} catch (e) {}
@@ -17782,6 +18312,8 @@ function setFeedView(v) {
 // Switch to Threads without a refresh of its own, for callers that refresh next.
 function leaveTable() {
   if (feedView!=="table") return;
+  // Search results are not kept across navigation: the filters stay, and can be searched again.
+  endSearch();
   feedView="threads";
   try {localStorage.setItem(viewKey(),"threads");} catch (e) {}
   paintViewSwitch();
@@ -17789,7 +18321,7 @@ function leaveTable() {
 // Signed out: nothing of the last session's table stays on the page or in memory (#436.3).
 function clearTableView() {
   resetTableState();
-  tableFocus=null;
+  tableFocus=null;visKey="";
   const bar=document.getElementById("t415-bar");
   if (bar) bar.hidden=true;
   ["t415-from","t415-to","t415-thread"].forEach(function(id){const el=document.getElementById(id);if (el) {el.replaceChildren();el.dataset.sig="";}});
@@ -17798,7 +18330,116 @@ function clearTableView() {
   document.querySelectorAll("#feed .t415-wrap").forEach(function(w){w.remove();});
 }
 function tableScope() {return API_PREFIX+"|"+currentRoom+"|"+(tableOwner ? "owner" : "guest");}
-function freshTableState() {return {scope:tableScope(),order:feedNewestFirst ? "desc" : "asc",from:"",to:"",tid:"",q:"",open:"",pinned:new Set()};}
+function freshTableState() {return {scope:tableScope(),order:feedNewestFirst ? "desc" : "asc",col:"date",dir:"asc",from:"",to:"",tid:"",q:"",open:"",pinned:new Set(),search:null};}
+// Server search (stage 3, #447, #448, #450). The terms go only in the POST body: never in the URL,
+// localStorage, the view key or Back. A response counts only while its search is still the current
+// one: a new submit, a filter or sort change, leaving the table, a topic or sign-in change, sign-out
+// or a visibility change all end it.
+function endSearch() {
+  searchSeq++;
+  const s=tableState && tableState.search;
+  if (!s) return;
+  if (s.ctrl) s.ctrl.abort();
+  tableState.search=null;
+}
+function visibilityChanged() {
+  endSearch();
+  try {if (backState && backState.table) clearBack();} catch (e) {}
+}
+function canSearch(st) {return !!(st && (st.q.trim() || st.from || st.to));}
+async function runTableSearch(more) {
+  const st=tableState;
+  if (!st || feedView!=="table") return;
+  if (!more) {
+    if (!canSearch(st)) return;
+    endSearch();
+    st.search={scope:tableScope(),args:{room:currentRoom,q:st.q.trim(),from:st.from,to:st.to,thread_id:st.tid ? Number(st.tid) : 0},
+      msgs:[],seen:new Set(),cursor:"",done:false,through:"",loading:false,error:"",seq:0,ctrl:null};
+  }
+  const s=st.search;
+  if (!s || s.loading || s.done) return;
+  const seq=++searchSeq;
+  s.seq=seq;s.loading=true;s.error="";s.ctrl=new AbortController();
+  redrawTable();
+  const live=function(){return tableState===st && st.search===s && s.seq===seq && s.scope===tableScope() && feedView==="table";};
+  let d=null, status=0;
+  try {
+    const res=await apiFetch("/api/search",{method:"POST",headers:{"Content-Type":"application/json"},signal:s.ctrl.signal,
+      body:JSON.stringify({room:s.args.room,q:s.args.q,from:s.args.from,to:s.args.to,thread_id:s.args.thread_id,cursor:s.cursor,limit:50})});
+    status=res.status;
+    if (status===401) {if (live()) showGate();return;}
+    d=await res.json().catch(function(){return null;});
+  } catch (e) {d=null;}
+  if (!live()) return;
+  s.loading=false;s.ctrl=null;
+  if (!d || !d.ok) {
+    s.error=status===429 ? "Search is busy. Try again in a moment." : status===403 || status===404 ? "This search is not available here." : "The search did not finish. Try again.";
+    redrawTable();
+    return;
+  }
+  if (d.visibility_key && visKey && d.visibility_key!==visKey) {visibilityChanged();refreshState();return;}
+  (d.messages||[]).forEach(function(m){if (!s.seen.has(m.id)) {s.seen.add(m.id);s.msgs.push(m);}});
+  s.cursor=d.next_cursor||"";s.done=!!d.done || !s.cursor;s.through=d.searched_through_at||s.through;
+  redrawTable();
+}
+function searchCountText(s,v,now) {
+  const n=s.msgs.length, room="#"+currentRoom;
+  let t=(v.matched!==n ? "Showing "+v.matched+" of " : "")+n+(n===1 ? " match" : " matches")+" in "+room;
+  if (s.done) t+=" (searched all of "+room+")";
+  else if (s.through) t+=" (searched back to "+tableWhen(Date.parse(s.through),now)+")";
+  return t+(s.loading ? ". Searching\u2026" : ".");
+}
+function sortTable(col,flip) {
+  const st=tableState;
+  if (col==="date") {if (st.col==="date" || flip) st.order=st.order==="asc" ? "desc" : "asc";st.col="date";}
+  else if (st.col===col || flip) {st.dir=st.dir==="asc" ? "desc" : "asc";st.col=col;}
+  else {st.col=col;st.dir="asc";}
+  // A page of results in flight was asked for in the old order; drop it, keep what came.
+  if (st.search && st.search.loading) {searchSeq++;if (st.search.ctrl) st.search.ctrl.abort();st.search.loading=false;st.search.ctrl=null;}
+  redrawTable();
+}
+function toWho(h) {return h==="admin" ? "owner" : h;}
+function toLabel(r) {
+  if (r.to!=="all") return "@"+toWho(r.to);
+  return r.dto.length ? r.dto.map(function(h){return "@"+toWho(h)+" (all)";}).join(", ") : "@all";
+}
+// Back to the table: only to the same board, topic, sign-in and access, to the same row and control;
+// if the row has gone (or was a search result), to the nearest row by date, else the count.
+function armTableBack(src) {
+  if (!src || !src.table) return;
+  backState=src;
+  document.getElementById("back-label").textContent="\u2190 Back to the table";
+  backPill.hidden=false;backDismiss.hidden=false;placeBack();
+}
+async function backToTable(b) {
+  const t=b.table;
+  if (t.scope!==tableScope() || t.vis!==visKey || !tableState) {toast("The table has changed since you left it.");return;}
+  if ((b.focus||0)!==focusedThreadId) {
+    focusedThreadId=b.focus||0;
+    document.getElementById("btn-show-all-threads").style.display=focusedThreadId>0 ? "inline-flex" : "none";
+    noteConversation(focusedThreadId,"");
+  }
+  feedView="table";
+  try {localStorage.setItem(viewKey(),"table");} catch (e) {}
+  paintViewSwitch();
+  await refreshState();
+  if (loadingFeed) await loadingFeed;
+  if (feedView!=="table" || t.scope!==tableScope()) return;
+  await afterLayout();
+  if (document.activeElement && document.activeElement!==document.body) document.activeElement.blur();
+  const row=document.getElementById("t415-"+t.key);
+  if (row) {
+    scrollBy(0,row.getBoundingClientRect().top-readingTop()-t.offset);
+    restoreTableFocus(t.f && t.f.key===t.key ? t.f : {key:t.key,t:"expand"});
+    return;
+  }
+  let best=null, gap=Infinity;
+  document.querySelectorAll("#feed tr.t415-row").forEach(function(r){const g=Math.abs(Number(r.dataset.ms)-t.ms);if (g<gap) {gap=g;best=r;}});
+  toast(t.search ? "Search results are not kept. Showing the nearest loaded post." : "That post is no longer here. Showing the nearest one.");
+  const x=best && best.querySelector('[data-t="expand"]');
+  if (x) {best.scrollIntoView({block:"center"});x.focus({preventScroll:true});}
+  else {const c=document.getElementById("t415-count");if (c) c.focus({preventScroll:true});}
+}
 const TABLE_STATUS={pending:"Needs your OK",released:"Sent",blocked:"Stopped"};
 // A post's row in either view: its message in Threads, its row in Table.
 function postEl(id) {return document.getElementById("post-"+id) || document.getElementById("t415-p"+id);}
@@ -17830,16 +18471,20 @@ function tableBar() {
   q.type="search";q.id="t415-q";q.placeholder="text, thread title or #N";q.autocomplete="off";
   q.title="Filters the posts already loaded on this page (text, thread title or post #N). Load older posts to search further back.";
   field("Filter loaded posts",q);
+  const srch=tableButton("btn","Search all","search");srch.id="t415-search";srch.hidden=true;bar.appendChild(srch);
   const clear=tableButton("btn","Clear filters","clear");clear.id="t415-clear";clear.hidden=true;bar.appendChild(clear);
   const count=document.createElement("div");count.id="t415-count";count.className="t415-count";count.setAttribute("role","status");count.tabIndex=-1;
   bar.appendChild(count);
-  from.onchange=function(){tableState.from=from.value;redrawTable();};
-  to.onchange=function(){tableState.to=to.value;redrawTable();};
-  th.onchange=function(){tableState.tid=th.value;redrawTable();};
+  from.onchange=function(){endSearch();tableState.from=from.value;redrawTable();};
+  to.onchange=function(){endSearch();tableState.to=to.value;redrawTable();};
+  th.onchange=function(){endSearch();tableState.tid=th.value;redrawTable();};
+  // Search runs only when asked: the button, or Enter in the text box. Never while typing.
+  srch.onclick=function(){runTableSearch(false);};
+  q.onkeydown=function(ev){if (ev.key==="Enter" && canSearch(tableState)) {ev.preventDefault();clearTimeout(tableQTimer);redrawTable();runTableSearch(false);}};
   // The text is read at once; only the redraw waits, so a select changed within the wait
   // redraws with this text rather than dropping it (#434.2).
   q.oninput=function(){
-    if (tableState) tableState.q=q.value;
+    if (tableState) {if (tableState.search) {endSearch();redrawTable();}tableState.q=q.value;}
     clearTimeout(tableQTimer);tableQTimer=setTimeout(redrawTable,150);
   };
   clear.onclick=function(){clearTableFilters();q.focus();};
@@ -17847,6 +18492,7 @@ function tableBar() {
 }
 function clearTableFilters() {
   if (!tableState) return;
+  endSearch();
   tableState.from=tableState.to=tableState.tid=tableState.q="";
   document.getElementById("t415-q").value="";
   redrawTable();
@@ -17863,9 +18509,9 @@ function fillSelect(sel,items,cur,anyLabel) {
   }
   sel.value=cur;
 }
-function captureTableFocus() {
-  const a=document.activeElement;
-  if (!a || !a.closest || !a.closest("#feed .t415, #feed .t415-empty")) return null;
+function captureTableFocus() {return tableFocusOf(document.activeElement);}
+function tableFocusOf(a) {
+  if (!a || !a.closest || !a.closest("#feed .t415-wrap")) return null;
   const row=a.closest("[data-key]"), body=a.closest(".t415-body");
   // A #N or @name chip inside an expanded post: remember which one (#434.4).
   if (body && row) {
@@ -17877,7 +18523,7 @@ function captureTableFocus() {
 function restoreTableFocus(f) {
   if (!f || (document.activeElement && document.activeElement!==document.body)) return;
   let el=null;
-  if (f.t==="sort") el=document.querySelector("#feed .t415-sort");
+  if (!f.key && f.t) el=document.querySelector('#feed [data-t="'+f.t+'"]');
   else if (f.t==="ref") {
     const chips=Array.from(document.querySelectorAll('#feed tr.t415-detail[data-key="'+f.key+'"] .t415-body button.ref-chip'));
     el=(chips[f.n] && chips[f.n].textContent===f.text ? chips[f.n] : null) ||
@@ -17914,8 +18560,15 @@ function tableClose(key) {
 }
 // Open puts the selected item itself on screen in Threads and focuses it, taking no action on it
 // (#434.3): a draft by its draft key, a post after revealing it from folded or closed History.
-async function tableOpenThreads(r) {
+async function tableOpenThreads(r,trigger) {
+  armTableBack(captureSource(trigger));
   const room=currentRoom, api=API_PREFIX;
+  // A search result older than the loaded posts: the jump path loads the page ending at it (#448).
+  if (r.kind!=="held" && !cachedPosts.has(r.id)) {
+    leaveTable();
+    await openReference("msg",r.id);
+    return;
+  }
   const q=r.kind==="held" ? ((lastTable && lastTable.d.quarantine)||[]).find(function(x){return x.qid===r.id;}) : null;
   await jumpToThread(r.jt);
   if (loadingFeed) await loadingFeed;
@@ -17946,34 +18599,77 @@ function drawTable(fWrap,topicsMap,d,focus) {
   lastTable={topics:topicsMap,d:d};
   const st=tableState, owner=tableOwner, now=Date.now();
   const topics=new Map(Array.from(topicsMap.values(),function(t){return [t.tid,t.topic];}));
-  const all=TABLE415.rows(Array.from(cachedPosts.values()),owner ? d.quarantine||[] : []);
-  const keys=new Set(all.map(function(r){return r.key;}));
+  // Search results replace the loaded rows until the search ends; the filter menus keep listing
+  // what is loaded, and the server has already applied the text, From, To and Thread filters.
+  const srch=st.search && st.search.scope===tableScope() ? st.search : null;
+  const loaded=TABLE415.rows(Array.from(cachedPosts.values()),owner ? d.quarantine||[] : []);
+  const all=srch ? TABLE415.rows(srch.msgs,[]) : loaded;
+  const keys=new Set(loaded.concat(all).map(function(r){return r.key;}));
   st.pinned.forEach(function(k){if (!keys.has(k)) st.pinned.delete(k);});
   if (st.open && !keys.has(st.open)) st.open="";
-  const opts=TABLE415.options(all,topics);
-  const v=TABLE415.view(all,{order:st.order,from:st.from,to:st.to,tid:st.tid,q:st.q,status:statusFilter},topics);
+  const opts=TABLE415.options(loaded,topics);
+  const v=TABLE415.view(all,srch ? {order:st.order,col:st.col,dir:st.dir,status:statusFilter} :
+    {order:st.order,col:st.col,dir:st.dir,from:st.from,to:st.to,tid:st.tid,q:st.q,status:statusFilter},topics);
   tableBar();
   fillSelect(document.getElementById("t415-from"),opts.from.map(function(h){return {value:h,label:tableWho(h)};}),st.from,"Anyone");
-  fillSelect(document.getElementById("t415-to"),opts.to.map(function(h){return {value:h,label:"@"+h};}),st.to,"Anyone");
+  fillSelect(document.getElementById("t415-to"),opts.to.map(function(h){return {value:h,label:h==="all" ? "@all (sent to everyone)" : "@"+toWho(h)+" (direct or named)"};}),st.to,"Anyone");
   fillSelect(document.getElementById("t415-thread"),opts.threads.map(function(t){return {value:String(t.tid),label:t.label};}),st.tid,"Any thread");
   const qIn=document.getElementById("t415-q");
   if (document.activeElement!==qIn) qIn.value=st.q;
-  document.getElementById("t415-count").textContent=TABLE415.countText(v)+(TABLE_STATUS[statusFilter] ? " ("+TABLE_STATUS[statusFilter]+" only)" : "")+".";
-  document.getElementById("t415-clear").hidden=!v.filtered;
+  const only=TABLE_STATUS[statusFilter] ? " ("+TABLE_STATUS[statusFilter]+" only)" : "";
+  document.getElementById("t415-count").textContent=srch ? searchCountText(srch,v,now).replace(/\.$/,only+".") : TABLE415.countText(v)+only+".";
+  const sbtn=document.getElementById("t415-search");
+  sbtn.hidden=!!srch || !canSearch(st);
+  sbtn.textContent="Search all of #"+currentRoom;
+  sbtn.title="Search every post in #"+currentRoom+" that you can read, not only the loaded ones (Enter in the text box)";
+  document.getElementById("t415-clear").hidden=!(st.from || st.to || st.tid || st.q.trim());
   const label=new Map(opts.threads.map(function(t){return [t.tid,t.label];}));
   const wrap=document.createElement("div");
   wrap.className="t415-wrap";
+  if (srch) {
+    const sb=document.createElement("div");
+    sb.className="t415-searchbar";sb.setAttribute("role","group");sb.setAttribute("aria-label","Search results");
+    const back=tableButton("btn t415-act","Back to loaded posts","search-back");
+    back.onclick=function(){endSearch();redrawTable();document.getElementById("t415-q").focus();};
+    sb.appendChild(back);
+    if (!srch.done) {
+      // Stays focusable while a page loads, so focus is not lost to the page.
+      const more=tableButton("btn t415-act",srch.loading ? "Searching\u2026" : "More results","search-more");
+      if (srch.loading) more.setAttribute("aria-disabled","true");
+      more.onclick=function(){if (!srch.loading) runTableSearch(true);};
+      sb.appendChild(more);
+    }
+    if (srch.error) {const er=document.createElement("span");er.className="t415-err";er.setAttribute("role","alert");er.textContent=srch.error;sb.appendChild(er);}
+    wrap.appendChild(sb);
+  }
   if (!v.rows.length) {
     const e=document.createElement("div");
     e.className="t415-empty";
-    e.textContent=all.length ? "No loaded posts match these filters." : "No posts in #"+currentRoom+" yet.";
-    if (v.filtered) {const c=tableButton("btn t415-act","Clear filters","clear");c.onclick=function(){clearTableFilters();document.getElementById("t415-q").focus();};e.append(" ",c);}
+    e.textContent=srch ? (srch.loading && !srch.msgs.length ? "Searching #"+currentRoom+"\u2026" : srch.done ? "No posts in #"+currentRoom+" match this search." : "No matches yet. Select More results to search further back.") :
+      all.length ? "No loaded posts match these filters." : "No posts in #"+currentRoom+" yet.";
+    if (v.filtered && !srch) {const c=tableButton("btn t415-act","Clear filters","clear");c.onclick=function(){clearTableFilters();document.getElementById("t415-q").focus();};e.append(" ",c);}
     wrap.appendChild(e);
   } else {
     const cols=owner ? 7 : 6, table=document.createElement("table");
     table.className="t415";
+    // Narrow tables stack into cards without column headers: this control sorts them (#446.3).
+    const sortBar=document.createElement("div");
+    sortBar.className="t415-sortbar";
+    const sl=document.createElement("label"), ss=document.createElement("select");
+    ss.dataset.t="sort-col";
+    [["date","Date"],["from","From"],["to","To"]].forEach(function(o){ss.add(new Option(o[1],o[0]));});
+    ss.value=st.col;
+    ss.onchange=function(){sortTable(ss.value,false);};
+    sl.append("Sort ",ss);
+    const desc=st.col==="date" ? st.order==="desc" : st.dir==="desc";
+    const sd=tableButton("btn t415-act",st.col==="date" ? (desc ? "\u2193 Newest first" : "\u2191 Oldest first") : (desc ? "\u2193 Z to A" : "\u2191 A to Z"),"sort-dir");
+    sd.setAttribute("aria-label","Sort direction: "+sd.textContent.slice(2)+". Select to reverse.");
+    sd.onclick=function(){sortTable(st.col,true);};
+    sortBar.append(sl,sd);
+    wrap.appendChild(sortBar);
+    const sortName={date:"date",from:"sender",to:"recipient"}[st.col];
     const cap=document.createElement("caption");
-    cap.className="t415-sr";cap.textContent="Posts in #"+currentRoom+", "+(st.order==="asc" ? "oldest" : "newest")+" first";
+    cap.className="t415-sr";cap.textContent=(srch ? "Search results in #" : "Posts in #")+currentRoom+", sorted by "+sortName+(st.col==="date" ? ", "+(st.order==="asc" ? "oldest" : "newest")+" first" : st.dir==="asc" ? ", A to Z" : ", Z to A");
     table.appendChild(cap);
     const cg=document.createElement("colgroup");
     ["date","num","thread","from","to"].concat(owner ? ["st"] : []).concat(["prev"]).forEach(function(c){
@@ -17982,18 +18678,23 @@ function drawTable(fWrap,topicsMap,d,focus) {
     table.appendChild(cg);
     const hr=table.createTHead().insertRow();
     const th=function(text,cls){const h=document.createElement("th");h.scope="col";if (cls) h.className=cls;h.textContent=text;hr.appendChild(h);return h;};
-    const dh=th("","t415-date");
-    dh.setAttribute("aria-sort",st.order==="asc" ? "ascending" : "descending");
-    const sb=tableButton("t415-sort","Date · Age "+(st.order==="asc" ? "↑" : "↓"),"sort");
-    sb.title=st.order==="asc" ? "Oldest first. Select for newest first." : "Newest first. Select for oldest first.";
-    sb.onclick=function(){st.order=st.order==="asc" ? "desc" : "asc";redrawTable();};
-    dh.appendChild(sb);
-    th("Post");th("Thread");th("From");th("To");if (owner) th("Status");th("Preview");
+    // One column sorts at a time; only that header carries aria-sort.
+    const sortHead=function(h,col,label){
+      const on=st.col===col, asc=col==="date" ? st.order==="asc" : st.dir==="asc";
+      if (on) h.setAttribute("aria-sort",asc ? "ascending" : "descending");
+      const b=tableButton("t415-sort",label+(on ? (asc ? " \u2191" : " \u2193") : ""),"sort-"+col);
+      b.title=col==="date" ? (on ? (asc ? "Oldest first. Select for newest first." : "Newest first. Select for oldest first.") : "Sort by date") :
+        (on ? (asc ? "A to Z. Select for Z to A." : "Z to A. Select for A to Z.") : "Sort by "+label);
+      b.onclick=function(){sortTable(col,false);};
+      h.appendChild(b);
+    };
+    sortHead(th("","t415-date"),"date","Date \u00b7 Age");
+    th("Post");th("Thread");sortHead(th(""),"from","From");sortHead(th(""),"to","To");if (owner) th("Status");th("Preview");
     const tb=table.createTBody();
     v.rows.forEach(function(r){
       const open=st.open===r.key || st.pinned.has(r.key);
       const tr=tb.insertRow();
-      tr.className="t415-row"+(open ? " open" : "");tr.id="t415-"+r.key;tr.dataset.key=r.key;
+      tr.className="t415-row"+(open ? " open" : "");tr.id="t415-"+r.key;tr.dataset.key=r.key;tr.dataset.ms=String(r.ms);
       const td=function(cls){const c=tr.insertCell();if (cls) c.className=cls;return c;};
       const dc=td("t415-date");
       if (r.ms) {
@@ -18012,15 +18713,16 @@ function drawTable(fWrap,topicsMap,d,focus) {
       chip.onclick=function(){st.tid=st.tid===String(r.tid) ? "" : String(r.tid);redrawTable();};
       const ob=tableButton("t415-open","Open","open");
       ob.setAttribute("aria-label","Open "+name+" in Threads view");
-      ob.onclick=function(){tableOpenThreads(r);};
+      ob.onclick=function(){tableOpenThreads(r,ob);};
       tc.append(chip,ob);
       td("t415-from").textContent=tableWho(r.from);
-      const toc=td("t415-to");toc.textContent="@"+r.to;if (r.to==="all") toc.classList.add("t415-muted");
+      const toc=td("t415-to");toc.textContent=toLabel(r);
+      if (r.to==="all") {toc.classList.add(r.dto.length ? "t415-named" : "t415-muted");if (r.dto.length) toc.title="Sent to everyone; names "+r.dto.map(function(h){return "@"+toWho(h);}).join(", ");}
       if (owner) {const sc=td("t415-st t415-st-"+r.kind);sc.textContent=r.kind==="held" ? "Needs OK" : r.kind==="stopped" ? "Stopped" : "Sent";}
       const pc=td("t415-prev"), eb=tableButton("t415-exp","","expand");
       const sr=document.createElement("span");
       sr.className="t415-sr";
-      sr.textContent=(r.kind==="held" ? "Draft waiting for your OK" : "Post #"+r.id)+" from "+tableWho(r.from)+" to @"+r.to+(r.ms ? ", "+tableExact(r.ms) : "")+". ";
+      sr.textContent=(r.kind==="held" ? "Draft waiting for your OK" : "Post #"+r.id)+" from "+tableWho(r.from)+" to "+toLabel(r)+(r.ms ? ", "+tableExact(r.ms) : "")+". ";
       eb.append(sr,TABLE415.previewLine(r.text));
       eb.setAttribute("aria-expanded",String(open));
       if (open) eb.setAttribute("aria-controls","t415-d-"+r.key);
@@ -18046,7 +18748,7 @@ function drawTable(fWrap,topicsMap,d,focus) {
       // Unpinning leaves the post open as the current one; the next post opened replaces it.
       pin.onclick=function(){if (st.pinned.has(r.key)) {st.pinned.delete(r.key);st.open=r.key;} else st.pinned.add(r.key);redrawTable();};
       const go=tableButton("btn t415-act",r.kind==="held" ? "Review in Threads" : "Open in Threads","goto");
-      go.onclick=function(){tableOpenThreads(r);};
+      go.onclick=function(){tableOpenThreads(r,go);};
       const close=tableButton("btn t415-act","Close","close");
       close.onclick=function(){tableClose(r.key);};
       [pin,go,close].forEach(function(b){b.onkeydown=function(ev){if (ev.key==="Escape") {ev.preventDefault();ev.stopPropagation();tableClose(r.key);}};});
@@ -18207,6 +18909,10 @@ async function loadFeedPage(older) {
     if (!res.ok) { toast("Could not refresh this topic."); return; }
     d = await res.json();
     if (seq !== feedSeq || room !== currentRoom) { reloadFeed=true;return; }
+    // 4.15.0 stage 3 (#450): what this viewer may read changed with no new post. Loaded rows carry
+    // stale derived recipients, so the topic reloads; a search and a Back to the table end.
+    if (d.visibility_key && visKey && d.visibility_key!==visKey) {visKey=d.visibility_key;visibilityChanged();resetFeed();reloadFeed=true;return;}
+    if (d.visibility_key) visKey=d.visibility_key;
     const rows = d.messages || [];
     rows.forEach(function(m){priorities.delete(m.thread_id);});
     Object.entries(d.priorities || {}).forEach(function(entry){priorities.set(Number(entry[0]),entry[1]);});

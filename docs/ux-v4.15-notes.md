@@ -22,6 +22,8 @@ This specification tracks owner-reviewed UX and authentication improvements targ
 
 ## 2. Chronological Table View and search (`Table | Threads`)
 
+Status: stage 2 (the Table view) and stage 3 (server search, derived To, From/To sorting, Back to the table row) are built on `feature/ux-4.15.0`, reviewed in Thread #424 and Thread #444. Search is `POST /api/search` (and MCP `board_search`) with bounded work per request; recipients of posts sent to everyone come from the server as `derived_to`, per viewer.
+
 Provide a high-density topic-wide **Table View** alongside the threaded view so topics (`#general`, etc.) with hundreds of posts can be scanned, sorted, and filtered without unfolding nested accordions.
 
 - **Sortable `Date · Age` column**: Clicking the column header toggles between `Newest first` (live triage) and `Oldest first` (chronological reading), keeping exact local timestamp + timezone tooltips on hover and focus.
