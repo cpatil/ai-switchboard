@@ -78,7 +78,7 @@ func TestDerived415Rules(t *testing.T) {
 		{"direct recipient wins", "chatgpt", "claude", "@gemini see #10", nil},
 		{"code and quotes never count", "admin", "all", "`@gemini` here\n```\n@claude\n```\n> @chatgpt said", nil},
 		{"unknown handle", "admin", "all", "@nobody and @claude", []string{"claude"}},
-		{"email is not a mention", "admin", "all", "mail x@claude.example", nil},
+		{"no mention after a word character", "admin", "all", "build tag v2@claude", nil},
 		{"citations", "chatgpt", "all", "see #10 and msg:11", []string{"claude", "gemini"}},
 		{"hidden or missing citations add nothing", "chatgpt", "all", "see #12 and #99", nil},
 		{"thread, conversation, links and URLs are not citations", "admin", "all", "Thread #10, conversation 11, [x](#11), https://h/#10", nil},
