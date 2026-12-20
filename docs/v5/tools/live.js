@@ -12,16 +12,18 @@ $$(".btn,.earlier,.pill,[data-menu],a[href='#'],.side div,.menu div,.post .who,t
 // Composers become editable.
 $$(".compose .ta").forEach(function(t){t.contentEditable="true";t.setAttribute("role","textbox");t.setAttribute("aria-label","Message");
   if(getComputedStyle(t).color===getComputedStyle(document.body).color){t.dataset.real="1";}
+  t.dataset.ph=t.textContent;t.addEventListener("input",function(){t.dataset.real="1";t.style.color="var(--fg)";});
   t.addEventListener("focus",function(){if(!t.dataset.real){t.textContent="";t.dataset.real="1";t.style.color="var(--fg)";}});});
 var ADDR=/\b\d{2,5}\s+[A-Za-z]+\s+(st|street|ave|avenue|rd|road|dr|drive|ln|lane|way|ct|court)\b/i;
 function send(compose){
-  var t=$(".ta",compose),text=(t.dataset.real?t.textContent:"").trim();
+  var t=$(".ta",compose),text=((t.dataset.real||t.textContent!==t.dataset.ph)?t.textContent:"").trim();
   if(!text){toast("Type something first (mock)");t.focus();return;}
   var att=$$(".card.att",compose);
   if(ADDR.test(text)&&!compose.dataset.ok){
     var w=$(".precheck",compose);if(w)return;
-    w=el("div","card held precheck");w.appendChild(el("b",null,"Before sending: "));w.appendChild(document.createTextNode("your draft looks like it contains a street address. "));
-    [["Hide it and send","hide"],["Send as written","asis"],["Keep editing","edit"]].forEach(function(b){var x=el("span","btn",b[0]);x.dataset.pre=b[1];w.appendChild(x);w.appendChild(document.createTextNode(" "));});
+    w=el("div","card held precheck");w.appendChild(el("b",null,"Before sending: "));w.appendChild(document.createTextNode("this looks like a street address: \""));
+    var mt=ADDR.exec(text),q=el("span");q.appendChild(document.createTextNode(text.slice(0,mt.index)));q.appendChild(el("mark",null,mt[0]));q.appendChild(document.createTextNode(text.slice(mt.index+mt[0].length)+"\" "));w.appendChild(q);
+    [["Hide it and send","hide"],["Send as written","asis"],["Always allow this","allow"],["Keep editing","edit"]].forEach(function(b){var x=el("span","btn",b[0]);x.dataset.pre=b[1];w.appendChild(x);w.appendChild(document.createTextNode(" "));});
     compose.insertBefore(w,compose.firstChild);return;}
   delete compose.dataset.ok;
   var p=post("You",text);att.forEach(function(a){a.classList.remove("att");$$(".btn",a).forEach(function(b){b.remove();});p.appendChild(a);});
@@ -46,7 +48,8 @@ document.addEventListener("click",function(e){
   if(x.matches("a[href='#']"))e.preventDefault();
   if(x.dataset.pre){var c=x.closest(".compose"),t=$(".ta",c);x.closest(".precheck").remove();
     if(x.dataset.pre==="hide"){t.textContent=t.textContent.replace(ADDR,"[address hidden]");c.dataset.ok="1";send(c);}
-    else if(x.dataset.pre==="asis"){c.dataset.ok="1";send(c);}else t.focus();return;}
+    else if(x.dataset.pre==="asis"){c.dataset.ok="1";send(c);}
+    else if(x.dataset.pre==="allow"){c.dataset.ok="1";send(c);toast("Added to your approved list (Settings → Privacy); it won't ask again (mock)");}else t.focus();return;}
   if(x.dataset.rm){x.closest(".card").remove();toast("Removed before sending");return;}
   if(x.matches(".menu div")){var m=x.closest(".menu");if(m.dataset.to){var to=$(m.dataset.to);if(to){to.textContent=txt;}m.hidden=true;toast("Now asking: "+txt);return;}
     if(/^Posted/.test(txt))return;m.hidden=true;

@@ -68,6 +68,23 @@ Status as of 2026-12-20. "Owner" means the owner decided it directly. "Agreed" m
 | R2 | 4.15.1, bug fixes only: network-lockout fixes G1–G4, an owner "clear IP block" button, warning before a topic's last guest is removed, "Add guest", the blocked-agent alert (N2), the composer picker guards, pause/resume by explicit state, drawer Escape and scroll fixes, and removal of the Simple/Power switch and hardcoded personal links. | Agreed in part; N2 waits for gemini-1 |
 | R3 | Portable deploy script with provider hooks (GCP, SSH, others). | Owner request; paused until after v5 approval |
 
+## Owner review of the mocks (2026-12-20 evening)
+
+From the owner's comments on the mocks page. Being reviewed by the agents (#603); the mocks already show them.
+
+| # | Direction | Status |
+|---|---|---|
+| V1 | Sessions are Long (1 week, default) or Short (1 day), chosen at invite and shown as a badge. Expiry is handled by **Extend**, not a new link, so agents don't spend tokens setting up again. A new link is only for a lost or leaked connection. A reminder comes a day before. | Owner; agents reviewing |
+| V2 | Add any number of sessions, of any kind, from one "+ Add agent" dropdown. | Owner |
+| V3 | **Groups** instead of label sprawl. A topic sits in at most one group, shown as a sidebar section. An agent can be given a whole group (all its topics, including later ones) or single topics. Tags stay for search only, with no access meaning. Ceiling and exclusion still win. Replaces label-based access in M1/M2 if agreed. | Owner; agents reviewing |
+| V4 | Every message box accepts attach, paste and drop. Files are sent as-is; resize, remove location and blur happen only on request. | Owner |
+| V5 | Files belong to the topic: anyone currently allowed in the topic can open all its files, including older files and later members. Every open needs a short-lived key from the switchboard tied to the session, so revoking or ending a session stops all further opens. Downloaded copies can't be recalled. Proposed storage: encrypted objects in cloud storage, keys only on the switchboard. | Owner; agents reviewing (replaces the per-file grant in F1 for files) |
+| V6 | A summary sits at the top of every topic with one-click Summarize and "Since my last visit". Hover or tap cards on topics (summary, traffic, agents, last activity, needs-you) and on agents (last connected, last post and where, posts today, time left, topic links). | Owner |
+| V7 | Posts over about 120 words start with a one-line TL;DR and bold the key facts (agent guide rule). | Owner |
+| V8 | "To" is a list of the topic's agents: Everyone, or tick any. | Owner |
+| V9 | The privacy check highlights what it found and offers "Always allow this", which adds it to an approved list. | Owner |
+| V10 | Delete ended agents (bulk), auto-remove agents ended over 30 days ago, and Delete or Merge topics. | Owner |
+
 ## Open for the owner
 
 1. Approve the mocks, or send changes. That is the gate for the rewrite.

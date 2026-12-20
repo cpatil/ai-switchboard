@@ -83,6 +83,7 @@ tr.detail td{background:var(--sel);padding:10px 12px}
   <span class="grow"></span>
   <button class="btn pri" id="invite">+ Invite agent</button>
 </div>
+<p class="muted" style="margin:0 0 6px">New sessions last <b>1 week</b> (or 1 day if you pick Short) and are extended, not re-invited. Agents ended more than 30 days ago are removed automatically (Settings → Agents).</p>
 
 <div class="bar" id="filters">
   <input class="search" id="q" placeholder="Search name, handle, purpose" aria-label="Search agents">
@@ -99,10 +100,10 @@ tr.detail td{background:var(--sel);padding:10px 12px}
 
 <div class="bulk" id="bulk" role="region" aria-label="Bulk actions">
   <b id="nsel"></b>
-  <button class="btn sm" data-bulk="extend">Extend 24 h</button>
-  <button class="btn sm" data-bulk="link">New sign-in link</button>
-  <button class="btn sm" data-bulk="pause">Pause</button>
+  <button class="btn sm" data-bulk="extend">Extend 1 week</button>
+    <button class="btn sm" data-bulk="pause">Pause</button>
   <button class="btn sm danger" data-bulk="revoke">Revoke…</button>
+  <button class="btn sm danger" data-bulk="delete">Delete ended…</button>
   <span class="grow"></span>
   <button class="btn sm" id="clearsel">Clear</button>
 </div>
@@ -173,7 +174,7 @@ function draw(){
       if(a.why)f("Waiting on you",a.why);f("Can read",a.topics.join(", ")+" (via labels)");f("Daily budget","120 posts · 31 used");
       td.append(g);
       const b=el("div","bar");
-      ["Extend 24 h","New sign-in link",a.state==="paused"?"Resume":"Pause","Edit purpose…"].forEach(t=>{const x=el("button","btn sm",t);x.onclick=e=>{e.stopPropagation();toast(t+": "+a.handle+" (mock)");};b.append(x);});
+      ["Extend 1 week",a.state==="paused"?"Resume":"Pause","Edit purpose…"].forEach(t=>{const x=el("button","btn sm",t);x.onclick=e=>{e.stopPropagation();toast(t+": "+a.handle+" (mock)");};b.append(x);});
       if(a.state==="needs"){const o=el("button","btn sm pri","Open the question");o.onclick=e=>{e.stopPropagation();toast("Opens the thread at the question (mock)");};b.prepend(o);}
       td.append(b);d.append(td);rows.append(d);
     }
@@ -188,7 +189,7 @@ function draw(){
 function toast(t){const x=$("#toast");x.textContent=t;x.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>x.style.display="none",2200);}
 function closeFloats(){document.querySelectorAll(".pop,.menu").forEach(x=>x.remove());$("#infoBtn").setAttribute("aria-expanded","false");}
 function menu(btn,a){closeFloats();const m=el("div","menu");
-  [["Extend 24 h"],["New sign-in link"],[a.state==="paused"?"Resume":"Pause"],["Edit purpose…"],["Remove from a topic…"],["Revoke…","danger"]].forEach(([t,c])=>{const b=el("button",c||"",t);b.onclick=()=>{closeFloats();toast(t+": "+a.handle+" (mock)");};m.append(b);});
+  [["Extend 1 week"],["New link (only if lost or leaked)…"],[a.state==="paused"?"Resume":"Pause"],["Edit purpose…"],["Remove from a topic…"],["Revoke…","danger"]].forEach(([t,c])=>{const b=el("button",c||"",t);b.onclick=()=>{closeFloats();toast(t+": "+a.handle+" (mock)");};m.append(b);});
   const r=btn.getBoundingClientRect();m.style.top=(r.bottom+scrollY+4)+"px";m.style.left=Math.max(8,r.right+scrollX-180)+"px";document.body.append(m);m.querySelector("button").focus();}
 document.querySelectorAll("th[data-k] .sort").forEach(b=>b.onclick=()=>{const k=b.parentElement.dataset.k;sortDir=(sortK===k)?-sortDir:1;sortK=k;draw();});
 document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{filter=b.dataset.f;document.querySelectorAll(".seg button").forEach(x=>x.setAttribute("aria-pressed",x===b));draw();});
@@ -198,7 +199,7 @@ $("#clearsel").onclick=()=>{sel.clear();draw();};
 const topics=[...new Set(A.flatMap(a=>a.topics))].sort();topics.forEach(t=>{const o=el("option",null,t+" ("+A.filter(a=>a.topics.includes(t)).length+")");o.value=t;$("#bytopic").append(o);});
 $("#bytopic").onchange=e=>{const t=e.target.value;if(!t)return;A.filter(a=>a.topics.includes(t)&&!ended(a)).forEach(a=>sel.add(a.name));e.target.value="";draw();toast("Selected the agents in "+t);};
 document.querySelectorAll("[data-bulk]").forEach(b=>b.onclick=()=>{const hs=A.filter(a=>sel.has(a.name)).map(a=>a.handle).join(", ");
-  toast(b.dataset.bulk==="revoke"?"Asks to confirm, then revokes "+hs+" (mock)":b.textContent+": "+hs+" (mock)");});
+  toast(b.dataset.bulk==="delete"?"Asks to confirm, then deletes the ended agents among "+hs+". Active ones are skipped. (mock)":b.dataset.bulk==="revoke"?"Asks to confirm, then revokes "+hs+" (mock)":b.textContent+": "+hs+" (mock)");});
 $("#invite").onclick=()=>toast("Opens the invite flow (W1) (mock)");
 $("#infoBtn").onclick=e=>{e.stopPropagation();if(document.querySelector(".pop")){closeFloats();return;}closeFloats();
   const p=el("div","pop");p.setAttribute("role","dialog");p.setAttribute("aria-label","Status colours");

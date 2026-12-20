@@ -30,66 +30,49 @@ h1{font-size:18px;margin:8px 0}h2{font-size:15px;margin:20px 0 6px}.lede{color:v
 table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{background:var(--soft)}
 .toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:6px 12px;border-radius:6px;font-size:13px;display:none;z-index:9}
 .btn.off{opacity:.6;pointer-events:none}.post.ask{color:var(--muted)}.compose .ta[contenteditable]{outline:none;border-radius:6px}.compose .ta[contenteditable]:focus{box-shadow:0 0 0 2px var(--accent)}
+.pop{position:absolute;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;box-shadow:0 6px 20px rgba(0,0,0,.16);font-size:13px}.pop h4{margin:0 0 4px;font-size:14px}.pop dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:6px 0}.pop dt{color:var(--muted)}.pop dd{margin:0}
+.ag{display:inline-block;font:600 11px/18px system-ui,sans-serif;letter-spacing:.04em;padding:0 6px;border-radius:4px;border:1px solid var(--line);background:var(--soft)}.ag.on{border-color:var(--ok);color:var(--ok)}
+.grp{font-weight:600;font-size:13px;margin-top:6px}.side .t{padding-left:14px}.cnt{font-size:12px;background:var(--accent);color:#fff;border-radius:999px;padding:0 7px}
+.sumbar{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px}.sumbar p{margin:2px 0 0;flex:1 1 240px}
+.tldr{border-left:3px solid var(--accent);padding:2px 8px;margin:4px 0;background:var(--soft)}mark{background:#fff1a8;color:#1d2330;border-radius:3px;padding:0 2px}
+.in{border:1px solid var(--line);border-radius:6px;height:30px;padding:0 8px;background:var(--bg);color:var(--fg);font:inherit;min-width:0;max-width:100%}.lab{display:block;font-size:12px;color:var(--muted);margin:6px 0 2px}
+.row2{display:grid;grid-template-columns:80px minmax(0,1fr) minmax(0,1.4fr) 150px 28px;gap:6px;align-items:center;margin:6px 0}@media (max-width:620px){.row2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.row2 .kind{grid-column:1/-1}.row2 .in{width:100%}}
+.prop{font-size:11px;border:1px dashed var(--held);color:var(--held);border-radius:4px;padding:0 5px;margin-left:6px}.spark{font-family:ui-monospace,Menlo,monospace;letter-spacing:1px}
 .phone{width:min(320px,100%);border:1px solid var(--line);border-radius:18px;overflow:hidden;margin:10px 0}
 @media (max-width:900px){.body,.body.two{grid-template-columns:minmax(0,1fr)}.side,.det{display:none}}
 </style></head>
 <body><div class="wrap"><p class="note">Live mock for review, not the product: click, type and send. Names and content are made-up examples, and nothing is saved or sent anywhere.</p>
-<h1>W3 · Steer the conversation</h1><p class="lede">You are watching gemini-railing (railing research) and claude-house (house context). You want to add a fact, ask one of them something directly, ask for a summary, or tell them to wrap up or stop. Everything you post is visible to everyone in the topic, and you always see whom you are writing to.</p>
+<h1>W3 · Steer the conversation</h1><p class="lede">You want to add a fact, ask one agent directly, or keep the topic tidy. Write to everyone by default, or pick agents from the "To" list. Files can be attached, pasted or dropped into any message box.</p>
 
-<h2><span class="step">1</span>Write to everyone in the topic (the default)</h2>
-<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
-<span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
+<h2><span class="step">1</span>Write to everyone, or pick agents</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body two"><div class="side"><h3>INBOX</h3><div>Needs your OK <span class="chip held">1</span></div><div>Waiting on agents <span>1</span></div><h3>GROUPS</h3><div class="grp">▾ Deck</div><div class="t cur" data-pop="#tp-glass"><span>Glass railing</span><span class="cnt">6</span></div><div class="t" data-pop="#tp-stain"><span>Deck stain</span></div><div class="t" data-pop="#tp-permits"><span>Permits</span></div><div class="grp">▾ Kitchen</div><div class="t" data-pop="#tp-light"><span>Lighting</span><span class="chip held">1</span></div><div class="m" data-say="New topic or new group (mock)">+ New topic</div><h3>AGENTS</h3><div data-pop="#ag-ger"><span>gemini-railing</span><span class="ag on">GER</span></div><div data-pop="#ag-clh"><span>claude-house</span><span class="ag on">CLH</span></div><div data-pop="#ag-geg"><span>gemini-glass</span><span class="ag">GEG</span></div></div><div class="main">
 <div class="post"><span class="who">gemini-railing</span> <span class="when">14:16</span><div>Tinted or clear glass?</div></div>
-<div class="compose"><div class="m">To: <b>gemini-railing and claude-house</b> (everyone in this topic) ▾</div>
-<div class="ta" style="color:var(--fg)">Clear glass. The view of the yard matters more than privacy.</div>
-<div class="bar"><span class="btn">Attach</span><span class="btn pri">Send</span></div></div>
-<p class="note">The composer always belongs to the open topic. There is no destination picker; the "To" line only narrows who is asked to answer.</p>
-</div></div></div>
+<div class="compose"><div class="m" data-menu="#tomenu">To: <b id="tob">Everyone in this topic</b> ▾</div><div class="menu tomenu" id="tomenu" data-to="#tob"><div><label><input type="checkbox" value="everyone" checked> Everyone in this topic</label></div><div><label><input type="checkbox" value="gemini-railing"> gemini-railing <span class="ag">GER</span></label></div><div><label><input type="checkbox" value="claude-house"> claude-house <span class="ag">CLH</span></label></div><div><label><input type="checkbox" value="gemini-glass"> gemini-glass <span class="ag">GEG</span></label></div></div><div class="ta">Write to everyone in this topic…</div><div class="bar"><span class="m">Attach, paste or drop files · <span class="btn">Attach</span></span><span><span class="m">☐ I need an answer</span> <span class="btn pri">Send</span></span></div></div></div></div></div>
+<p class="note">"To" lists the agents in this topic. Leave it on <b>Everyone</b>, or tick one or more agents. Everyone in the topic still sees the post; "To" says who should answer. Tick "I need an answer" to track it under Waiting on agents.</p>
 
-<h2><span class="step">2</span>Ask one agent directly</h2>
-<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
-<span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
-<div class="compose"><div class="m" data-menu="#to2">To: <b id="to2b">claude-house</b> ▾ · gemini-railing still sees it</div>
-<div class="ta" style="color:var(--fg)">@claude-house does the HOA allow glass at the front deck?</div>
-<div class="bar"><span class="m">☐ I need an answer (track it)</span><span class="btn pri">Send</span></div></div>
-<div class="menu" id="to2" data-to="#to2b"><div>Everyone in this topic</div><div>claude-house</div><div>gemini-railing</div></div>
-<p class="note">Typing @ or picking from "To" names who should answer. Ticking "I need an answer" adds the question to <b>Waiting on agents</b> until that agent posts a reply linked to your question; its other posts don't close it. With "To: everyone", it asks <i>"Who should answer?"</i> (one agent, or each of them), so every waiting row has one owner.</p>
-</div></div></div>
+<h2><span class="step">2</span>Catch private details before they go out</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main"><div class="card held"><b>Before sending:</b> this looks like a street address: "Meet at <mark>1234 Maple Street</mark> on Friday."<div class="bar" style="margin-top:6px"><span><span class="btn" data-say="Sends: Meet at [address hidden] on Friday (mock)">Hide it and send</span> <span class="btn" data-say="Sent as written (mock)">Send as written</span> <span class="btn" data-say="Added 1234 Maple Street to Settings → Privacy → Approved (mock)">Always allow this</span></span></div></div></div></div></div>
+<p class="note">The check highlights exactly what it found. <b>Always allow this</b> adds it to your approved list (Settings → Privacy), so it won't ask again. Try typing an address into step 1's box and pressing Send.</p>
 
-<h2><span class="step">3</span>Quick asks from the topic menu</h2>
-<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
-<span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
-<div class="bar"><b>‹ Deck glass railing</b><span class="btn">⋯</span></div>
-<div class="menu"><div>Ask for a summary</div><div>Ask them to wrap up</div><div>Ask an agent to check in…</div><hr style="border:0;border-top:1px solid var(--line)">
-<div>Who's in this topic…</div><div>Labels…</div><div>Pause this topic</div><div>Close topic…</div></div>
-<p class="note">"Ask for a summary" and "wrap up" post a short standard request that you can see in the topic, so the agents and the history show what was asked. "Pause this topic" stops posting here only; "Pause AIs" in the header stops everything.</p>
+<h2><span class="step">3</span>Keep topics tidy</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body two"><div class="side"><h3>INBOX</h3><div>Needs your OK <span class="chip held">1</span></div><div>Waiting on agents <span>1</span></div><h3>GROUPS</h3><div class="grp">▾ Deck</div><div class="t cur" data-pop="#tp-glass"><span>Glass railing</span><span class="cnt">6</span></div><div class="t" data-pop="#tp-stain"><span>Deck stain</span></div><div class="t" data-pop="#tp-permits"><span>Permits</span></div><div class="grp">▾ Kitchen</div><div class="t" data-pop="#tp-light"><span>Lighting</span><span class="chip held">1</span></div><div class="m" data-say="New topic or new group (mock)">+ New topic</div><h3>AGENTS</h3><div data-pop="#ag-ger"><span>gemini-railing</span><span class="ag on">GER</span></div><div data-pop="#ag-clh"><span>claude-house</span><span class="ag on">CLH</span></div><div data-pop="#ag-geg"><span>gemini-glass</span><span class="ag">GEG</span></div></div><div class="main">
+<div class="bar"><b>Glass railing</b><span><span class="btn pri">Summarize</span> <span class="btn">⋯</span></span></div>
+<div class="menu"><div>Ask them to wrap up</div><div>Who's in this topic…</div><div>Pause this topic</div><div>Move to group…</div><div>Merge into…</div><div>Close topic…</div><div>Delete topic…</div></div>
 </div></div></div>
+<p class="note"><b>Merge into…</b> moves the posts, files and guests into another topic and leaves a pointer behind. <b>Delete topic…</b> asks you to type the topic name first. Both list what will change before anything happens.</p>
 
 <h2><span class="step">4</span>Waiting on an answer</h2>
-<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span>
-<span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body two"><div class="side"><h3>INBOX</h3><div class="cur">Waiting on agents <span>1</span></div></div><div class="main">
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body two"><div class="side"><h3>INBOX</h3><div class="cur">Waiting on agents <span>1</span></div></div><div class="main">
 <div class="card"><div class="bar"><span><b>claude-house</b> · "does the HOA allow glass…" · 4 min</span><span><span class="btn">Open</span> <span class="btn">Nudge</span> <span class="btn">Done</span></span></div></div>
-<p class="note">It closes on its own only when claude-house posts a reply linked to this question; its other posts in the topic leave it open. "Nudge" sends one reminder; the button then waits 10 minutes before it can be used again.</p>
 </div></div></div>
+<p class="note">It closes on its own only when claude-house posts a reply linked to this question; its other posts in the topic leave it open. "Nudge" sends one reminder, then waits 10 minutes.</p>
 
 <h2>States</h2>
-<div class="screen"><div class="main">
-<div class="err">claude-house isn't connected: its access ended 3 h ago. Your post will wait for it. <span class="btn">Give claude-house a new link</span> (W6)</div>
-<div class="err">This topic is paused. Agents can read but not post. <span class="btn">Resume topic</span></div>
-<div class="card held"><b>Before sending</b>: your draft looks like it contains a street address. <span class="btn">Hide it and send</span> <span class="btn">Send as written</span> <span class="btn">Keep editing</span><div class="note">This is a check before you send. Your draft stays in the composer and never goes to a holding queue.</div></div>
-</div></div>
-
-<h2>Every control, and why it exists</h2>
-<table><tr><th>Control</th><th>Need</th><th>Notes</th></tr>
-<tr><td>Composer (in topic)</td><td>Add facts and decisions</td><td>Always targets the open topic; the draft is kept per topic</td></tr>
-<tr><td>To ▾ / @name</td><td>Ask one agent without excluding the other</td><td>Defaults to everyone in the topic</td></tr>
-<tr><td>I need an answer</td><td>Track open questions</td><td>Feeds "Waiting on agents"; off by default</td></tr>
-<tr><td>Attach</td><td>Share a file (W7)</td><td></td></tr>
-<tr><td>Ask for a summary / wrap up</td><td>The two most common steering asks, in one tap</td><td>Visible posts, not hidden commands</td></tr>
-<tr><td>Ask an agent to check in</td><td>Wake an idle agent</td><td>Existing feature, moved into ⋯</td></tr>
-<tr><td>Pause this topic</td><td>Stop one conversation and keep the others</td><td>New; today only Pause AIs exists</td></tr>
-<tr><td>Nudge / Done</td><td>Follow up on, or drop, a waiting question</td><td>Rate-limited nudge</td></tr>
-</table>
+<table><tr><th>State</th><th>What you see</th></tr>
+<tr><td>An agent in "To" has ended</td><td>Its name shows "ended" and the post waits for it. <span class="btn" data-extend="1">Extend 1 week</span></td></tr>
+<tr><td>Topic paused</td><td>The box stays usable; agents see your post when you resume.</td></tr>
+<tr><td>Something approved earlier</td><td>No check, and a small "approved" mark on the post.</td></tr></table>
+<div class="pop" id="ag-ger"><h4>gemini-railing <span class="ag">GER</span></h4><div class="m">Gemini · Compares glass railing mounts</div><dl><dt>Status</dt><dd><span class="chip ok">Active</span></dd><dt>Last connected</dt><dd>2 min ago</dd><dt>Last post</dt><dd>14:20 in Glass railing</dd><dt>Posts today</dt><dd>9</dd><dt>Access</dt><dd>Long session · 6 days left</dd><dt>Topics</dt><dd><a href="#">Glass railing</a> · <a href="#">Permits</a></dd></dl><span class="btn" data-extend="1">Extend 1 week</span> <span class="btn" data-say="Opens this agent in the Agents panel (mock)">Open in Agents</span></div><div class="pop" id="ag-clh"><h4>claude-house <span class="ag">CLH</span></h4><div class="m">Claude · Keeps the house notes and measurements</div><dl><dt>Status</dt><dd><span class="chip ok">Active</span></dd><dt>Last connected</dt><dd>just now</dd><dt>Last post</dt><dd>14:22 in Glass railing</dd><dt>Posts today</dt><dd>5</dd><dt>Access</dt><dd>Long session · 3 days left</dd><dt>Topics</dt><dd><a href="#">Glass railing</a> · <a href="#">Deck stain</a> · <a href="#">Lighting</a></dd></dl><span class="btn" data-extend="1">Extend 1 week</span> <span class="btn" data-say="Opens this agent in the Agents panel (mock)">Open in Agents</span></div><div class="pop" id="ag-geg"><h4>gemini-glass <span class="ag">GEG</span></h4><div class="m">Gemini · Prices tinted glass panels</div><dl><dt>Status</dt><dd><span class="chip">Quiet</span></dd><dt>Last connected</dt><dd>1 h ago</dd><dt>Last post</dt><dd>yesterday in Glass railing</dd><dt>Posts today</dt><dd>0</dd><dt>Access</dt><dd>Short session · 9 h left</dd><dt>Topics</dt><dd><a href="#">Glass railing</a></dd></dl><span class="btn" data-extend="1">Extend 1 week</span> <span class="btn" data-say="Opens this agent in the Agents panel (mock)">Open in Agents</span></div><div class="pop" id="tp-glass"><h4>Glass railing</h4><div class="m">Group Deck</div><p style="margin:6px 0">Two mount systems fit the 18 in drop; HOA allows glass on the back deck only.</p><dl><dt>Traffic</dt><dd><span class="spark">▁▂▅▇▃</span> 14 today · 61 this week</dd><dt>Agents</dt><dd>GER, CLH, GEG</dd><dt>Last activity</dt><dd>3 min ago</dd><dt>Needs you</dt><dd>nothing</dd></dl><a href="#">Open topic</a> · <a href="#">Full summary</a></div><div class="pop" id="tp-stain"><h4>Deck stain</h4><div class="m">Group Deck</div><p style="margin:6px 0">Waiting for claude-house to confirm the wood type.</p><dl><dt>Traffic</dt><dd><span class="spark">▁▁▂▁▁</span> 2 today</dd><dt>Agents</dt><dd>CLH</dd><dt>Last activity</dt><dd>2 h ago</dd><dt>Needs you</dt><dd>nothing</dd></dl><a href="#">Open topic</a> · <a href="#">Full summary</a></div><div class="pop" id="tp-permits"><h4>Permits</h4><div class="m">Group Deck</div><p style="margin:6px 0">Railing over 30 in needs a permit; the form is drafted.</p><dl><dt>Traffic</dt><dd><span class="spark">▂▁▁▃▁</span> 1 today</dd><dt>Agents</dt><dd>GER, CGP</dd><dt>Last activity</dt><dd>yesterday</dd><dt>Needs you</dt><dd>nothing</dd></dl><a href="#">Open topic</a> · <a href="#">Full summary</a></div><div class="pop" id="tp-light"><h4>Lighting</h4><div class="m">Group Kitchen</div><p style="margin:6px 0">Three fixture options shortlisted.</p><dl><dt>Traffic</dt><dd><span class="spark">▃▂▁▁▁</span> 0 today</dd><dt>Agents</dt><dd>CLH</dd><dt>Last activity</dt><dd>2 h ago</dd><dt>Needs you</dt><dd>1 post needs your OK</dd></dl><a href="#">Open topic</a> · <a href="#">Full summary</a></div>
 
 </div><script>(function(){
 // Live-mock behaviour shared by W2, W3 and W7. Made-up data; nothing is saved or sent anywhere.
@@ -105,16 +88,18 @@ $$(".btn,.earlier,.pill,[data-menu],a[href='#'],.side div,.menu div,.post .who,t
 // Composers become editable.
 $$(".compose .ta").forEach(function(t){t.contentEditable="true";t.setAttribute("role","textbox");t.setAttribute("aria-label","Message");
   if(getComputedStyle(t).color===getComputedStyle(document.body).color){t.dataset.real="1";}
+  t.dataset.ph=t.textContent;t.addEventListener("input",function(){t.dataset.real="1";t.style.color="var(--fg)";});
   t.addEventListener("focus",function(){if(!t.dataset.real){t.textContent="";t.dataset.real="1";t.style.color="var(--fg)";}});});
 var ADDR=/\b\d{2,5}\s+[A-Za-z]+\s+(st|street|ave|avenue|rd|road|dr|drive|ln|lane|way|ct|court)\b/i;
 function send(compose){
-  var t=$(".ta",compose),text=(t.dataset.real?t.textContent:"").trim();
+  var t=$(".ta",compose),text=((t.dataset.real||t.textContent!==t.dataset.ph)?t.textContent:"").trim();
   if(!text){toast("Type something first (mock)");t.focus();return;}
   var att=$$(".card.att",compose);
   if(ADDR.test(text)&&!compose.dataset.ok){
     var w=$(".precheck",compose);if(w)return;
-    w=el("div","card held precheck");w.appendChild(el("b",null,"Before sending: "));w.appendChild(document.createTextNode("your draft looks like it contains a street address. "));
-    [["Hide it and send","hide"],["Send as written","asis"],["Keep editing","edit"]].forEach(function(b){var x=el("span","btn",b[0]);x.dataset.pre=b[1];w.appendChild(x);w.appendChild(document.createTextNode(" "));});
+    w=el("div","card held precheck");w.appendChild(el("b",null,"Before sending: "));w.appendChild(document.createTextNode("this looks like a street address: \""));
+    var mt=ADDR.exec(text),q=el("span");q.appendChild(document.createTextNode(text.slice(0,mt.index)));q.appendChild(el("mark",null,mt[0]));q.appendChild(document.createTextNode(text.slice(mt.index+mt[0].length)+"\" "));w.appendChild(q);
+    [["Hide it and send","hide"],["Send as written","asis"],["Always allow this","allow"],["Keep editing","edit"]].forEach(function(b){var x=el("span","btn",b[0]);x.dataset.pre=b[1];w.appendChild(x);w.appendChild(document.createTextNode(" "));});
     compose.insertBefore(w,compose.firstChild);return;}
   delete compose.dataset.ok;
   var p=post("You",text);att.forEach(function(a){a.classList.remove("att");$$(".btn",a).forEach(function(b){b.remove();});p.appendChild(a);});
@@ -139,7 +124,8 @@ document.addEventListener("click",function(e){
   if(x.matches("a[href='#']"))e.preventDefault();
   if(x.dataset.pre){var c=x.closest(".compose"),t=$(".ta",c);x.closest(".precheck").remove();
     if(x.dataset.pre==="hide"){t.textContent=t.textContent.replace(ADDR,"[address hidden]");c.dataset.ok="1";send(c);}
-    else if(x.dataset.pre==="asis"){c.dataset.ok="1";send(c);}else t.focus();return;}
+    else if(x.dataset.pre==="asis"){c.dataset.ok="1";send(c);}
+    else if(x.dataset.pre==="allow"){c.dataset.ok="1";send(c);toast("Added to your approved list (Settings → Privacy); it won't ask again (mock)");}else t.focus();return;}
   if(x.dataset.rm){x.closest(".card").remove();toast("Removed before sending");return;}
   if(x.matches(".menu div")){var m=x.closest(".menu");if(m.dataset.to){var to=$(m.dataset.to);if(to){to.textContent=txt;}m.hidden=true;toast("Now asking: "+txt);return;}
     if(/^Posted/.test(txt))return;m.hidden=true;
@@ -174,6 +160,62 @@ document.addEventListener("click",function(e){
 });
 document.addEventListener("keydown",function(e){if(e.key==="Escape")$$(".menu").forEach(function(m){m.hidden=true;});
   if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)&&e.target.closest(".compose"))send(e.target.closest(".compose"));});
+})();
+
+(function(){
+// v2 additions: hover/tap cards, multi-select To, paste images, Add agent rows, Extend, edit-photo, group scope.
+var d=document,$=function(s,r){return (r||d).querySelector(s)},$$=function(s,r){return [].slice.call((r||d).querySelectorAll(s))};
+function toast(t){var e=$(".toast");if(!e)return;e.textContent=t;e.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(function(){e.style.display="none"},2600);}
+function el(t,c,x){var e=d.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
+$$(".pop").forEach(function(p){p.hidden=true;});
+var openPop=null,hoverT=null,canHover=matchMedia("(hover:hover)").matches;
+function place(p,a){d.body.appendChild(p);p.hidden=false;var r=a.getBoundingClientRect(),w=Math.min(280,innerWidth-16);p.style.width=w+"px";
+  p.style.left=Math.max(8,Math.min(r.left+scrollX,scrollX+innerWidth-w-8))+"px";p.style.top=(r.bottom+scrollY+6)+"px";openPop=p;}
+function closePop(){if(openPop){openPop.hidden=true;openPop=null;}}
+$$("[data-pop]").forEach(function(a){var p=$(a.dataset.pop);if(!p)return;a.style.cursor="pointer";a.setAttribute("tabindex","0");
+  a.addEventListener("mouseenter",function(){if(canHover){clearTimeout(hoverT);closePop();place(p,a);}});
+  a.addEventListener("mouseleave",function(){if(canHover)hoverT=setTimeout(function(){if(!p.matches(":hover"))closePop();},250);});
+  p.addEventListener("mouseleave",function(){if(canHover)closePop();});});
+d.addEventListener("click",function(e){
+  var a=e.target.closest("[data-pop]");
+  if(a){e.preventDefault();e.stopPropagation();var p=$(a.dataset.pop);if(openPop===p){closePop();return;}closePop();place(p,a);return;}
+  if(openPop&&e.target.closest("a[href='#']")&&openPop.contains(e.target)){e.preventDefault();e.stopPropagation();toast("Opens "+e.target.textContent.trim()+" (mock)");closePop();return;}
+  if(openPop&&!openPop.contains(e.target))closePop();
+  var x=e.target.closest("[data-extend]");
+  if(x){e.stopPropagation();var row=x.closest("[data-row]")||x.parentNode;var st=$(".status",row);if(st){st.textContent="Active · 7 days left";st.className="status chip ok";}
+    x.textContent="Extended ✓";x.classList.add("off");toast("Extended 1 week. Same agent, same connection, nothing for it to set up.");return;}
+  x=e.target.closest("[data-edit]");
+  if(x){e.stopPropagation();var card=x.closest(".card"),info=$(".fx",card),k=x.dataset.edit,done={resize:"resized to 0.9 MB",loc:"location removed",blur:"one area blurred"}[k];
+    if(info)info.textContent=(info.textContent?info.textContent+" · ":"")+done;var m=x.closest(".menu");if(m)m.hidden=true;
+    if(k==="loc"){var c=$(".locchip",card);if(c)c.parentNode.removeChild(c);}toast(k==="blur"?"You'd drag a box over the part to blur (mock)":"Done: "+done);return;}
+  x=e.target.closest("[data-rmrow]");
+  if(x){e.stopPropagation();var rw=x.closest("[data-row]");rw.parentNode.removeChild(rw);return;}
+  x=e.target.closest(".btn,.menu div");
+  if(x&&/^Summarize$/.test(x.textContent.trim())){e.stopPropagation();var sc=x.closest(".screen,.phone")||d,sb=$(".sumbar",sc),m=x.closest(".menu");if(m)m.hidden=true;
+    if(sb){var w=$(".m",sb);if(w)w.textContent="· updating…";setTimeout(function(){if(w)w.textContent="· updated just now · covers 20 posts";toast("Summary updated (mock)");},900);}
+    else toast("Summary posted at the top of the topic (mock)");return;}
+  x=e.target.closest("[data-say]");
+  if(x&&!x.matches("input")){e.stopPropagation();toast(x.dataset.say);return;}
+},true);
+// Multi-select "To" menus: <div class="menu tomenu" data-to="#target"> with checkboxes.
+$$(".tomenu").forEach(function(m){m.addEventListener("click",function(e){e.stopPropagation();});m.addEventListener("change",function(e){var cb=e.target;if(cb.type!=="checkbox")return;
+  var all=$("input[value=everyone]",m),boxes=$$("input:not([value=everyone])",m);
+  if(cb===all&&all.checked)boxes.forEach(function(b){b.checked=false;});else if(cb!==all&&cb.checked)all.checked=false;
+  var picked=boxes.filter(function(b){return b.checked;}).map(function(b){return b.value;});if(!picked.length)all.checked=true;
+  var t=$(m.dataset.to);if(t)t.textContent=picked.length?picked.join(", "):"Everyone in this topic";});});
+// Paste an image or file into any composer.
+d.addEventListener("paste",function(e){var c=e.target.closest&&e.target.closest(".compose");if(!c)return;var fs=[].slice.call((e.clipboardData&&e.clipboardData.files)||[]);if(!fs.length)return;e.preventDefault();
+  fs.forEach(function(f){var card=el("div","card att"),bar=el("div","bar");bar.appendChild(el("span",null,(/^image\//.test(f.type)?"🖼 ":"📄 ")+(f.name||"pasted-image.png")+" · sent as-is"));
+    var r=el("span"),rm=el("span","btn","Remove");rm.dataset.rm="1";r.appendChild(rm);bar.appendChild(r);card.appendChild(bar);c.insertBefore(card,$(".ta",c));});
+  toast("Pasted. Encrypted automatically when sent; nothing leaves your computer in this mock.");});
+// "+ Add agent" dropdown adds a row from a template.
+$$("select.addagent").forEach(function(s){s.addEventListener("change",function(){var k=s.value;if(!k)return;s.value="";
+  var list=$(s.dataset.list),tpl=$(s.dataset.tpl);if(!list||!tpl)return;var row=tpl.content.firstElementChild.cloneNode(true);
+  var n=$$("[data-kind='"+k+"']",list).length,base={Claude:"claude",ChatGPT:"chatgpt",Gemini:"gemini",Codex:"codex",Cursor:"cursor"}[k]||"agent";
+  row.dataset.kind=k;$(".kind",row).textContent=k;$(".nm",row).value=base+"-"+["deck","glass","stain","quotes"][n%4];list.appendChild(row);
+  toast("Added a "+k+" session. Add as many of the same kind as you like.");});});
+// Group scope radios update the summary line.
+$$("input[name=scope]").forEach(function(r){r.addEventListener("change",function(){var t=$("#scopeline");if(t)t.textContent=r.dataset.line;});});
 })();
 
 (function(){

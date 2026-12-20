@@ -29,10 +29,18 @@ h1{font-size:18px;margin:8px 0}h2{font-size:15px;margin:20px 0 6px}.lede{color:v
 table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{background:var(--soft)}
 .toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:6px 12px;border-radius:6px;font-size:13px;display:none;z-index:9}
 .btn.off{opacity:.6;pointer-events:none}.post.ask{color:var(--muted)}.compose .ta[contenteditable]{outline:none;border-radius:6px}.compose .ta[contenteditable]:focus{box-shadow:0 0 0 2px var(--accent)}
+.pop{position:absolute;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;box-shadow:0 6px 20px rgba(0,0,0,.16);font-size:13px}.pop h4{margin:0 0 4px;font-size:14px}.pop dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:6px 0}.pop dt{color:var(--muted)}.pop dd{margin:0}
+.ag{display:inline-block;font:600 11px/18px system-ui,sans-serif;letter-spacing:.04em;padding:0 6px;border-radius:4px;border:1px solid var(--line);background:var(--soft)}.ag.on{border-color:var(--ok);color:var(--ok)}
+.grp{font-weight:600;font-size:13px;margin-top:6px}.side .t{padding-left:14px}.cnt{font-size:12px;background:var(--accent);color:#fff;border-radius:999px;padding:0 7px}
+.sumbar{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px}.sumbar p{margin:2px 0 0;flex:1 1 240px}
+.tldr{border-left:3px solid var(--accent);padding:2px 8px;margin:4px 0;background:var(--soft)}mark{background:#fff1a8;color:#1d2330;border-radius:3px;padding:0 2px}
+.in{border:1px solid var(--line);border-radius:6px;height:30px;padding:0 8px;background:var(--bg);color:var(--fg);font:inherit;min-width:0;max-width:100%}.lab{display:block;font-size:12px;color:var(--muted);margin:6px 0 2px}
+.row2{display:grid;grid-template-columns:80px minmax(0,1fr) minmax(0,1.4fr) 150px 28px;gap:6px;align-items:center;margin:6px 0}@media (max-width:620px){.row2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.row2 .kind{grid-column:1/-1}.row2 .in{width:100%}}
+.prop{font-size:11px;border:1px dashed var(--held);color:var(--held);border-radius:4px;padding:0 5px;margin-left:6px}.spark{font-family:ui-monospace,Menlo,monospace;letter-spacing:1px}
 .phone{width:min(320px,100%);border:1px solid var(--line);border-radius:18px;overflow:hidden;margin:10px 0}
 @media (max-width:900px){.body,.body.two{grid-template-columns:minmax(0,1fr)}.side,.det{display:none}}
 """
-LIVE=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"live.js")).read()+"\n"+open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"stepper.js")).read()
+LIVE=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"live.js")).read()+"\n"+open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"live2.js")).read()+"\n"+open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"stepper.js")).read()
 def page(title, lede, body):
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -44,5 +52,5 @@ def page(title, lede, body):
 """
 if __name__=="__main__":
     src,out=sys.argv[1],sys.argv[2]
-    ns={}; exec(open(src).read(),ns)
+    ns={}; exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"common.py")).read(),ns); exec(open(src).read(),ns)
     open(out,"w").write(page(ns["TITLE"],ns["LEDE"],ns["BODY"])); print("wrote",out)

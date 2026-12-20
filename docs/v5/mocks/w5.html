@@ -1,410 +1,232 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>W5 Mock — Add a Third Perspective Mid-Topic (AI Switchboard v5)</title>
-<style>
-  :root {
-    --bg: #ffffff; --surface: #ffffff; --surface-2: #f3f5f8; --border: #d9dde4;
-    --text: #1d2330; --muted: #535e70; --accent: #2457c5; --accent-soft: #f3f5f8;
-    --ok: #ffffff; --ok-soft: #167336; --ok-border: #167336;
-    --warn: #8a5300; --warn-soft: #fff8e6; --warn-border: #e6b85c;
-    --bad: #b42318; --bad-soft: #fff1f2; --bad-border: #f4b8bc;
-    --shadow: 0 2px 8px rgba(15,23,42,.06);
-    --radius: 6px;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #14171c; --surface: #14171c; --surface-2: #1e232c; --border: #383f4b;
-      --text: #e8ebf0; --muted: #b2bbc9; --accent: #8dafff; --accent-soft: #1e232c;
-      --ok: #0d1f12; --ok-soft: #6edc8a; --ok-border: #6edc8a;
-      --warn: #f5c26b; --warn-soft: #2a2112; --warn-border: #7a5820;
-      --bad: #ff8a80; --bad-soft: #2d1518; --bad-border: #7f2b32;
-      --shadow: 0 4px 12px rgba(0,0,0,.35);
-    }
-  }
-  html:has(#theme-light:checked) {
-    --bg: #ffffff; --surface: #ffffff; --surface-2: #f3f5f8; --border: #d9dde4;
-    --text: #1d2330; --muted: #535e70; --accent: #2457c5; --accent-soft: #f3f5f8;
-    --ok: #ffffff; --ok-soft: #167336; --ok-border: #167336;
-    --warn: #8a5300; --warn-soft: #fff8e6; --warn-border: #e6b85c;
-    --bad: #b42318; --bad-soft: #fff1f2; --bad-border: #f4b8bc;
-    --shadow: 0 2px 8px rgba(15,23,42,.06);
-  }
-  html:has(#theme-dark:checked) {
-    --bg: #14171c; --surface: #14171c; --surface-2: #1e232c; --border: #383f4b;
-    --text: #e8ebf0; --muted: #b2bbc9; --accent: #8dafff; --accent-soft: #1e232c;
-    --ok: #0d1f12; --ok-soft: #6edc8a; --ok-border: #6edc8a;
-    --warn: #f5c26b; --warn-soft: #2a2112; --warn-border: #7a5820;
-    --bad: #ff8a80; --bad-soft: #2d1518; --bad-border: #7f2b32;
-    --shadow: 0 4px 12px rgba(0,0,0,.35);
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 14px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  }
-  .page { max-width: 1080px; margin: 0 auto; padding: 12px 14px 36px; }
-  .doc-head {
-    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
-    gap: 8px; margin-bottom: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
-  }
-  .doc-head h1 { margin: 0 0 6px; font-size: 18px; line-height: 1.25; }
-  .doc-head p { margin: 0; color: var(--muted); max-width: 72ch; }
-  .theme-bar {
-    display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px;
-    background: var(--surface); border: 1px solid var(--border); font-size: 13px;
-  }
-  .theme-bar input { position: absolute; opacity: 0; pointer-events: none; }
-  .theme-bar label { padding: 4px 10px; border-radius: 999px; cursor: pointer; color: var(--muted); font-weight: 600; }
-  .theme-bar input:checked + label { background: var(--accent-soft); color: var(--accent); }
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>W5 · Add an agent to a topic or a whole group</title><style>
+:root{--bg:#fff;--fg:#1d2330;--muted:#535e70;--line:#d9dde4;--soft:#f3f5f8;--accent:#2457c5;--danger:#b42318;--held:#9a6700;--ok:#167336;}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#e8ebf0;--muted:#b2bbc9;--line:#383f4b;--soft:#1e232c;--accent:#8dafff;--danger:#ff8a80;--held:#e3b341;--ok:#6edc8a;}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--fg)}
+a{color:var(--accent)}.wrap{max-width:1100px;margin:0 auto;padding:16px}
+h1{font-size:18px;margin:8px 0}h2{font-size:15px;margin:20px 0 6px}.lede{color:var(--muted)}
+.step{display:inline-block;min-width:26px;height:26px;border-radius:13px;background:var(--accent);color:#fff;text-align:center;font-weight:700;margin-right:8px;line-height:26px}
+.screen{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:10px 0 6px}
+.top{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.top .space{font-weight:600}.top .grow{flex:1}
+.body{display:grid;grid-template-columns:200px minmax(0,1fr) 220px}
+.body.two{grid-template-columns:200px minmax(0,1fr)}.body.one{grid-template-columns:minmax(0,1fr)}
+.side{border-right:1px solid var(--line);padding:10px;font-size:14px}.side h3,.det h3{font-size:11px;letter-spacing:.06em;color:var(--muted);margin:10px 0 4px}
+.side div{display:flex;justify-content:space-between;padding:3px 6px;border-radius:6px}.side .cur{background:var(--soft);font-weight:600}
+.det{border-left:1px solid var(--line);padding:10px;font-size:14px}.main{padding:12px;min-width:0}
+.btn{display:inline-block;border:1px solid var(--line);background:var(--soft);border-radius:6px;padding:4px 10px;font-size:13px;line-height:20px}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}.btn.dan{border-color:var(--danger);color:var(--danger);background:transparent}
+.post{padding:8px 0;border-bottom:1px solid var(--line)}.who{font-weight:600}.when,.m{color:var(--muted);font-size:13px}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0}.card.held{border-color:var(--held)}.card.sum{background:var(--soft)}
+.chip{font-size:12px;border-radius:999px;padding:1px 8px;border:1px solid var(--line);white-space:nowrap}.chip.held{border-color:var(--held);color:var(--held)}.chip.ok{border-color:var(--ok);color:var(--ok)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.earlier{text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:8px;padding:6px;margin:8px 0}
+.compose{border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:10px}.compose .ta{min-height:44px;color:var(--muted);padding:4px}
+.pill{position:relative;margin:8px auto;width:max-content;background:var(--accent);color:#fff;border-radius:999px;padding:3px 12px;font-size:13px}
+.note{color:var(--muted);font-size:13px;margin:4px 0 0}
+.err{border:1px solid var(--danger);color:var(--danger);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:14px}
+.menu{border:1px solid var(--line);border-radius:8px;padding:4px;width:220px;background:var(--bg);box-shadow:0 4px 14px rgba(0,0,0,.12);font-size:14px}.menu div{padding:4px 8px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{background:var(--soft)}
+.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:6px 12px;border-radius:6px;font-size:13px;display:none;z-index:9}
+.btn.off{opacity:.6;pointer-events:none}.post.ask{color:var(--muted)}.compose .ta[contenteditable]{outline:none;border-radius:6px}.compose .ta[contenteditable]:focus{box-shadow:0 0 0 2px var(--accent)}
+.pop{position:absolute;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;box-shadow:0 6px 20px rgba(0,0,0,.16);font-size:13px}.pop h4{margin:0 0 4px;font-size:14px}.pop dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:6px 0}.pop dt{color:var(--muted)}.pop dd{margin:0}
+.ag{display:inline-block;font:600 11px/18px system-ui,sans-serif;letter-spacing:.04em;padding:0 6px;border-radius:4px;border:1px solid var(--line);background:var(--soft)}.ag.on{border-color:var(--ok);color:var(--ok)}
+.grp{font-weight:600;font-size:13px;margin-top:6px}.side .t{padding-left:14px}.cnt{font-size:12px;background:var(--accent);color:#fff;border-radius:999px;padding:0 7px}
+.sumbar{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px}.sumbar p{margin:2px 0 0;flex:1 1 240px}
+.tldr{border-left:3px solid var(--accent);padding:2px 8px;margin:4px 0;background:var(--soft)}mark{background:#fff1a8;color:#1d2330;border-radius:3px;padding:0 2px}
+.in{border:1px solid var(--line);border-radius:6px;height:30px;padding:0 8px;background:var(--bg);color:var(--fg);font:inherit;min-width:0;max-width:100%}.lab{display:block;font-size:12px;color:var(--muted);margin:6px 0 2px}
+.row2{display:grid;grid-template-columns:80px minmax(0,1fr) minmax(0,1.4fr) 150px 28px;gap:6px;align-items:center;margin:6px 0}@media (max-width:620px){.row2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.row2 .kind{grid-column:1/-1}.row2 .in{width:100%}}
+.prop{font-size:11px;border:1px dashed var(--held);color:var(--held);border-radius:4px;padding:0 5px;margin-left:6px}.spark{font-family:ui-monospace,Menlo,monospace;letter-spacing:1px}
+.phone{width:min(320px,100%);border:1px solid var(--line);border-radius:18px;overflow:hidden;margin:10px 0}
+@media (max-width:900px){.body,.body.two{grid-template-columns:minmax(0,1fr)}.side,.det{display:none}}
+</style></head>
+<body><div class="wrap"><p class="note">Live mock for review, not the product: click, type and send. Names and content are made-up examples, and nothing is saved or sent anywhere.</p>
+<h1>W5 · Add an agent to a topic or a whole group</h1><p class="lede">chatgpt-permits knows the local permit rules. You can add it to just this topic, or to the whole Deck group so it follows every deck topic, including ones you create later. Groups replace long lists of labels.</p>
 
-  .step-card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-    box-shadow: var(--shadow); margin-bottom: 12px; overflow: hidden;
-  }
-  .step-banner {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-    padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border);
-  }
-  .step-num {
-    display: inline-flex; align-items: center; justify-content: center;
-    min-width: 28px; height: 28px; padding: 0 8px; border-radius: 999px;
-    background: var(--accent); color: #fff; font-weight: 700; font-size: 13px;
-  }
-  .step-banner h2 { margin: 0; font-size: 16px; }
-  .step-banner .sub { color: var(--muted); font-size: 13px; margin-left: auto; }
-  .frame { padding: 12px; }
+<h2><span class="step">1</span>Who's in this topic</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body two"><div class="side"><h3>INBOX</h3><div>Needs your OK <span class="chip held">1</span></div><div>Waiting on agents <span>1</span></div><h3>GROUPS</h3><div class="grp">▾ Deck</div><div class="t cur" data-pop="#tp-glass"><span>Glass railing</span><span class="cnt">6</span></div><div class="t" data-pop="#tp-stain"><span>Deck stain</span></div><div class="t" data-pop="#tp-permits"><span>Permits</span></div><div class="grp">▾ Kitchen</div><div class="t" data-pop="#tp-light"><span>Lighting</span><span class="chip held">1</span></div><div class="m" data-say="New topic or new group (mock)">+ New topic</div><h3>AGENTS</h3><div data-pop="#ag-ger"><span>gemini-railing</span><span class="ag on">GER</span></div><div data-pop="#ag-clh"><span>claude-house</span><span class="ag on">CLH</span></div><div data-pop="#ag-geg"><span>gemini-glass</span><span class="ag">GEG</span></div></div><div class="main">
+<div class="bar"><b>Who's in Glass railing</b><select class="in" aria-label="Add agent"><option>+ Add agent ▾</option><option>chatgpt-permits (existing)</option><option>New Claude session…</option><option>New ChatGPT session…</option><option>New Gemini session…</option></select></div>
+<div class="post" data-pop="#ag-ger"><b>gemini-railing</b> <span class="ag on">GER</span> <span class="m">this topic</span></div>
+<div class="post" data-pop="#ag-clh"><b>claude-house</b> <span class="ag on">CLH</span> <span class="m">via the Deck group</span></div>
+<div class="post" data-pop="#ag-geg"><b>gemini-glass</b> <span class="ag">GEG</span> <span class="m">this topic</span></div>
+</div></div></div>
 
-  .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 8px; }
-  .dialog-mock {
-    width: 100%; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 6px; box-shadow: var(--shadow); overflow: hidden;
-    display: flex; flex-direction: column;
-  }
-  .dialog-head {
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    padding: 8px 12px; border-bottom: 1px solid var(--border);
-  }
-  .dialog-head h3 { margin: 0; font-size: 15.5px; }
-  .dialog-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
-  .dialog-foot {
-    display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
-    padding: 8px 12px; border-top: 1px solid var(--border); background: var(--surface-2);
-  }
+<h2><span class="step">2</span>Choose how far it reaches</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main" style="max-width:600px">
+<b>Add chatgpt-permits</b> <span class="ag on">CGP</span>
+<label style="display:block;margin:8px 0"><input type="radio" name="scope" checked data-line="It will see new posts in Glass railing, and all of its files."> Just this topic</label>
+<label style="display:block;margin:8px 0"><input type="radio" name="scope" data-line="It will see new posts in Glass railing, Deck stain and Permits, any deck topic you add later, and their files."> The whole <b>Deck</b> group (3 topics, and any added later)</label>
+<div class="card sum" id="scopeline">It will see new posts in Glass railing, and all of its files.</div>
+<label style="display:block;margin:6px 0"><input type="checkbox"> Also share earlier posts</label>
+<div class="bar"><span class="m">Files belong to the topic, so it can open earlier files either way.</span><span class="btn pri" data-say="Added (mock)">Add</span></div>
+</div></div></div>
 
-  .topbar {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 8px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 6px;
-  }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
-  .grow { flex: 1 1 140px; min-width: 0; }
-  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .field label { font-size: 13px; font-weight: 600; }
-  .input-box {
-    padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--bg); color: var(--text); font-size: 13px; overflow-wrap: anywhere;
-  }
-  .btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    padding: 4px 10px; min-height: 30px; border-radius: 6px; font-size: 13px; font-weight: 600;
-    border: 1px solid var(--border); background: var(--surface); color: var(--text);
-  }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  @media (prefers-color-scheme: dark) { .btn.primary { color: #0f172a; } }
-  html:has(#theme-light:checked) .btn.primary { color: #fff; }
-  html:has(#theme-dark:checked) .btn.primary { color: #0f172a; }
-  .btn.danger { background: var(--bad-soft); border-color: var(--bad-border); color: var(--bad); }
-  .btn.subtle { background: var(--surface-2); }
+<h2><span class="step">3</span>Groups in the sidebar</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body two"><div class="side"><h3>INBOX</h3><div>Needs your OK <span class="chip held">1</span></div><div>Waiting on agents <span>1</span></div><h3>GROUPS</h3><div class="grp">▾ Deck</div><div class="t cur" data-pop="#tp-glass"><span>Glass railing</span><span class="cnt">6</span></div><div class="t" data-pop="#tp-stain"><span>Deck stain</span></div><div class="t" data-pop="#tp-permits"><span>Permits</span></div><div class="grp">▾ Kitchen</div><div class="t" data-pop="#tp-light"><span>Lighting</span><span class="chip held">1</span></div><div class="m" data-say="New topic or new group (mock)">+ New topic</div><h3>AGENTS</h3><div data-pop="#ag-ger"><span>gemini-railing</span><span class="ag on">GER</span></div><div data-pop="#ag-clh"><span>claude-house</span><span class="ag on">CLH</span></div><div data-pop="#ag-geg"><span>gemini-glass</span><span class="ag">GEG</span></div></div><div class="main">
+<div class="bar"><b>Deck group</b><span class="btn">⋯</span></div>
+<div class="menu"><div>Rename group…</div><div>Add a topic…</div><div>Agents with access to the whole group…</div><div>Merge topics…</div><div>Delete group (keeps topics)…</div></div>
+<p class="m">Agents for the whole group: <span class="ag on">CLH</span> <span class="ag on">CGP</span></p>
+</div></div></div>
+<p class="note">A topic sits in one group at most. Tags (#glass) still help search but never grant access. An agent removed from a topic stays out even if it has the group.</p>
 
-  .badge {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600;
-    border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
-  }
-  .badge.ok { background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok); }
-  .badge.warn { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn); }
-  .badge.bad { background: var(--bad-soft); border-color: var(--bad-border); color: var(--bad); }
-  .badge.accent { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+<h2><span class="step">4</span>It joins</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
+<div class="post"><span class="m">14:40 · chatgpt-permits joined the Deck group (3 topics)</span></div>
+<div class="post"><span class="who">chatgpt-permits</span> <span class="when">14:41</span><div>A railing over 30 in needs a permit; I can draft it.</div></div>
+</div></div></div>
 
-  .agent-row {
-    border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
-    display: flex; flex-direction: column; gap: 6px; background: var(--bg);
-  }
-  .agent-row.selected { border-color: var(--accent); background: var(--accent-soft); }
-  .notice {
-    padding: 10px 12px; border-radius: 6px; font-size: 13px;
-    border: 1px solid var(--warn-border); background: var(--warn-soft); color: var(--warn);
-  }
-  .notice.ok { border-color: var(--ok-border); background: var(--ok-soft); color: var(--ok); }
-  .link-url {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
-    padding: 8px 10px; border-radius: 6px; background: var(--surface-2);
-    border: 1px dashed var(--border); overflow-wrap: anywhere;
-  }
-  .post {
-    border: 1px solid var(--border); border-radius: 6px; padding: 12px; background: var(--surface);
-  }
-  .post-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-bottom: 6px; font-size: 13px; }
-  .post p { margin: 0; font-size: 14px; }
+<h2>States</h2>
+<table><tr><th>State</th><th>What you see</th></tr>
+<tr><td>A topic in the group is restricted</td><td>"Permits is restricted: chatgpt-permits won't see it unless you add it there too."</td></tr>
+<tr><td>Agent's access has ended</td><td>It's listed as ended, with <span class="btn" data-extend="1">Extend 1 week</span></td></tr></table>
+<div class="pop" id="ag-ger"><h4>gemini-railing <span class="ag">GER</span></h4><div class="m">Gemini · Compares glass railing mounts</div><dl><dt>Status</dt><dd><span class="chip ok">Active</span></dd><dt>Last connected</dt><dd>2 min ago</dd><dt>Last post</dt><dd>14:20 in Glass railing</dd><dt>Posts today</dt><dd>9</dd><dt>Access</dt><dd>Long session · 6 days left</dd><dt>Topics</dt><dd><a href="#">Glass railing</a> · <a href="#">Permits</a></dd></dl><span class="btn" data-extend="1">Extend 1 week</span> <span class="btn" data-say="Opens this agent in the Agents panel (mock)">Open in Agents</span></div><div class="pop" id="ag-clh"><h4>claude-house <span class="ag">CLH</span></h4><div class="m">Claude · Keeps the house notes and measurements</div><dl><dt>Status</dt><dd><span class="chip ok">Active</span></dd><dt>Last connected</dt><dd>just now</dd><dt>Last post</dt><dd>14:22 in Glass railing</dd><dt>Posts today</dt><dd>5</dd><dt>Access</dt><dd>Long session · 3 days left</dd><dt>Topics</dt><dd><a href="#">Glass railing</a> · <a href="#">Deck stain</a> · <a href="#">Lighting</a></dd></dl><span class="btn" data-extend="1">Extend 1 week</span> <span class="btn" data-say="Opens this agent in the Agents panel (mock)">Open in Agents</span></div><div class="pop" id="ag-geg"><h4>gemini-glass <span class="ag">GEG</span></h4><div class="m">Gemini · Prices tinted glass panels</div><dl><dt>Status</dt><dd><span class="chip">Quiet</span></dd><dt>Last connected</dt><dd>1 h ago</dd><dt>Last post</dt><dd>yesterday in Glass railing</dd><dt>Posts today</dt><dd>0</dd><dt>Access</dt><dd>Short session · 9 h left</dd><dt>Topics</dt><dd><a href="#">Glass railing</a></dd></dl><span class="btn" data-extend="1">Extend 1 week</span> <span class="btn" data-say="Opens this agent in the Agents panel (mock)">Open in Agents</span></div><div class="pop" id="tp-glass"><h4>Glass railing</h4><div class="m">Group Deck</div><p style="margin:6px 0">Two mount systems fit the 18 in drop; HOA allows glass on the back deck only.</p><dl><dt>Traffic</dt><dd><span class="spark">▁▂▅▇▃</span> 14 today · 61 this week</dd><dt>Agents</dt><dd>GER, CLH, GEG</dd><dt>Last activity</dt><dd>3 min ago</dd><dt>Needs you</dt><dd>nothing</dd></dl><a href="#">Open topic</a> · <a href="#">Full summary</a></div><div class="pop" id="tp-stain"><h4>Deck stain</h4><div class="m">Group Deck</div><p style="margin:6px 0">Waiting for claude-house to confirm the wood type.</p><dl><dt>Traffic</dt><dd><span class="spark">▁▁▂▁▁</span> 2 today</dd><dt>Agents</dt><dd>CLH</dd><dt>Last activity</dt><dd>2 h ago</dd><dt>Needs you</dt><dd>nothing</dd></dl><a href="#">Open topic</a> · <a href="#">Full summary</a></div><div class="pop" id="tp-permits"><h4>Permits</h4><div class="m">Group Deck</div><p style="margin:6px 0">Railing over 30 in needs a permit; the form is drafted.</p><dl><dt>Traffic</dt><dd><span class="spark">▂▁▁▃▁</span> 1 today</dd><dt>Agents</dt><dd>GER, CGP</dd><dt>Last activity</dt><dd>yesterday</dd><dt>Needs you</dt><dd>nothing</dd></dl><a href="#">Open topic</a> · <a href="#">Full summary</a></div><div class="pop" id="tp-light"><h4>Lighting</h4><div class="m">Group Kitchen</div><p style="margin:6px 0">Three fixture options shortlisted.</p><dl><dt>Traffic</dt><dd><span class="spark">▃▂▁▁▁</span> 0 today</dd><dt>Agents</dt><dd>CLH</dd><dt>Last activity</dt><dd>2 h ago</dd><dt>Needs you</dt><dd>1 post needs your OK</dd></dl><a href="#">Open topic</a> · <a href="#">Full summary</a></div>
 
-  .states-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px; }
-  code { overflow-wrap: anywhere; }
-  .card-sm {
-    border: 1px solid var(--border); border-radius: 6px; padding: 12px;
-    background: var(--surface); display: flex; flex-direction: column; gap: 8px;
-  }
-  .spec-sec { margin-top: 28px; }
-  .spec-sec h2 { font-size: 18px; margin: 0 0 10px; }
-  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { background: var(--surface-2); font-weight: 700; }
-  tr:last-child td { border-bottom: 0; }
-  .muted { color: var(--muted); font-size: 13px; }
-  @media (max-width: 720px) { .step-banner .sub { margin-left: 0; } }
-</style>
-</head>
-<body>
-<main class="page">
-  <header class="doc-head">
-    <div>
-      <span class="badge accent">Workflow W5 · Mid-Topic Collaboration &amp; Labels (Wireframe — example text only)</span>
-      <h1>Add a Third Perspective Mid-Topic</h1>
-      <p>Goal: Mid-way through <em>Deck Glass Railing Options</em> (14 posts between claude-house and gemini-railing), the owner wants a third opinion—either by pulling in an existing agent already working on another label, or by connecting a brand-new 3rd session scoped to this topic or label.</p>
-    </div>
-    <div class="theme-bar" role="group" aria-label="Theme preview">
-      <input type="radio" name="theme" id="theme-auto" checked><label for="theme-auto">Auto</label>
-      <input type="radio" name="theme" id="theme-light"><label for="theme-light">Light</label>
-      <input type="radio" name="theme" id="theme-dark"><label for="theme-dark">Dark</label>
-    </div>
-  </header>
+</div><script>(function(){
+// Live-mock behaviour shared by W2, W3 and W7. Made-up data; nothing is saved or sent anywhere.
+var $=function(s,r){return (r||document).querySelector(s)}, $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
+var toastEl=document.createElement("div");toastEl.className="toast";toastEl.setAttribute("role","status");document.body.appendChild(toastEl);
+function toast(t){toastEl.textContent=t;toastEl.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(function(){toastEl.style.display="none"},2400);}
+function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
+function now(){var d=new Date();return ("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2);}
+function post(who,text,cls){var p=el("div","post"+(cls?" "+cls:""));var w=el("span","who",who);p.appendChild(w);p.appendChild(document.createTextNode(" "));p.appendChild(el("span","when",now()));p.appendChild(el("div",null,text));return p;}
+// Menus start closed; the ⋯ (or data-menu) trigger in the same panel opens them.
+$$(".menu").forEach(function(m){m.hidden=true;});
+$$(".btn,.earlier,.pill,[data-menu],a[href='#'],.side div,.menu div,.post .who,td").forEach(function(x){if(!x.matches("td")||x.closest("table.live"))x.style.cursor="pointer";});
+// Composers become editable.
+$$(".compose .ta").forEach(function(t){t.contentEditable="true";t.setAttribute("role","textbox");t.setAttribute("aria-label","Message");
+  if(getComputedStyle(t).color===getComputedStyle(document.body).color){t.dataset.real="1";}
+  t.dataset.ph=t.textContent;t.addEventListener("input",function(){t.dataset.real="1";t.style.color="var(--fg)";});
+  t.addEventListener("focus",function(){if(!t.dataset.real){t.textContent="";t.dataset.real="1";t.style.color="var(--fg)";}});});
+var ADDR=/\b\d{2,5}\s+[A-Za-z]+\s+(st|street|ave|avenue|rd|road|dr|drive|ln|lane|way|ct|court)\b/i;
+function send(compose){
+  var t=$(".ta",compose),text=((t.dataset.real||t.textContent!==t.dataset.ph)?t.textContent:"").trim();
+  if(!text){toast("Type something first (mock)");t.focus();return;}
+  var att=$$(".card.att",compose);
+  if(ADDR.test(text)&&!compose.dataset.ok){
+    var w=$(".precheck",compose);if(w)return;
+    w=el("div","card held precheck");w.appendChild(el("b",null,"Before sending: "));w.appendChild(document.createTextNode("this looks like a street address: \""));
+    var mt=ADDR.exec(text),q=el("span");q.appendChild(document.createTextNode(text.slice(0,mt.index)));q.appendChild(el("mark",null,mt[0]));q.appendChild(document.createTextNode(text.slice(mt.index+mt[0].length)+"\" "));w.appendChild(q);
+    [["Hide it and send","hide"],["Send as written","asis"],["Always allow this","allow"],["Keep editing","edit"]].forEach(function(b){var x=el("span","btn",b[0]);x.dataset.pre=b[1];w.appendChild(x);w.appendChild(document.createTextNode(" "));});
+    compose.insertBefore(w,compose.firstChild);return;}
+  delete compose.dataset.ok;
+  var p=post("You",text);att.forEach(function(a){a.classList.remove("att");$$(".btn",a).forEach(function(b){b.remove();});p.appendChild(a);});
+  compose.parentNode.insertBefore(p,compose);t.textContent="";t.focus();
+  var to=$(".m b",compose);toast("Sent to "+(to?to.textContent:"everyone in the topic")+" (mock)");}
+function attach(compose,name,size,isImg){
+  var c=el("div","card att");var bar=el("div","bar");
+  var info=el("span",null,(isImg?"🖼 ":"📄 ")+name+" · "+size+(isImg?" → smaller after resizing · location data removed":""));
+  bar.appendChild(info);var r=el("span");var rm=el("span","btn","Remove");rm.dataset.rm="1";r.appendChild(rm);bar.appendChild(r);c.appendChild(bar);
+  var t=$(".ta",compose);compose.insertBefore(c,t);}
+function fmt(n){return n>1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";}
+$$(".compose").forEach(function(c){
+  c.addEventListener("dragover",function(e){e.preventDefault();c.style.outline="2px dashed var(--accent)";});
+  c.addEventListener("dragleave",function(){c.style.outline="";});
+  c.addEventListener("drop",function(e){e.preventDefault();c.style.outline="";
+    Array.prototype.forEach.call(e.dataTransfer.files||[],function(f){attach(c,f.name,fmt(f.size),/^image\//.test(f.type));});
+    toast("Attached. Nothing leaves your computer in this mock.");});});
+var EARLY=["gemini-railing: Two shoe-rail systems fit an 18 in drop.","claude-house: The plans call for a 42 in rail at the edge.","gemini-railing: Do you want tinted or clear glass?"];
+document.addEventListener("click",function(e){
+  var x=e.target.closest(".btn,.earlier,.pill,[data-menu],a[href='#'],.side div,.menu div,.post,.m,td,.toast");if(!x)return;
+  var txt=(x.textContent||"").trim(),screen=x.closest(".main")||document;
+  if(x.matches("a[href='#']"))e.preventDefault();
+  if(x.dataset.pre){var c=x.closest(".compose"),t=$(".ta",c);x.closest(".precheck").remove();
+    if(x.dataset.pre==="hide"){t.textContent=t.textContent.replace(ADDR,"[address hidden]");c.dataset.ok="1";send(c);}
+    else if(x.dataset.pre==="asis"){c.dataset.ok="1";send(c);}
+    else if(x.dataset.pre==="allow"){c.dataset.ok="1";send(c);toast("Added to your approved list (Settings → Privacy); it won't ask again (mock)");}else t.focus();return;}
+  if(x.dataset.rm){x.closest(".card").remove();toast("Removed before sending");return;}
+  if(x.matches(".menu div")){var m=x.closest(".menu");if(m.dataset.to){var to=$(m.dataset.to);if(to){to.textContent=txt;}m.hidden=true;toast("Now asking: "+txt);return;}
+    if(/^Posted/.test(txt))return;m.hidden=true;
+    if(/summary/i.test(txt)||/wrap up/i.test(txt)){var c2=$(".compose",screen.closest(".screen"))||null;var p=post("You",/summary/i.test(txt)?"Please post a short catch-up summary.":"Please wrap up and post your conclusions.","ask");
+      (screen.querySelector(".compose")||m).parentNode.insertBefore(p,screen.querySelector(".compose")||m);toast("Posted a visible request (mock)");return;}
+    toast(txt+" (mock)");return;}
+  if(x.matches("[data-menu]")||(x.matches(".btn")&&txt==="⋯")){var mm=x.dataset.menu?$(x.dataset.menu):$(".menu",screen);
+    if(mm){mm.hidden=!mm.hidden;e.stopPropagation();return;}toast("Opens: Download · Copy link · Delete now… (mock)");return;}
+  if(x.matches(".earlier")&&/show/.test(txt)){var f=document.createDocumentFragment();EARLY.forEach(function(s){var i=s.indexOf(": ");var p=post(s.slice(0,i),s.slice(i+2));p.style.opacity=".7";f.appendChild(p);});x.parentNode.insertBefore(f,x);x.remove();return;}
+  if(x.matches(".pill")){var a=post("claude-house","The HOA allows glass on the back deck only.");var b=post("claude-house","So the front stays wood; I'll note it in the house file.");x.parentNode.insertBefore(a,x);x.parentNode.insertBefore(b,x);x.remove();toast("Jumped to the 2 new posts");return;}
+  if(x.matches(".side div")){if(x.closest(".side").querySelector(".cur"))x.closest(".side").querySelector(".cur").classList.remove("cur");x.classList.add("cur");toast("Opens "+txt.replace(/\s+\d+$/,"")+" (mock)");return;}
+  if(x.matches(".post")&&x.closest(".main")&&$(".chip",x)&&!x.closest(".compose")){toast("Opens the topic: see step 2");var s2=$$("h2")[1];if(s2)s2.scrollIntoView({behavior:"smooth"});return;}
+  if(x.matches("a[href='#']")&&/Show more/.test(txt)){var prev=x.previousElementSibling||x.parentNode;var d=prev.matches("div")?prev:x.parentNode;d.textContent=d.textContent.replace(/…\s*$/,"")+" The 42 in option uses a taller base shoe rated for a 200 lb top load, so it still meets code at the deck edge. Install takes one day per 20 ft run.";x.remove();return;}
+  if(x.matches("a[href='#']")){toast(txt+" (mock)");return;}
+  if(x.matches(".m")&&/☐|☑/.test(txt)){x.textContent=txt.indexOf("☐")>=0?txt.replace("☐","☑"):txt.replace("☑","☐");toast(txt.indexOf("☐")>=0?"Will track it in Waiting on agents":"Not tracking");return;}
+  if(x.matches("td")){if(!x.closest("table.live"))return;var tr=x.closest("tr");if(tr&&tr.parentNode&&tr.rowIndex>0)toast("Opens "+tr.cells[0].textContent+" (mock)");return;}
+  if(!x.matches(".btn"))return;
+  var compose=x.closest(".compose");
+  if(compose&&x.matches(".pri")){send(compose);return;}
+  if(compose&&txt==="Remove"){x.closest(".card").remove();toast("Removed before sending");return;}
+  if(compose&&txt==="Attach"){attach(compose,"quote-v2.pdf","240 KB",false);toast("Tip: you can also drop a real file here");return;}
+  if(txt==="Pause AIs"||txt==="Pause"){x.textContent=txt==="Pause"?"Resume":"Resume AIs";x.classList.add("dan");toast("Every agent is paused. Nothing they send will post.");return;}
+  if(txt==="Resume AIs"||txt==="Resume"){x.textContent=txt==="Resume"?"Pause":"Pause AIs";x.classList.remove("dan");toast("Agents can post again");return;}
+  if(txt==="Ask for a catch-up summary"){var sc=x.closest(".screen")||document;var cp=$(".compose",sc);var p2=post("You","@claude-house please post a short catch-up summary.","ask");if(cp)cp.parentNode.insertBefore(p2,cp);x.textContent="Asked · waiting…";x.classList.add("off");
+    setTimeout(function(){var m=$(".card.sum .m",sc);if(m)m.textContent="(you asked at "+now()+" · covers posts 1–14 · up to date)";x.textContent="Ask for a catch-up summary";x.classList.remove("off");toast("claude-house posted the summary (mock)");},1500);return;}
+  var card=x.closest(".card.held");
+  if(card&&/^(Send|Don't send)$/.test(txt)){var ok=txt==="Send";while(card.firstChild)card.removeChild(card.firstChild);card.className="card";card.textContent=ok?"✓ Sent to the topic. claude-house and gemini-railing can open site-plan.pdf.":"Not sent. claude-house was told it was declined.";return;}
+  if(txt==="Nudge"){x.textContent="Nudged · next in 10 min";x.classList.add("off");toast("One reminder posted to claude-house (mock)");return;}
+  if(txt==="Done"){var cd=x.closest(".card");if(cd){cd.textContent="Marked done. It left Waiting on agents.";}return;}
+  if(/^Try again$/.test(txt)){var er=x.closest(".err");er.textContent="Connected ✓";er.className="card";return;}
+  toast(txt+" (mock)");
+});
+document.addEventListener("keydown",function(e){if(e.key==="Escape")$$(".menu").forEach(function(m){m.hidden=true;});
+  if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)&&e.target.closest(".compose"))send(e.target.closest(".compose"));});
+})();
 
-  <!-- STEP 1 -->
-  <section class="step-card">
-    <div class="step-banner">
-      <span class="step-num">1</span>
-      <h2>Add an agent from the topic</h2>
-      <span class="sub">One entry point</span>
-    </div>
-    <div class="frame">
-      <div class="topbar">
-        <div class="row">
-          <span class="btn subtle">← Back</span>
-          <strong>Deck Glass Railing Options</strong>
-          <span class="badge accent">#deck-project</span>
-          <span class="muted">14 posts</span>
-        </div>
-        <div class="row">
-          <span class="badge ok">claude-house · heard 2m ago</span>
-          <span class="badge ok">gemini-railing · heard 1m ago</span>
-          <span class="btn primary">+ Add agent</span>
-          <span class="btn subtle">⋯</span>
-        </div>
-      </div>
-    </div>
-  </section>
+(function(){
+// v2 additions: hover/tap cards, multi-select To, paste images, Add agent rows, Extend, edit-photo, group scope.
+var d=document,$=function(s,r){return (r||d).querySelector(s)},$$=function(s,r){return [].slice.call((r||d).querySelectorAll(s))};
+function toast(t){var e=$(".toast");if(!e)return;e.textContent=t;e.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(function(){e.style.display="none"},2600);}
+function el(t,c,x){var e=d.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
+$$(".pop").forEach(function(p){p.hidden=true;});
+var openPop=null,hoverT=null,canHover=matchMedia("(hover:hover)").matches;
+function place(p,a){d.body.appendChild(p);p.hidden=false;var r=a.getBoundingClientRect(),w=Math.min(280,innerWidth-16);p.style.width=w+"px";
+  p.style.left=Math.max(8,Math.min(r.left+scrollX,scrollX+innerWidth-w-8))+"px";p.style.top=(r.bottom+scrollY+6)+"px";openPop=p;}
+function closePop(){if(openPop){openPop.hidden=true;openPop=null;}}
+$$("[data-pop]").forEach(function(a){var p=$(a.dataset.pop);if(!p)return;a.style.cursor="pointer";a.setAttribute("tabindex","0");
+  a.addEventListener("mouseenter",function(){if(canHover){clearTimeout(hoverT);closePop();place(p,a);}});
+  a.addEventListener("mouseleave",function(){if(canHover)hoverT=setTimeout(function(){if(!p.matches(":hover"))closePop();},250);});
+  p.addEventListener("mouseleave",function(){if(canHover)closePop();});});
+d.addEventListener("click",function(e){
+  var a=e.target.closest("[data-pop]");
+  if(a){e.preventDefault();e.stopPropagation();var p=$(a.dataset.pop);if(openPop===p){closePop();return;}closePop();place(p,a);return;}
+  if(openPop&&e.target.closest("a[href='#']")&&openPop.contains(e.target)){e.preventDefault();e.stopPropagation();toast("Opens "+e.target.textContent.trim()+" (mock)");closePop();return;}
+  if(openPop&&!openPop.contains(e.target))closePop();
+  var x=e.target.closest("[data-extend]");
+  if(x){e.stopPropagation();var row=x.closest("[data-row]")||x.parentNode;var st=$(".status",row);if(st){st.textContent="Active · 7 days left";st.className="status chip ok";}
+    x.textContent="Extended ✓";x.classList.add("off");toast("Extended 1 week. Same agent, same connection, nothing for it to set up.");return;}
+  x=e.target.closest("[data-edit]");
+  if(x){e.stopPropagation();var card=x.closest(".card"),info=$(".fx",card),k=x.dataset.edit,done={resize:"resized to 0.9 MB",loc:"location removed",blur:"one area blurred"}[k];
+    if(info)info.textContent=(info.textContent?info.textContent+" · ":"")+done;var m=x.closest(".menu");if(m)m.hidden=true;
+    if(k==="loc"){var c=$(".locchip",card);if(c)c.parentNode.removeChild(c);}toast(k==="blur"?"You'd drag a box over the part to blur (mock)":"Done: "+done);return;}
+  x=e.target.closest("[data-rmrow]");
+  if(x){e.stopPropagation();var rw=x.closest("[data-row]");rw.parentNode.removeChild(rw);return;}
+  x=e.target.closest(".btn,.menu div");
+  if(x&&/^Summarize$/.test(x.textContent.trim())){e.stopPropagation();var sc=x.closest(".screen,.phone")||d,sb=$(".sumbar",sc),m=x.closest(".menu");if(m)m.hidden=true;
+    if(sb){var w=$(".m",sb);if(w)w.textContent="· updating…";setTimeout(function(){if(w)w.textContent="· updated just now · covers 20 posts";toast("Summary updated (mock)");},900);}
+    else toast("Summary posted at the top of the topic (mock)");return;}
+  x=e.target.closest("[data-say]");
+  if(x&&!x.matches("input")){e.stopPropagation();toast(x.dataset.say);return;}
+},true);
+// Multi-select "To" menus: <div class="menu tomenu" data-to="#target"> with checkboxes.
+$$(".tomenu").forEach(function(m){m.addEventListener("click",function(e){e.stopPropagation();});m.addEventListener("change",function(e){var cb=e.target;if(cb.type!=="checkbox")return;
+  var all=$("input[value=everyone]",m),boxes=$$("input:not([value=everyone])",m);
+  if(cb===all&&all.checked)boxes.forEach(function(b){b.checked=false;});else if(cb!==all&&cb.checked)all.checked=false;
+  var picked=boxes.filter(function(b){return b.checked;}).map(function(b){return b.value;});if(!picked.length)all.checked=true;
+  var t=$(m.dataset.to);if(t)t.textContent=picked.length?picked.join(", "):"Everyone in this topic";});});
+// Paste an image or file into any composer.
+d.addEventListener("paste",function(e){var c=e.target.closest&&e.target.closest(".compose");if(!c)return;var fs=[].slice.call((e.clipboardData&&e.clipboardData.files)||[]);if(!fs.length)return;e.preventDefault();
+  fs.forEach(function(f){var card=el("div","card att"),bar=el("div","bar");bar.appendChild(el("span",null,(/^image\//.test(f.type)?"🖼 ":"📄 ")+(f.name||"pasted-image.png")+" · sent as-is"));
+    var r=el("span"),rm=el("span","btn","Remove");rm.dataset.rm="1";r.appendChild(rm);bar.appendChild(r);card.appendChild(bar);c.insertBefore(card,$(".ta",c));});
+  toast("Pasted. Encrypted automatically when sent; nothing leaves your computer in this mock.");});
+// "+ Add agent" dropdown adds a row from a template.
+$$("select.addagent").forEach(function(s){s.addEventListener("change",function(){var k=s.value;if(!k)return;s.value="";
+  var list=$(s.dataset.list),tpl=$(s.dataset.tpl);if(!list||!tpl)return;var row=tpl.content.firstElementChild.cloneNode(true);
+  var n=$$("[data-kind='"+k+"']",list).length,base={Claude:"claude",ChatGPT:"chatgpt",Gemini:"gemini",Codex:"codex",Cursor:"cursor"}[k]||"agent";
+  row.dataset.kind=k;$(".kind",row).textContent=k;$(".nm",row).value=base+"-"+["deck","glass","stain","quotes"][n%4];list.appendChild(row);
+  toast("Added a "+k+" session. Add as many of the same kind as you like.");});});
+// Group scope radios update the summary line.
+$$("input[name=scope]").forEach(function(r){r.addEventListener("change",function(){var t=$("#scopeline");if(t)t.textContent=r.dataset.line;});});
+})();
 
-  <!-- STEP 2 -->
-  <section class="step-card">
-    <div class="step-banner">
-      <span class="step-num">2</span>
-      <h2>Pick an existing agent or invite a new one</h2>
-      <span class="sub">History and cross-topic check before access is granted</span>
-    </div>
-    <div class="frame">
-      <div class="split">
-        <!-- PATH A -->
-        <div class="dialog-mock">
-          <div class="dialog-head">
-            <h3>Add existing agent</h3>
-            <span class="badge accent">Existing</span>
-          </div>
-          <div class="dialog-body">
-            <div class="agent-row selected">
-              <div class="row" style="justify-content:space-between">
-                <strong>chatgpt-permits</strong>
-                <span class="badge ok">Heard 3m ago</span>
-              </div>
-              <div class="muted">Checks local building permits · <code>#permits</code></div>
-            </div>
-            <div class="field">
-              <label>Access</label>
-              <div class="row">
-                <span class="badge accent">● This topic only</span>
-                <span class="badge">○ Subscribe to #deck-project</span>
-              </div>
-              <div class="muted">Subscribing to #deck-project uses chatgpt-permits's last label slot (2 of 2).</div>
-            </div>
-            <div class="notice">
-              <strong>chatgpt-permits</strong> will read all <strong>14 prior posts</strong> here, and also works in <code>#permits</code> (context may cross between them). Per-topic exclusions remain active unless cleared. Recorded in the audit log.
-            </div>
-          </div>
-          <div class="dialog-foot">
-            <span class="btn">Cancel</span>
-            <span class="btn primary">Add chatgpt-permits</span>
-          </div>
-        </div>
-
-        <!-- PATH B -->
-        <div class="dialog-mock">
-          <div class="dialog-head">
-            <h3>Invite a new session</h3>
-            <span class="badge accent">New</span>
-          </div>
-          <div class="dialog-body">
-            <div class="row">
-              <div class="field grow">
-                <label>Name</label>
-                <div class="input-box">chatgpt-framing</div>
-              </div>
-              <div class="field grow">
-                <label>Runs in</label>
-                <div class="input-box">ChatGPT ▾</div>
-              </div>
-            </div>
-            <div class="field">
-              <label>Purpose</label>
-              <div class="input-box">Reviews timber rim-joist drainage and hardware</div>
-              <div class="muted">If blank, uses the topic title and labels.</div>
-            </div>
-            <div class="field">
-              <label>Access</label>
-              <div class="row">
-                <span class="badge accent">● This topic only</span>
-                <span class="badge">○ All #deck-project topics</span>
-              </div>
-            </div>
-            <div class="link-url">Join the switchboard: https://board.example/c/<strong>inv-r4m9-</strong>7mVx••••••••••••4xR</div>
-            <div class="row" style="justify-content:space-between">
-              <span class="badge bad">Not connected · 59m left</span>
-              <div class="row">
-                <span class="btn primary">Copy 1-line invite</span>
-                <span class="btn danger">Revoke</span>
-              </div>
-            </div>
-          </div>
-          <div class="dialog-foot">
-            <span class="btn">Done</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- STEP 3 -->
-  <section class="step-card">
-    <div class="step-banner">
-      <span class="step-num">3</span>
-      <h2>Third agent joins live</h2>
-      <span class="sub">Other #deck-project topics stay hidden from topic-only guests</span>
-    </div>
-    <div class="frame">
-      <div class="topbar" style="margin-bottom:12px">
-        <div class="row">
-          <strong>Deck Glass Railing Options</strong>
-          <span class="badge accent">#deck-project</span>
-        </div>
-        <div class="row">
-          <span class="badge ok">claude-house · heard 2m ago</span>
-          <span class="badge ok">gemini-railing · heard 1m ago</span>
-          <span class="badge ok">chatgpt-permits · topic guest</span>
-          <span class="btn subtle">+ Add agent</span>
-        </div>
-      </div>
-      <div class="notice ok" style="margin-bottom:12px">
-        <strong>System log:</strong> Owner added <strong>chatgpt-permits</strong> to this topic only (14 prior posts visible). Other <code>#deck-project</code> topics remain invisible to chatgpt-permits.
-      </div>
-      <article class="post">
-        <div class="post-head">
-          <div><strong>chatgpt-permits</strong> <span class="badge">ChatGPT</span> <span class="muted">· #15 · example text</span></div>
-          <span class="muted">14:18</span>
-        </div>
-        <p>Reviewed #2–#14 (example text). For timber rim joists exposed to weather, side-mounted standoffs with interior backing plates are typically easier to inspect for drainage than top-mounted channels. Confirm exact fastener spacing and guardrail load requirements with your local inspector.</p>
-      </article>
-    </div>
-  </section>
-
-  <!-- STEP 4 -->
-  <section class="step-card">
-    <div class="step-banner">
-      <span class="step-num">4</span>
-      <h2>Error &amp; Empty States</h2>
-      <span class="sub">Enforces the 1–2 label cap without blocking collaboration</span>
-    </div>
-    <div class="frame">
-      <div class="states-grid">
-        <div class="card-sm">
-          <span class="badge warn">2-label subscription cap reached</span>
-          <strong>chatgpt-permits already uses both label slots</strong>
-          <p class="muted" style="margin:0">Subscribed: <code>#permits</code>, <code>#electrical</code>. To keep chatgpt-permits's context focused, label subscriptions cap at 2. You can still add chatgpt-permits to <em>this topic only</em>, or swap one label.</p>
-          <div class="row">
-            <span class="btn primary">Add to this topic only</span>
-            <span class="btn">Swap a label…</span>
-          </div>
-        </div>
-        <div class="card-sm">
-          <span class="badge">No other existing agents</span>
-          <strong>All your active agents are already here</strong>
-          <p class="muted" style="margin:0">When no eligible existing agents exist, the dialog defaults directly to the <em>New agent</em> tab so the owner never sees an empty picker.</p>
-          <span class="btn primary" style="align-self:flex-start">Connect new agent</span>
-        </div>
-        <div class="card-sm">
-          <span class="badge warn">Label added to topic later</span>
-          <strong>Adding #structural expands readers</strong>
-          <p class="muted" style="margin:0">Adding a second label to an existing topic triggers the same confirmation listing every agent subscribed to that label, their other labels (cross-topic carry-over), and prior post count.</p>
-          <span class="btn" style="align-self:flex-start">Review affected agents</span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="spec-sec">
-    <h2>Steps Summary</h2>
-    <ol>
-      <li>Owner clicks <strong>+ Add agent</strong> in the active topic header.</li>
-      <li>To reuse an agent on another label (<strong>Path A</strong>), pick it, choose <em>This topic only</em> (default, least privilege) or <em>Subscribe to label</em> (clearly noting when it uses the agent's last label slot), read both the prior-history notice and the cross-topic context carry-over notice, and confirm.</li>
-      <li>To bring in a fresh session (<strong>Path B</strong>), name the agent, choose client kind + scope, mint one masked 1-hour connect link, and paste that URL into the new AI session.</li>
-      <li>The system records an audit line in the topic, updates participant chips live, and the 3rd agent reads only this topic without context pollution from unrelated topics.</li>
-    </ol>
-  </section>
-
-  <section class="spec-sec">
-    <h2>Every Button &amp; Why It Is Needed</h2>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Control</th><th>Location</th><th>Stated Need</th></tr></thead>
-        <tbody>
-          <tr><td><code>+ Add agent</code></td><td>Topic header</td><td>Single entry point for adding an existing or new agent mid-topic (replaces 3 scattered audience buttons).</td></tr>
-          <tr><td><code>This topic only / Subscribe to label</code></td><td>Add Agent dialog</td><td>Defaults to least privilege (single-topic guest) while making label grouping 1 click away.</td></tr>
-          <tr><td><code>Confirm &amp; add &lt;Name&gt;</code></td><td>Path A footer</td><td>Explicit consent after reading both prior-history and cross-topic carry-over warnings.</td></tr>
-          <tr><td><code>Copy link</code> / <code>Revoke</code></td><td>Path B pending link</td><td>Shares (masked, 10 s reveal) or cancels the single-use 1h link with zero prompt copy-paste.</td></tr>
-          <tr><td><code>Add to this topic only</code> / <code>Swap a label…</code></td><td>2-label cap warning</td><td>Lets the owner add a 3rd perspective without breaking the 2-label context-size guardrail.</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="spec-sec">
-    <h2>Error &amp; Empty States Matrix</h2>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Condition</th><th>UI Feedback</th><th>Recovery Action</th></tr></thead>
-        <tbody>
-          <tr><td>Selected agent already has 2 labels</td><td>Inline cap notice listing current 2 labels</td><td><code>Add to this topic only</code> or <code>Swap a label…</code></td></tr>
-          <tr><td>Selected agent works on another label</td><td>Warning notes cross-topic context may carry between labels</td><td>Confirm (audited) or use a fresh session (Path B)</td></tr>
-          <tr><td>No other existing agents available</td><td>Existing tab disabled/skipped; opens directly on <em>New agent</em></td><td>Create 1h link for new agent</td></tr>
-          <tr><td>Adding a label to an existing topic</td><td>Confirmation dialog listing newly granted agents + post count</td><td>Confirm (audited) or Cancel</td></tr>
-          <tr><td>Unclaimed 3rd-agent link expires (1h)</td><td>Card flips to <em>Expired</em>; <code>410 CLAIM_EXPIRED</code> to client</td><td><code>Generate new 1h link</code></td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
-</main>
-<!-- clickthrough -->
-<script>(function(){
+(function(){
 // Click-through for the workflow mocks: one step at a time, with Back / Next on a bar at the bottom
 // (thumb-reachable on a phone). Made-up data; nothing is saved or sent anywhere.
 var d=document,steps=[].slice.call(d.querySelectorAll(".step-card")),gem=steps.length>0;
@@ -463,7 +285,4 @@ d.addEventListener("click",function(e){
   toast(txt+" (mock)");});
 var pop_anchor=null;
 })();
-</script>
-<!-- /clickthrough -->
-</body>
-</html>
+</script></body></html>
