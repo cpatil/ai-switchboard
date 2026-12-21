@@ -76,11 +76,12 @@ can_open_file(agent, file) =                                 -- rechecked on eve
   - The space, file and version context is passed once, and the expected version comes from the switchboard's trusted metadata, never from the request. A swapped file, an older version, reordered segments or a cut-off stream all fail the check.
   - Only verified segments are released.
   - An open counts as successful only after the authenticated final segment and a length match. A missing tail is caught at the end, not at the first byte.
-- **Implementation: waits on an owner decision (dependency policy, #518).** The v5-0 gate is standard library only. Before implementation, the owner picks one, recorded in decisions.md:
-  - (a) an explicit exception for one vetted streaming-AEAD module (for example Tink Streaming AEAD); or
-  - (b) a standard-library implementation of the published STREAM construction (the design Tink and age use), checked against published test vectors.
-
-  No file-encryption code is written until this is decided.
+- **Implementation: Tink Streaming AEAD (owner decided 2026-12-21, V12).** This is the one exception to the v5-0 standard-library gate (#518).
+  - The exception covers Tink's Go module (github.com/tink-crypto/tink-go), used only for streaming AEAD (AES-256-GCM-HKDF segments). Nothing else is exempt, and the module may not be used for anything else.
+  - The version is pinned in go.mod, and go.sum is committed.
+  - The reproducible build stays CGO_ENABLED=0, and the pinned module is part of the build that all three agents sign off.
+  - Upgrading the module is a reviewed change like any other.
+  - The Tink keyset (the DEK) is stored only in wrapped form, per the wrap rules above.
 
 ### Removing access, deleting and expiring
 
