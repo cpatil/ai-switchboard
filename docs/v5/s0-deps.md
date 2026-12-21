@@ -71,7 +71,7 @@ Revised per #762 and #763. Run it from the repo root before every v5 commit and 
 
 ### Self-test
 
-`scripts/v5_gate_selftest.sh` adds one fixture at a time and checks the gate's result. It passes for: the baseline, an in-package test importing streamingaead, and an external test importing only `testing`. It fails for: a data race, a failing test, an in-package or external test importing `tink-go/v2/mac`, streamingaead outside `internal/files`, and an unformatted file.
+`scripts/v5_gate_selftest.sh` works only in a throwaway clone of the committed HEAD, adds one fixture at a time there, and checks the gate's result. It refuses (exit 2) when `v5/` or `scripts/` differ from HEAD or git status fails, and then changes nothing (#785); `scripts/v5_selftest_refusal.sh` checks that with two marker files, byte-for-byte. It passes for: the baseline, an in-package test importing streamingaead, and an external test importing only `testing`. It fails for: a data race, a failing test, an in-package or external test importing `tink-go/v2/mac`, streamingaead outside `internal/files`, and an unformatted file.
 
 These cases change go.mod, so they were run by hand. Each failed the gate as shown:
 

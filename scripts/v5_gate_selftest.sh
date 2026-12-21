@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
-# Self-test for scripts/v5_gate.sh (plan S0). Adds one fixture at a time under v5/internal,
-# runs the gate, and checks it passes or fails as expected. Fixtures are always removed.
+# Self-test for scripts/v5_gate.sh (plan S0). Runs entirely in a throwaway clone of the
+# committed HEAD: it adds one fixture at a time there, runs the gate, and checks it passes or
+# fails as expected. It never writes to, or deletes from, the checkout it was started in (#785).
 set -uo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"; F="$root/v5/internal/files"; X="$root/v5/internal/selftestx"
-clean(){ rm -f "$F"/zz_*_test.go; rm -rf "$X"; }
-trap clean EXIT
-[ -z "$(git -C "$root" status --porcelain v5)" ] || { echo "selftest: v5/ has uncommitted changes" >&2; exit 2; }
+src="$(cd "$(dirname "$0")/.." && pwd)"
+# Fail closed: the clone tests HEAD, so refuse when git can't say the tree matches HEAD.
+if ! st=$(git -C "$src" status --porcelain -- v5 scripts 2>&1); then
+  echo "selftest: cannot read git status: $st" >&2; exit 2
+fi
+[ -z "$st" ] || { echo "selftest: v5/ or scripts/ differ from HEAD; commit first (nothing was changed)" >&2; exit 2; }
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/v5-selftest.XXXXXX") || { echo "selftest: no temp dir" >&2; exit 2; }
+# The trap is set only now, and removes only the directory this run created.
+trap 'rm -rf -- "$tmp"' EXIT
+git clone -q --no-hardlinks -- "$src" "$tmp/repo" || { echo "selftest: clone failed" >&2; exit 2; }
+root="$tmp/repo"; F="$root/v5/internal/files"; X="$root/v5/internal/selftestx"
+clean(){ git -C "$root" checkout -q -- . && git -C "$root" clean -qfdx -- v5; }
 fails=0
 run(){ # name expect(pass|fail) want-substring
   if out=$("$root/scripts/v5_gate.sh" 2>&1); then got=pass; else got=fail; fi
   if [ "$got" = "$2" ] && { [ -z "${3:-}" ] || grep -q -- "$3" <<<"$out"; }; then echo "ok   $1 ($got)"
   else echo "FAIL $1: expected $2${3:+ with '$3'}, got $got"; fails=$((fails+1)); fi
-  clean
+  clean || { echo "selftest: could not reset the clone" >&2; exit 2; }
 }
 put(){ mkdir -p "$(dirname "$1")"; printf '%b' "$2" > "$1"; }
 
