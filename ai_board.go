@@ -13565,6 +13565,9 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .thread-box mark.ref-info {color:var(--new);}
   .thread-box mark.ref-warn {color:var(--review);}
   .thread-box mark.ref-bad {color:var(--error);}
+  .msg-body a.post-link {color:var(--new);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere;}
+  .msg-body a.post-link:hover {filter:brightness(1.18);}
+  .msg-body a.post-link:focus-visible {outline:2px solid var(--new);outline-offset:2px;border-radius:2px;}
   .msg-body code {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em;background:var(--surface-2);border:1px solid var(--border);border-radius:4px;padding:0 4px;}
   .msg-body code.hash {color:var(--muted);border-color:transparent;}
   .msg-body code.code-block {display:block;white-space:pre-wrap;padding:6px 8px;margin:4px 0;}
@@ -17214,6 +17217,38 @@ function agentHue(name) {
   for (const ch of family) h=(h*31+ch.charCodeAt(0))%360;
   return h;
 }
+function countChar(s,ch) {
+  let n=0;
+  for (let i=0;i<s.length;i++) if (s[i]===ch) n++;
+  return n;
+}
+function httpsLinkElement(raw) {
+  if (typeof raw!=="string" || !raw.startsWith("https://")) return null;
+  let s=raw;
+  while (s.length>8) {
+    const last=s[s.length-1];
+    if (".,;:!?'\"*\u2019\u201d".indexOf(last)>=0) {s=s.slice(0,-1);continue;}
+    if (last===")" && countChar(s,")")>countChar(s,"(")) {s=s.slice(0,-1);continue;}
+    if (last==="]" && countChar(s,"]")>countChar(s,"[")) {s=s.slice(0,-1);continue;}
+    if (last==="}" && countChar(s,"}")>countChar(s,"{")) {s=s.slice(0,-1);continue;}
+    break;
+  }
+  if (s.length<=8 || /[<>"'\x60\s]/.test(s)) return null;
+  let u;
+  try {u=new URL(s);} catch (_) {return null;}
+  if (u.protocol!=="https:" || !u.hostname || u.username || u.password) return null;
+  if (!u.hostname.startsWith("[")) {
+    const parts=u.hostname.split(".");
+    if (parts.some(function(p){return !p;}) || (parts.length<2 && u.hostname!=="localhost")) return null;
+  }
+  const a=document.createElement("a");
+  a.className="post-link";
+  a.href=u.href;
+  a.target="_blank";
+  a.rel="noopener noreferrer";
+  a.textContent=s;
+  return {el:a,used:s.length};
+}
 function renderReferences(body,refMs) {
   const text=body.textContent;
   const tokens=/(?<![\w./:+-])\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|\s?UTC(?:[+-]\d{2}:?\d{2})?|[+-]\d{2}:?\d{2})(?!\s?UTC|[\w/:+-]|\.\w)|(?<![\w./:+-]|\d{4}-\d{1,2}-\d{1,2}[T\s]+|\d:\d{2}(?::\d{2})?\s*(?:[-\u2013\u2014~]|to|until)\s*)\d{1,2}:\d{2}(?::\d{2})?\s?UTC(?:[+-]\d{2}:?\d{2})?(?![\w/:+-]|\.\w)|\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|$)|\*\*[^*\n]{1,200}\*\*|(?:https?:\/\/|www\.)\S+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|(?:^|(?<=[\s([{"',>|]))(?:Conversation #\d+|thread:\d+|msg:\d+|#\d+|ai:[a-zA-Z0-9_-]+|@[a-zA-Z0-9_-]+|PASS|LGTM|AGREE|REJECT|CHANGE|Critical|High|FINISHED|EXPECTED|OUTSTANDING|DEPLOYED|CONFIRMED|SIGN-OFF|WITHDRAWN?|BLOCKER|FOLLOW-UP|REVIEW)(?![\w-])/g;
@@ -17221,6 +17256,16 @@ function renderReferences(body,refMs) {
   const nodes=document.createDocumentFragment();
   while ((match=tokens.exec(text))!==null) {
     const word=match[0];
+    if (word.startsWith("https://")) {
+      const link=httpsLinkElement(word);
+      if (link) {
+        nodes.appendChild(document.createTextNode(text.slice(start,match.index)));
+        nodes.appendChild(link.el);
+        start=match.index+link.used;
+        tokens.lastIndex=start;
+        continue;
+      }
+    }
     if (/^(?:https?:|www\.)/.test(word)) continue;
     // Code, bold and hashes become plain-text elements: never parsed as HTML.
     let plain=null;
@@ -17229,7 +17274,11 @@ function renderReferences(body,refMs) {
       plain=document.createElement("code");plain.className="code-block";plain.textContent=word.slice(3,-3).replace(/^\w*\n/,"");
     } else if (word.startsWith("\x60")) {
       if (word.length<3 || !word.endsWith("\x60")) continue;
-      plain=document.createElement("code");plain.textContent=word.slice(1,-1);
+      const codeText=word.slice(1,-1);
+      plain=document.createElement("code");
+      const codeLink=codeText.startsWith("https://") ? httpsLinkElement(codeText) : null;
+      if (codeLink && codeLink.used===codeText.length) plain.appendChild(codeLink.el);
+      else plain.textContent=codeText;
     } else if (word.startsWith("**")) {
       // Bold text keeps its own references and labels: render its inside the same way.
       plain=document.createElement("strong");plain.textContent=word.slice(2,-2);renderReferences(plain,refMs);
@@ -20500,7 +20549,7 @@ async function loadFeedPage(older) {
         '</div>' +
         '<div class="slc-body">' + esc(st.content) + '<span class="cursor-block"></span></div>';
       card.onclick = function(ev) {
-        if (ev.target.closest("button")) return;
+        if (ev.target.closest("button,a")) return;
         if (st.room !== currentRoom) resetTableState();
         currentRoom = st.room;
         selectThread(st.thread_id, st.thread_topic);

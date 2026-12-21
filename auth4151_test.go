@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"os/exec"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -172,5 +174,115 @@ func TestUX4152PhoneLayout(t *testing.T) {
 	}
 	if !strings.Contains(page, `aria-label="Needs your OK: `) && !strings.Contains(page, `"Needs your OK: "`) {
 		t.Log("needs-ok aria-label is set at runtime")
+	}
+}
+
+// 4.15.3: https://... URLs in posts render as safe outbound <a target="_blank" rel="noopener noreferrer"> links.
+func TestUX4153PostLinks(t *testing.T) {
+	page := buildDashboardHTML("https://example.org", "b0123456789", "")
+	for _, want := range []string{
+		".msg-body a.post-link {color:var(--new);",
+		"overflow-wrap:anywhere;",
+		"function httpsLinkElement(raw)",
+		`a.target="_blank";`,
+		`a.rel="noopener noreferrer";`,
+		`if (ev.target.closest("button,a")) return;`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("page missing %q", want)
+		}
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	cut := func(from, to string) string {
+		i := strings.Index(page, from)
+		if i < 0 {
+			t.Fatalf("%q not in dashboard", from)
+		}
+		j := strings.Index(page[i:], to)
+		if j < 0 {
+			t.Fatalf("no end for %q", from)
+		}
+		return page[i : i+j]
+	}
+	helpers := cut("function countChar(", "\nfunction selectThread(")
+	script := `
+const escAttr=s=>String(s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+const escText=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+function makeNode(tag){
+  return {
+    tag, className:"", href:"", target:"", rel:"", type:"", title:"", _text:"", attrs:{}, children:[],
+    get textContent(){ return this.children.length ? this.children.map(c=>c.textContent).join("") : this._text; },
+    set textContent(v){ this._text=String(v); this.children=[]; },
+    appendChild(c){ if (c.tag==="#frag") this.children.push(...c.children); else this.children.push(c); return c; },
+    replaceChildren(...cs){ this.children=[]; cs.forEach(c=>this.appendChild(c)); },
+    setAttribute(k,v){ this.attrs[k]=String(v); },
+    toHTML(){
+      if (this.tag==="#text") return escText(this._text);
+      if (this.tag==="#frag") return this.children.map(c=>c.toHTML()).join("");
+      let a="";
+      if (this.className) a+=' class="'+escAttr(this.className)+'"';
+      if (this.href) a+=' href="'+escAttr(this.href)+'"';
+      if (this.target) a+=' target="'+escAttr(this.target)+'"';
+      if (this.rel) a+=' rel="'+escAttr(this.rel)+'"';
+      const inner=this.children.length ? this.children.map(c=>c.toHTML()).join("") : escText(this._text);
+      return "<"+this.tag+a+">"+inner+"</"+this.tag+">";
+    }
+  };
+}
+global.document={
+  createElement:(t)=>makeNode(t),
+  createTextNode:(v)=>{const n=makeNode("#text");n._text=String(v);return n;},
+  createDocumentFragment:()=>makeNode("#frag"),
+};
+global.knownAgentHandles=["claude-1","gemini-1"];
+global.UX412={refKind:(w)=>({kind:"msg",n:Number(w.replace(/\D+/g,""))||1})};
+global.localTimeElement=(w)=>{const s=makeNode("time");s.textContent=w;return s;};
+` + helpers + `
+function render(s){
+  const b=makeNode("div");
+  b.textContent=s;
+  renderReferences(b, Date.UTC(2026,11,20,18,0,0));
+  return b.children.length ? b.children.map(c=>c.toHTML()).join("") : escText(b._text);
+}
+console.log(JSON.stringify({
+  bare: render("Open https://example.org/at/13?box=0.1,0.2,0.3,0.4&lbl=Sheet%20A now."),
+  md: render("See [Sheet PDF](https://example.org/at/13.pdf), and #607"),
+  wikiParen: render("(https://example.org/wiki/Guard_(building))."),
+  bold: render("**https://example.org/path**"),
+  codeReal: render("` + "`https://example.org/at/13.pdf`" + `"),
+  codeTpl: render("` + "`https://example.org/at/<page_id>.pdf`" + `"),
+  shorthand: render("Make https://... links clickable"),
+  httpPlain: render("Legacy http://example.org/item#607 and www.example.org/deadbeef1"),
+  hashInUrl: render("Commit https://example.org/commit/5e5d62a506d7#diff-12"),
+  userinfo: render("Reject https://user:pass@example.org/secret"),
+}));
+`
+	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node failed: %v\n%s", err, out)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("unmarshal %s: %v", out, err)
+	}
+	want := map[string]string{
+		"bare":      `Open <a class="post-link" href="https://example.org/at/13?box=0.1,0.2,0.3,0.4&amp;lbl=Sheet%20A" target="_blank" rel="noopener noreferrer">https://example.org/at/13?box=0.1,0.2,0.3,0.4&amp;lbl=Sheet%20A</a> now.`,
+		"md":        `See [Sheet PDF](<a class="post-link" href="https://example.org/at/13.pdf" target="_blank" rel="noopener noreferrer">https://example.org/at/13.pdf</a>), and <button class="ref-chip">#607</button>`,
+		"wikiParen": `(<a class="post-link" href="https://example.org/wiki/Guard_(building)" target="_blank" rel="noopener noreferrer">https://example.org/wiki/Guard_(building)</a>).`,
+		"bold":      `<strong><a class="post-link" href="https://example.org/path" target="_blank" rel="noopener noreferrer">https://example.org/path</a></strong>`,
+		"codeReal":  `<code><a class="post-link" href="https://example.org/at/13.pdf" target="_blank" rel="noopener noreferrer">https://example.org/at/13.pdf</a></code>`,
+		"codeTpl":   `<code>https://example.org/at/&lt;page_id&gt;.pdf</code>`,
+		"shorthand": `Make https://... links clickable`,
+		"httpPlain": `Legacy http://example.org/item#607 and www.example.org/deadbeef1`,
+		"hashInUrl": `Commit <a class="post-link" href="https://example.org/commit/5e5d62a506d7#diff-12" target="_blank" rel="noopener noreferrer">https://example.org/commit/5e5d62a506d7#diff-12</a>`,
+		"userinfo":  `Reject https://user:pass@example.org/secret`,
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("case %s:\n got: %s\nwant: %s", k, got[k], w)
+		}
 	}
 }
