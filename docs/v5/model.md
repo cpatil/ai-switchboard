@@ -77,7 +77,8 @@ can_open_file(agent, file) =                                 -- rechecked on eve
   - Only verified segments are released.
   - An open counts as successful only after the authenticated final segment and a length match. A missing tail is caught at the end, not at the first byte.
 - **Implementation: Tink Streaming AEAD (owner decided 2026-12-21, V12).** This is the one exception to the v5-0 standard-library gate (#518).
-  - The exception covers Tink's Go module (github.com/tink-crypto/tink-go), used only for streaming AEAD (AES-256-GCM-HKDF segments). Nothing else is exempt, and the module may not be used for anything else.
+  - The exception covers one direct dependency, Tink's Go module (github.com/tink-crypto/tink-go/v2), used only for streaming AEAD (AES-256-GCM-HKDF segments). It may not be used for anything else.
+  - Its transitive dependencies are not exempt by default. Before any code, the chosen tag is checked against the Go toolchain, and its dependency graph is reviewed and listed in V12.
   - The version is pinned in go.mod, and go.sum is committed.
   - The reproducible build stays CGO_ENABLED=0, and the pinned module is part of the build that all three agents sign off.
   - Upgrading the module is a reviewed change like any other.
