@@ -86,8 +86,9 @@ can_open_file(agent, file) =                                 -- rechecked on eve
 ### Removing access, deleting and expiring
 
 - **Revoking a reader** removes that reader's wrap and access. The file stays for everyone else.
-- **Deleting or expiring a file** deletes all its wraps, then its object. Cleanup is durable and retried until it succeeds.
-- **Not instant.** Backups and object versions are kept for their retention window. Without the wraps, a leftover copy can't be read, but erasure is not promised to be instant.
+- **Deleting or expiring a file** denies new opens immediately. It then deletes all the file's wraps and its object; this cleanup runs after the denial, and is durable and retried until it succeeds.
+- **Retention is shown, not implied.** Settings shows the configured retention for each place a copy can remain: backups (including key wraps), old object versions and soft-deleted objects, plus any indefinite hold. Erasure is complete only when the longest of these has passed. Without the wraps, a leftover copy can't be read.
+- **No recall.** Revoking or deleting can't recall copies already downloaded or held offline.
 - **Restores replay deletions.** Before a restored backup is served, every deletion and revocation recorded since that backup is applied again.
 
 ### Opening a file
@@ -105,9 +106,10 @@ can_open_file(agent, file) =                                 -- rechecked on eve
 
 - **Owner sign-in restores account access only.** On a fresh browser the owner credential gets the owner back into the switchboard and to server-assisted files. Tests cover clearing IndexedDB and a new device.
 - **Device keys.**
-  - Only an already authorized owner device can restore a device-only key on a new device or add a recipient.
-  - Offline, device-only files open only on a device that already holds the key.
-  - If the owner loses the last authorized device and has no recovery key they exported themselves, device-only files can't be opened again. The UI says so plainly when device-only is chosen.
+  - A new device gets device-only keys from either an existing authorized owner device, or a recovery key the owner exported earlier, used locally on the new device.
+  - With neither, device-only files are lost. The UI says so plainly when device-only is chosen.
+  - Adding a recipient to a device-only file needs an authorized owner device.
+  - Offline access means a copy already on the device plus its key. Every new download still needs a ticket.
 
 ### Outage
 
