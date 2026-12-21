@@ -84,7 +84,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.15.1"
+	boardVersion         = "4.15.2"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -14210,6 +14210,39 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     .msg.message-folded .post-time {max-width:64px;overflow:hidden;text-overflow:ellipsis;}
     #compose-panel {left:0;right:0;bottom:0;width:100%;border-radius:16px 16px 0 0;max-height:80vh;}
     #new-pill {top:auto;bottom:84px;}
+  }
+  /*UX4152: phone layout (owner screenshot, 2026-12-20). Nothing is hidden off-screen.*/
+  @media (max-width:700px) {
+    /* The bar wraps into two short rows instead of a strip that cuts controls off. */
+    /* The bar's controls join the header row: menu and topic first, then the rest wraps under. */
+    .header-inner {flex-wrap:wrap;align-items:center;row-gap:6px;justify-content:flex-start;}
+    .bar-tools {display:contents;}
+    #room-switch {flex:1 1 9rem;min-width:0;order:0;} .bar-tools select {max-width:none;width:100%;}
+    .bar-tools .feed-tools {flex:0 0 auto;width:auto;}
+    /* Counts stay; the long labels shorten. The full wording stays in aria-label. */
+    #needs-ok-chip,#requests-chip {font-size:0;gap:0;padding:4px 8px;}
+    #needs-ok-chip .count,#requests-chip .count {font-size:13px;}
+    #needs-ok-chip::after {content:" OK";font-size:12px;font-weight:600;white-space:pre;}
+    #requests-chip::after {content:" open";font-size:12px;font-weight:600;white-space:pre;}
+    .bar-pop {position:fixed;left:8px;right:8px;top:auto;width:auto;max-width:none;}
+    /* Agent status: a rounded card, not a pill that wraps into an oval. Name and Check in on
+       the first line, the warnings under it. */
+    .checkin-chip {flex-wrap:wrap;border-radius:12px;max-width:100%;padding:6px 10px;row-gap:3px;}
+    .checkin-chip>span:not(.ci-badge):not(.ci-detail):not(.ci-why) {flex:1 1 0;min-width:0;}
+    .checkin-chip .ci-ask {order:1;margin-left:auto;white-space:nowrap;}
+    .checkin-chip .ci-why {order:2;flex:1 1 100%;padding-left:22px;}
+    /* The title of a thread never loses its number. */
+    .thread-box .thread-head {flex-wrap:wrap;}
+    .thread-box .thread-head>div:first-child {flex:1 1 auto;min-width:0;}
+    .thread-box .thread-head>div:last-child {margin-left:auto;}
+    .thread-box .thread-head .ref-thread {white-space:nowrap;flex:0 0 auto;}
+    /* 4.14 keeps the title row on one line (nowrap!important); on a phone it wraps so the badge stays visible. */
+    .thread-box .thread-head>div:first-child {flex-wrap:wrap!important;overflow:visible;row-gap:4px;}
+    .thread-box .thread-head .badge-pending {flex:0 0 auto;overflow:visible;white-space:nowrap;}
+    .thread-box .thread-head>div:first-child strong {flex:1 1 7rem;min-width:7rem;}
+    .thread-box .thread-head>div:first-child>* {max-width:100%;}
+    /* Room under the last post, so the + button never covers it. */
+    #feed,.feed {padding-bottom:84px;}
   }
   /*IMG413*/
   .message-folded .img-thumb,.message-folded .img-gone {display:none}

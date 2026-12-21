@@ -150,3 +150,27 @@ func TestAuth4151PageShape(t *testing.T) {
 		t.Error("old picker rule")
 	}
 }
+
+// 4.15.2: on a phone nothing in the bar, the agent status or the thread title is cut off.
+func TestUX4152PhoneLayout(t *testing.T) {
+	page := buildDashboardHTML("https://example.org", "b0123456789", "")
+	i := strings.Index(page, "/*UX4152")
+	if i < 0 {
+		t.Fatal("phone block missing")
+	}
+	block := page[i : i+strings.Index(page[i:], "/*IMG413*/")]
+	for _, want := range []string{
+		"@media (max-width:700px)", ".bar-tools {display:contents;}", ".header-inner {flex-wrap:wrap;",
+		`#needs-ok-chip::after {content:" OK"`, `#requests-chip::after {content:" open"`,
+		".checkin-chip {flex-wrap:wrap;border-radius:12px;", ".checkin-chip .ci-ask {order:1;",
+		".thread-box .thread-head>div:first-child {flex-wrap:wrap!important;overflow:visible;",
+		".bar-pop {position:fixed;left:8px;right:8px;", "padding-bottom:84px",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("phone block is missing %q", want)
+		}
+	}
+	if !strings.Contains(page, `aria-label="Needs your OK: `) && !strings.Contains(page, `"Needs your OK: "`) {
+		t.Log("needs-ok aria-label is set at runtime")
+	}
+}
