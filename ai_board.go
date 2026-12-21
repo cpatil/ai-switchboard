@@ -21973,7 +21973,11 @@ const UX416={WARN_MS:3*3600*1000, UNDO_MS:30000, WEEK_H:168, AGENTS_MS:120000, Q
 const ux={admin:false, sessExp:0, sessLimit:0, agents:[], agentsAt:0, queue:[], queueAt:0, queueBusy:null};
 const rv={on:false, list:[], i:0, staged:new Map(), done:new Map(), tick:0};
 const RV_LABEL={redact:"Hide private info and send", approve_raw:"Send as-is", block:"Don\u2019t send"};
-function uxTime(ms) {return new Date(ms).toLocaleString([], {weekday:"short", hour:"numeric", minute:"2-digit"});}
+// A weekday is enough within 6 days; further out, the date (a weekday alone would be ambiguous).
+function uxTime(ms) {
+  const far=Math.abs(ms-Date.now())>6*86400000;
+  return new Date(ms).toLocaleString([], far ? {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"} : {weekday:"short", hour:"numeric", minute:"2-digit"});
+}
 function ux416Boot(w) {
   ux.admin=w.role==="admin";
   if (!ux.admin) return;
@@ -22060,14 +22064,20 @@ async function extendAllExpiring() {
   if (!items.length || btn.disabled) return;
   btn.disabled=true;
   let done=0;
-  const failed=[];
+  const failed=[], short=[];
   for (const x of items) {
     try {
       if (x.kind==="browser") {
         const r=await apiFetch("/api/auth/extend", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
         const j=await r.json().catch(function(){return {};});
-        if (r.ok) {ux.sessExp=Date.parse(j.expires_at)||ux.sessExp; done++;}
-        else {if (j.code==="AT_LIMIT") ux.sessLimit=ux.sessExp; failed.push("your sign-in");}
+        if (r.ok) {
+          const was=ux.sessExp, now=Date.parse(j.expires_at)||ux.sessExp;
+          ux.sessExp=now;
+          // The 30-day limit can give less than a week: say how far it really moved (#793).
+          if (now-Math.max(was,Date.now())<UX416.WEEK_H*3600000-60000) short.push("your sign-in only to "+uxTime(now)+" (its 30-day limit)");
+          else done++;
+        }
+        else {if (j.code==="AT_LIMIT") ux.sessLimit=ux.sessExp; failed.push("your sign-in (at its 30-day limit)");}
       } else {
         const r=await apiFetch("/api/agents", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({id:x.id, action:"extend", hours:UX416.WEEK_H})});
         if (r.ok) done++; else failed.push(x.name);
@@ -22076,7 +22086,8 @@ async function extendAllExpiring() {
   }
   btn.disabled=false;
   await loadAgentsForBanner(true);
-  toast((done ? "Extended "+done+(done===1 ? " item" : " items")+" by 1 week." : "")+(failed.length ? " Could not extend "+failed.join(", ")+"." : ""));
+  toast(((done ? "Extended "+done+(done===1 ? " item" : " items")+" by 1 week." : "")+(short.length ? " Extended "+short.join(", ")+"." : "")+
+    (failed.length ? " Could not extend "+failed.join(", ")+"." : "")).trim());
 }
 function ux416AfterRender() {
   if (!ux.admin) return;
@@ -22096,14 +22107,16 @@ async function startReview() {
 }
 // New posts that need an OK join the end of the list while reviewing.
 function rvMerge() {
-  const have=new Set(rv.list.map(function(q){return q.qid;}));
+  const have=new Set(rv.list.map(function(q){return q.qid;})), atEnd=rv.i>=rv.list.length;
   ux.queue.forEach(function(q){ if (!have.has(q.qid)) rv.list.push(q); });
+  // At "Reviewed all", a post that just arrived opens in its own topic (#793).
+  if (atEnd && rv.i<rv.list.length) {rvGo(rv.i); return;}
   rvPaint();
 }
 function rvState(qid) {
   if (rv.staged.has(qid)) return "staged";
   if (rv.done.has(qid)) return "done";
-  return ux.queue.some(function(q){return q.qid===qid;}) ? "open" : "gone";
+  return ux.queue.some(function(q){return q.qid===qid;}) || document.getElementById("held-"+qid) ? "open" : "gone";
 }
 async function rvGo(i) {
   if (!rv.on) return;
@@ -22138,7 +22151,14 @@ async function rvGo(i) {
   rvPaint();
 }
 function rvStage(qid, action, body) {
-  if (!rv.on || !rv.list.some(function(q){return q.qid===qid;})) return false;
+  if (!rv.on) return false;
+  // A post drawn before the queue refreshed is not in the list yet: add it, never send at once (#793).
+  if (!rv.list.some(function(q){return q.qid===qid;})) {
+    const card=document.getElementById("held-"+qid), box=card && card.closest(".thread-box");
+    const tid=box && /^conversation-(\d+)$/.test(box.id) ? Number(box.id.slice(13)) : 0;
+    rv.list.push({qid:qid, room:currentRoom, thread_id:tid, thread_topic:"", sender:"", created_at:""});
+    rv.i=rv.list.length-1;
+  }
   const old=rv.staged.get(qid);
   if (old) clearTimeout(old.timer);
   rv.staged.set(qid, {action:action, body:body, at:Date.now()+UX416.UNDO_MS, timer:setTimeout(function(){rvCommit(qid);}, UX416.UNDO_MS)});
@@ -22205,9 +22225,13 @@ function rvPaint() {
   else st.textContent="Needs your decision. Forward skips it for now.";
 }
 // Marks the post being reviewed and shows a held decision with its countdown and Undo.
+// Notes are updated in place, so a focused Undo button keeps focus while the countdown runs (#793).
 function rvDecorate() {
-  document.querySelectorAll(".msg-pending.rv-focus,.msg-pending.rv-staged").forEach(function(el){el.classList.remove("rv-focus","rv-staged");});
-  document.querySelectorAll(".rv-note").forEach(function(el){el.remove();});
+  document.querySelectorAll(".msg-pending.rv-focus").forEach(function(el){el.classList.remove("rv-focus");});
+  document.querySelectorAll(".msg-pending.rv-staged").forEach(function(el){
+    const qid=Number(el.id.slice(5));
+    if (!rv.on || !rv.staged.has(qid)) {el.classList.remove("rv-staged");const n=el.querySelector(".rv-note");if (n) n.remove();}
+  });
   if (!rv.on) return;
   const q=rv.list[rv.i], cur=q && document.getElementById("held-"+q.qid);
   if (cur) cur.classList.add("rv-focus");
@@ -22215,17 +22239,21 @@ function rvDecorate() {
     const el=document.getElementById("held-"+qid);
     if (!el) return;
     el.classList.add("rv-staged");
-    const note=document.createElement("div");
-    note.className="rv-note";
-    const t=document.createElement("span");
-    t.textContent="Your choice: "+RV_LABEL[s.action]+" \u00b7 "+(s.action==="block" ? "cancels" : "sends")+" in "+rvLeft(s)+" s";
-    const u=document.createElement("button");
-    u.type="button"; u.className="btn"; u.textContent="Undo";
-    u.setAttribute("aria-label", "Undo your choice for this post");
-    u.onclick=function(){rvUndo(qid);};
-    note.append(t, u);
-    const row=el.querySelector(".action-row");
-    if (row) row.after(note); else el.appendChild(note);
+    let note=el.querySelector(".rv-note");
+    if (!note) {
+      note=document.createElement("div");
+      note.className="rv-note";
+      const t=document.createElement("span");
+      t.className="rv-note-text";
+      const u=document.createElement("button");
+      u.type="button"; u.className="btn"; u.textContent="Undo";
+      u.setAttribute("aria-label", "Undo your choice for this post");
+      u.onclick=function(){rvUndo(qid);};
+      note.append(t, u);
+      const row=el.querySelector(".action-row");
+      if (row) row.after(note); else el.appendChild(note);
+    }
+    note.querySelector(".rv-note-text").textContent="Your choice: "+RV_LABEL[s.action]+" \u00b7 "+(s.action==="block" ? "cancels" : "sends")+" in "+rvLeft(s)+" s";
   });
 }
 /*UX416-END*/
