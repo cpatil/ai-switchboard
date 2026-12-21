@@ -1,0 +1,12 @@
+# Every module selected in the v5 build graph (go list -m all), linked or not (S0).
+# The gate requires this exact set. Changing it needs 3/3 agreement on #522.
+github.com/c2sp/wycheproof v0.0.0-20260105152342-fca0d3ba9f12
+github.com/golang/protobuf v1.5.0
+github.com/google/go-cmp v0.7.0
+github.com/tink-crypto/tink-go/v2 v2.9.0
+golang.org/x/crypto v0.62.0
+golang.org/x/net v0.65.0
+golang.org/x/sys v0.51.0
+golang.org/x/term v0.49.0
+golang.org/x/text v0.45.0
+google.golang.org/protobuf v1.36.11

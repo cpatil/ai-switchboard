@@ -35,7 +35,18 @@ These are the modules compiled into the binary, from `go list -deps`. The gate r
 
 All four are from Google or the Go team. 76 non-standard-library packages are linked in total.
 
-**Required but not linked:** `go list -m all` also lists c2sp/wycheproof (test vectors), golang/protobuf v1.5.0, google/go-cmp, x/net, x/term and x/text. They appear only through Tink's tests and module requirements and are never compiled into the binary, so the gate ignores them. Adding any of them to the binary would fail the gate.
+### Required but not linked
+
+`go list -m all` selects six more modules. They come in through Tink's tests and module requirements and are never compiled into v5, including its test binaries. The gate requires the whole graph to equal `v5/required-modules.txt`, and the linked set (test binaries included) to equal `v5/allowed-modules.txt`. So none of these can become linked without a reviewed change to both lists.
+
+| Module | Version | Licence | Decision |
+|---|---|---|---|
+| github.com/c2sp/wycheproof | v0.0.0-20260105152342-fca0d3ba9f12 | Apache-2.0 | Reject: must stay unlinked (Tink test vectors) |
+| github.com/golang/protobuf | v1.5.0 | BSD-3-Clause | Reject: must stay unlinked |
+| github.com/google/go-cmp | v0.7.0 | BSD-3-Clause | Reject: must stay unlinked (tested: a v5 test importing it fails the gate) |
+| golang.org/x/net | v0.65.0 | BSD-3-Clause | Reject: must stay unlinked |
+| golang.org/x/term | v0.49.0 | BSD-3-Clause | Reject: must stay unlinked |
+| golang.org/x/text | v0.45.0 | BSD-3-Clause | Reject: must stay unlinked |
 
 ## Vulnerability check
 
@@ -43,19 +54,33 @@ All four are from Google or the Go team. 76 non-standard-library packages are li
 
 ## The gate: `scripts/v5_gate.sh`
 
-Run from the repo root before every v5 commit and review. It fails unless all of these pass:
+Revised per #762 and #763. Run it from the repo root before every v5 commit and review. Every step must pass, and nothing falls back to a weaker check.
 
-1. The toolchain is exactly go1.27.5.
-2. `gofmt -l` is empty.
-3. `go vet ./...`.
-4. `go test -race` (or plain `go test` where the race detector isn't available).
-5. `CGO_ENABLED=0` linux/amd64 build.
-6. The linked modules exactly equal `v5/allowed-modules.txt`.
-7. `go mod verify`.
-8. `govulncheck` finds nothing.
-9. `scripts/check_publication.py` reports 0 flagged.
+1. The toolchain is exactly go1.27.5, and its own `gofmt -l` is empty.
+2. `go vet` passes for the host and for linux/amd64.
+3. `go test -race` passes. **Any failure fails the gate.** There is no non-race fallback, and diagnostics are shown.
+4. The CGO-off linux/amd64 build succeeds.
+5. The full module graph (`go list -m all`) equals `v5/required-modules.txt`, versions included.
+6. The modules compiled into linux/amd64 binaries, **test binaries included** (`go list -test -deps`), equal `v5/allowed-modules.txt`.
+7. **V12 import scope:** only `internal/files` (and its tests) may import anything outside the standard library and this module, and only `tink-go/v2/streamingaead` and `tink-go/v2/keyset`.
+8. `go mod verify`.
+9. Vulnerabilities, with output shown on any failure:
+   - `govulncheck -scan package` for the host and for linux/amd64, which covers x/sys. Package level is the strictest scan that works here: govulncheck v1.11.0 can't build call graphs for go1.27 generic methods, so the symbol-level scan errors.
+   - Module level: `scripts/v5_vulndb.py` checks every module in `required-modules.txt` against vuln.go.dev's version ranges, imported or not. It replaces `govulncheck -scan module`, which reported nothing for x/crypto v0.53.0 in testing.
+10. `scripts/check_publication.py` reports 0 flagged.
 
-The first run caught x/sys, which a macOS build doesn't link. That's why the gate always checks linux/amd64.
+### Negative tests (each must fail the gate)
+
+Each of these was run against the gate, and each failed it with the reason shown:
+
+| Change | Result |
+|---|---|
+| A test with a real data race | `GATE FAIL: go test -race` |
+| A test that calls `t.Fatal` | `GATE FAIL: go test -race`, with the failure shown |
+| `internal/files` importing `tink-go/v2/mac` | `GATE FAIL: V12 import scope` |
+| Another package importing `streamingaead` | `GATE FAIL: V12 import scope` |
+| A test importing go-cmp (after `go mod tidy`) | `GATE FAIL: linked modules differ` (+ go-cmp) |
+| x/crypto back at v0.53.0, both lists updated | `GATE FAIL: vulndb (modules)` |
 
 ## Not in S0
 
