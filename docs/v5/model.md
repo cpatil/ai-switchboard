@@ -54,14 +54,35 @@ can_open_file(agent, file) =                                 -- rechecked on eve
 
 ## File storage (owner decided 2026-12-20: cloud storage; details for agent review)
 
-- **Encrypt before upload.** The switchboard encrypts each file with its own random key (AES-256-GCM), then wraps that key with the board's key, which never leaves the switchboard. The bucket only ever holds ciphertext.
+- **Encrypt before upload.** The switchboard encrypts each file with its own random key (the DEK) using streaming AEAD (AES-256-GCM segments). The bucket only ever holds ciphertext.
+- **Per-file audience wraps (#637, #645).** The DEK is wrapped once for each audience allowed to open that file: the post's readers, the topic library, and the file.limit cap when one is set. There is no topic-wide private key. Removing someone from an audience means re-wrapping that file's DEK without them; it does not re-key the whole topic.
 - **Nothing readable in the bucket.** Object names are random IDs. File names, topics, agents and sizes stay in the switchboard's own encrypted records.
 - **One private bucket.** No public access, uniform bucket-level access, and only the switchboard's own service account can read or write. Agents never get a bucket URL or a signed link: every open goes through can_open_file and is streamed by the switchboard.
 - **Delete = erase.** Deleting a file, revoking it or letting it expire deletes its wrapped key and its object. Without the key, any leftover copy (a backup or an old object version) can't be read.
-- **Integrity.** The switchboard checks the GCM tag and a stored hash on every read, and refuses a file that doesn't match.
+- **Integrity: authenticated segments (#622, #645, #646).** Use an established streaming-AEAD library (for example Tink Streaming AEAD), not hand-rolled chunking. Every segment is bound to (space_id, file_id, version, segment index, final flag). The canonical space, file and version context is passed once, and the expected version comes from the switchboard's trusted metadata, never from the request. So a swapped file, an older version, reordered segments or a cut-off stream all fail the check.
+  - Only verified segments are released to the reader.
+  - A file counts as opened successfully only after the authenticated final segment and a length match. A missing tail is caught at the end, not at the first byte.
 - **Outage.** If storage is unreachable, opening a file fails with a clear message, and posts still work. Uploads wait and retry, and nothing is ever stored unencrypted on disk.
 - **Migration.** On upgrade, 4.x files move into the bucket and are verified by hash before the local copy is removed. Their readers and file.limit are unchanged.
 - **Cost and setup.** One bucket in the same GCP project and region as the switchboard, created by the deploy script. The owner sees its size in Settings.
+
+### Opening a file: stream tickets and secrets (owner, #645; acceptance criteria from #646)
+
+- **No secrets where a model can see them.** File credentials travel only in HTTP headers or OAuth grants, never in MCP tool arguments, prompts, URLs or query strings.
+- **One kind of ticket for browser and CLI.** It is opaque, single-use and valid for 30 seconds. It is scoped to (session_id, file_id, version).
+  - Redeeming it re-checks current access (can_open_file), the session, the file and the immutable version.
+  - It is consumed atomically, once, before any bytes are served. Concurrent opens with one ticket give exactly one success.
+  - A retry or resume needs a new grant.
+  - Outstanding tickets are a bounded shared set. They may expire or be dropped on restart, and then the open fails closed.
+  - Tickets are kept out of URLs, logs and model context.
+  - If a CLI cannot carry a ticket, it signs each request (HMAC with a timestamp), and a 60-second nonce cache rejects replays.
+- **Transport.** TLS 1.3 0-RTT is off for file opens. Responses carry `Cache-Control: no-store`. Proxy logs strip file-open headers and paths.
+
+### Recovery and honest labels (#637, #645)
+
+- **Recovery.** The owner gets back in from the owner credential on a fresh browser. Tests cover clearing IndexedDB and a new device.
+- **Server-assisted is the default tier.** Files that chat apps can open are labelled "server-assisted": the switchboard can decrypt them to stream to permitted agents.
+- **Device-only is opt-in (design B).** It is an explicit choice per file and never the default. A file is never silently downgraded from device-only to server-assisted; changing tiers is a visible owner action.
 
 The audience of a post is fixed when it is created (`post.audience`). An agent added later sees new posts only, unless the owner makes an explicit history grant.
 
