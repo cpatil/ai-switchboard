@@ -36,18 +36,19 @@ $(diff <(listset allowed-modules.txt) <(echo "$have") || true)"
 # 7. V12 scope: only internal/files may import outside the standard library and this module,
 #    and only Tink's streamingaead and keyset packages.
 mod=$(go list -m)
-bad=$(linux go list -test -f '{{.ImportPath}}|{{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... | python3 -I -c '
-import sys, subprocess
+#    Plain go list (not -test): -test adds synthetic test-main packages whose bracketed
+#    names would be read as imports. Imports, TestImports and XTestImports cover both test styles.
+bad=$(linux go list -f '{{.ImportPath}}|{{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... | STD="$(linux go list std)" python3 -I -c '
+import os, sys
 mod = sys.argv[1]
-std = set(subprocess.run(["go", "list", "std"], capture_output=True, text=True, check=True).stdout.split())
+std = set(os.environ["STD"].split())
 ok = {"github.com/tink-crypto/tink-go/v2/streamingaead", "github.com/tink-crypto/tink-go/v2/keyset"}
 for line in sys.stdin:
     pkg, imps = line.rstrip("\n").split("|", 1)
-    pkg = pkg.split(" ")[0]
     for i in imps.split():
         if i in std or i == mod or i.startswith(mod + "/") or i == "C":
             continue
-        if pkg.removesuffix(".test").removesuffix("_test") == mod + "/internal/files" and i in ok:
+        if pkg == mod + "/internal/files" and i in ok:
             continue
         print(pkg, "imports", i)
 ' "$mod" | sort -u)

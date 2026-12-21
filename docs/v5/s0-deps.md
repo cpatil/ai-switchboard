@@ -62,16 +62,18 @@ Revised per #762 and #763. Run it from the repo root before every v5 commit and 
 4. The CGO-off linux/amd64 build succeeds.
 5. The full module graph (`go list -m all`) equals `v5/required-modules.txt`, versions included.
 6. The modules compiled into linux/amd64 binaries, **test binaries included** (`go list -test -deps`), equal `v5/allowed-modules.txt`.
-7. **V12 import scope:** only `internal/files` (and its tests) may import anything outside the standard library and this module, and only `tink-go/v2/streamingaead` and `tink-go/v2/keyset`.
+7. **V12 import scope:** only `internal/files` (and its tests) may import anything outside the standard library and this module, and only `tink-go/v2/streamingaead` and `tink-go/v2/keyset`. Read with plain `go list` (Imports, TestImports, XTestImports), not `-test`, whose synthetic test-main packages were misread as imports (#772).
 8. `go mod verify`.
 9. Vulnerabilities, with output shown on any failure:
    - `govulncheck -scan package` for the host and for linux/amd64, which covers x/sys. Package level is the strictest scan that works here: govulncheck v1.11.0 can't build call graphs for go1.27 generic methods, so the symbol-level scan errors.
    - Module level: `scripts/v5_vulndb.py` checks every module in `required-modules.txt` against vuln.go.dev's version ranges, imported or not. It replaces `govulncheck -scan module`, which reported nothing for x/crypto v0.53.0 in testing.
 10. `scripts/check_publication.py` reports 0 flagged.
 
-### Negative tests (each must fail the gate)
+### Self-test
 
-Each of these was run against the gate, and each failed it with the reason shown:
+`scripts/v5_gate_selftest.sh` adds one fixture at a time and checks the gate's result. It passes for: the baseline, an in-package test importing streamingaead, and an external test importing only `testing`. It fails for: a data race, a failing test, an in-package or external test importing `tink-go/v2/mac`, streamingaead outside `internal/files`, and an unformatted file.
+
+These cases change go.mod, so they were run by hand. Each failed the gate as shown:
 
 | Change | Result |
 |---|---|
