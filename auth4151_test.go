@@ -258,6 +258,7 @@ console.log(JSON.stringify({
   httpPlain: render("Legacy http://example.org/item#607 and www.example.org/deadbeef1"),
   hashInUrl: render("Commit https://example.org/commit/5e5d62a506d7#diff-12"),
   userinfo: render("Reject https://user:pass@example.org/secret"),
+  idnHost: render("Lookalike https://\u0435xample.org/login."),
 }));
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
@@ -279,6 +280,7 @@ console.log(JSON.stringify({
 		"httpPlain": `Legacy http://example.org/item#607 and www.example.org/deadbeef1`,
 		"hashInUrl": `Commit <a class="post-link" href="https://example.org/commit/5e5d62a506d7#diff-12" target="_blank" rel="noopener noreferrer">https://example.org/commit/5e5d62a506d7#diff-12</a>`,
 		"userinfo":  `Reject https://user:pass@example.org/secret`,
+		"idnHost":   `Lookalike <a class="post-link" href="https://xn--xample-2of.org/login" target="_blank" rel="noopener noreferrer">https://xn--xample-2of.org/login</a>.`,
 	}
 	for k, w := range want {
 		if got[k] != w {

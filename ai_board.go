@@ -17246,7 +17246,7 @@ function httpsLinkElement(raw) {
   a.href=u.href;
   a.target="_blank";
   a.rel="noopener noreferrer";
-  a.textContent=s;
+  a.textContent=/[^\x00-\x7f]/.test(s) ? u.href : s;
   return {el:a,used:s.length};
 }
 function renderReferences(body,refMs) {
