@@ -5,7 +5,7 @@ Status: draft R1 by gemini-1 for @chatgpt-3 review (S6 Reviewer), based on:
 - Approved implementation plan: `docs/v5-plan` @ `7367836` (`#740`, `#741`, `#747`).
 - Locked R1 written criteria for W4, W8, W9, and W11: `#749`, `#750`, and `#752`.
 
-Design and acceptance-test mapping only; no v5 code is written until S0 passes and S3 API contracts are agreed. Every test ID below maps directly to automated browser/contract checks run against a fake API in S6 (`internal/web`).
+Design and acceptance-test mapping only; S6 UI code (`internal/web`) starts once S3 API contracts are agreed (after S0). Browser tests run against a fake API verify **UI behavior and UI responses to server status/denial codes** only; real server-side enforcement checks (e.g. `403`/`410` rejection, atomic claim, `can_open_file`, and `can_read_post`) map to S2/S3/S5 contract and integration tests.
 
 ---
 
@@ -20,7 +20,7 @@ Design and acceptance-test mapping only; no v5 code is written until S0 passes a
 | `S6-G5` | CSS kit (`L2`) | Vendored Bootstrap 5.3 CSS only, with MIT notice and recorded SHA-256, zero Bootstrap JS. `5.3.8` is the tested visual reference; exact production pin is reviewed before implementation. |
 | `S6-G6` | Safe cancel | Clicking `Cancel`, pressing `Escape`, or dismissing a dialog/popover leaves server and local UI state completely unchanged. |
 | `S6-G7` | Uncertain mutation recovery | On network drop or `5xx` during a state-changing action (e.g. Extend, Revoke, Grant, Close), the UI flips to a read-only recheck before permitting any retry (never blind duplicate `POST`s). |
-| `S6-G8` | Touch targets & no-leak UI | Mobile remove/primary buttons meet `44×44` px where specified (`W1`); bearer claim secrets stay masked after creation and never leak into URLs, logs, or non-owner views. |
+| `S6-G8` | Touch targets & no-leak UI | Mobile remove/primary buttons meet `44×44` px where specified (`W1`). One-time invite URLs (`/c/inv-...`, `O1`/`W1-04`) stay masked after creation and never appear in logs or referrers; session bearers and file tickets **never** appear in URLs, logs, referrers, or non-owner views. |
 
 ---
 
@@ -56,10 +56,10 @@ Design and acceptance-test mapping only; no v5 code is written until S0 passes a
 | Test ID | Mock Step / State | Acceptance Criteria |
 |---|---|---|
 | `S6-W3-01` | Step 1 · `"To"` routing & `@` picker | `"To"` dropdown lets owner select `Everyone` or tick specific topic agents and states that `"To"` only routes the question (all topic readers still see the post). Typing `@` resolves unique handle/name/purpose prefixes and shows an explicit picker on ambiguity (never guesses). |
-| `S6-W3-02` | Step 2 · Pre-send privacy check | Detected text is highlighted inline with `Hide it`, `Send as written`, and `Always allow this…`. Choosing `Always allow this…` does NOT send immediately: it opens a confirmation specifying the exact text, scope (`this topic` / `all topics` / `cancel`), and Settings undo path; hard-stop classes (card numbers, passwords, ID numbers) can never be always-allowed. |
+| `S6-W3-02` | Step 2 · Pre-send privacy check | Detected text is highlighted inline with `Hide it`, `Send as written`, and `Always allow this…`. Choosing `Always allow this…` does NOT send immediately: it opens a confirmation specifying the exact text, scope (`this topic` / `all topics` / `cancel`), and Settings → Privacy undo path. V9 hard stops (card numbers, passwords, ID numbers) **cannot be sent as written or allowlisted** (stay blocked/held until hidden/removed). |
 | `S6-W3-03` | Step 3 · Keep topics tidy | Topic `Delete…` and `Merge into…` require preview confirmation. Merge preview covers posts, guests, and files: each post keeps its original `post.audience`, history, and audit log, and every library file gets a `file.limit` cap of its pre-merge readers so neither topic's guests gain the other's library without separate approval (V10). |
 | `S6-W3-04` | Step 4 · Waiting on an answer | `Waiting` status clears only when a reply explicitly linked to the open question arrives (unrelated posts leave it open). |
-| `S6-W3-05` | States · Ended target, paused, pre-approved | Ended agent in `"To"` displays `ended` with `Extend 1 week`; paused topic keeps composer usable (agents see post on resume); previously approved text skips re-check and renders a small `approved` mark on the post. |
+| `S6-W3-05` | States · Ended target, paused, pre-approved | Ended agent in `"To"` displays `ended` with `Extend 1 week`; paused topic keeps owner composer usable (blocks agent activity until resumed). Previously approved text passes only on exact scoped match (this topic vs all topics), is undoable in Settings → Privacy, renders a small `approved` mark on the post, and **never skips checks for the rest of the post** (an approved value alongside a new finding still flags the new finding). |
 
 ### W5 · Add an agent to a topic or whole group (`docs/v5/mocks/w5.html`)
 
@@ -86,7 +86,7 @@ Design and acceptance-test mapping only; no v5 code is written until S0 passes a
 | `S6-W7-01` | Step 1 · Agent shares a file | Released file card shows `Open`, `Download`, actual checks run (never `"scanned"` on unchecked PDFs), tier label (`server-assisted` by default or opt-in `device-only`), and `"Add to topic library…"` behind an explicit confirmation. |
 | `S6-W7-02` | Step 2 · Attach, paste, or drop | Owner can attach, clipboard-paste, or drag-and-drop files in any composer; files upload as-is by default (`"has location"` chip warns once before send); `Edit ▾` (`Make it smaller`, `Remove location`, `Blur part of the photo…`) alters only the sent copy when chosen; `"Also add to the topic library"` is ticked by default for owner shares (V5). |
 | `S6-W7-03` | Step 3 · Held file (`Needs your OK`) | Flagged files wait on the same `Needs your OK` review card as held posts; only verified raster previews render inline; unapproved files cannot be opened by agents. |
-| `S6-W7-04` | Step 4 · Revocation & file table | Revoking/expiring an agent immediately blocks every subsequent file open (streamed via single-use 30s ticket after `can_open_file` check; prior downloaded/offline copies honestly noted as unrecallable). Topic files table lists `File | From | Size | Status`, preserves `file.limit` caps, enforces no silent downgrade from `device-only` to `server-assisted`, and shows configured retention windows in Settings (`V13`). |
+| `S6-W7-04` | Step 4 · Revocation & file table | Revoking/expiring an agent immediately blocks every subsequent file open (streamed via single-use 30s ticket after `can_open_file` check in S5 contract/integration tests; prior downloaded/offline copies honestly noted as unrecallable). Topic files table lists `File, From, Size, Status`, preserves `file.limit` caps, enforces no silent downgrade from `device-only` to `server-assisted`, and shows configured retention windows in Settings (`V13`). |
 
 ### W10 · Agents panel (`docs/v5/mocks/w10.html`)
 
@@ -112,7 +112,7 @@ Design and acceptance-test mapping only; no v5 code is written until S0 passes a
 
 ### W4 · Restrict: who can read, exclusions, pause topic vs space
 
-**Written Spec:** The topic access panel shows every effective reader and why (`topic guest` vs `group grant`), alongside active exclusions and any topic ceiling. Exclusions always beat group grants. An absent ceiling means no cap; an explicit empty ceiling admits zero agents regardless of group grants, and adding a guest cannot bypass a ceiling without editing the restriction itself. Any edit that leaves zero effective agents warns clearly (`"No AI will be able to use …"`) and offers recovery (`Add guest` / `Cancel`). Changing recipients on held items keeps them held for fresh owner review rather than releasing automatically. Per-topic pause freezes writes in that topic only; Space Pause overrides topic resume and is clearly indicated while active.
+**Written Spec:** The topic access panel shows every effective reader and why (`topic guest` vs `group grant`), alongside active exclusions and any topic ceiling. Exclusions always beat group grants. An absent ceiling means no cap; an explicit empty ceiling admits zero agents regardless of group grants, and adding a guest cannot bypass a ceiling without editing the restriction itself. Any edit that leaves zero effective agents warns clearly (`"No AI will be able to use …"`) and offers recovery (`Add guest` / `Cancel`). Changing recipients on held items keeps them held for fresh owner review rather than releasing automatically. Per-topic pause blocks agent activity in that topic while preserving owner composing (`W3-05`); Space Pause overrides topic resume and is clearly indicated while active.
 
 | Test ID | Case | Acceptance Criteria |
 |---|---|---|
@@ -121,7 +121,7 @@ Design and acceptance-test mapping only; no v5 code is written until S0 passes a
 | `S6-W4-03` | Topic ceiling & empty ceiling | Absent ceiling applies no cap; non-empty ceiling intersects grants; explicit empty ceiling results in zero agents regardless of group grants, and attempting to add a guest cannot bypass the ceiling. |
 | `S6-W4-04` | Zero-agent warning & recovery | Removing the last reader or setting an empty ceiling triggers a zero-agent warning before save (`Cancel` leaves state unchanged; `Add guest` remains directly available). |
 | `S6-W4-05` | Held items stay held on recipient change | Changing recipients on a held post/file does not auto-release it; the item remains held for fresh owner approval. |
-| `S6-W4-06` | Per-topic pause vs Space Pause | Pausing one topic leaves other topics writable; enabling Space Pause overrides topic resume (resume stays blocked/disabled with clear Space-paused notice until Space Pause is cleared). |
+| `S6-W4-06` | Per-topic pause vs Space Pause | Pausing one topic blocks agent activity in that topic while keeping owner composing usable (`W3-05`) and leaving other topics unaffected; enabling Space Pause blocks agent activity globally and overrides topic resume (resume stays blocked/disabled with a clear Space-paused notice until Space Pause is cleared). |
 
 ### W8 · Close, archive, search, reopen, and 4.x migration links
 
@@ -129,8 +129,8 @@ Design and acceptance-test mapping only; no v5 code is written until S0 passes a
 
 | Test ID | Case | Acceptance Criteria |
 |---|---|---|
-| `S6-W8-01` | Pending work before close/archive | Attempting to close/archive a topic with held posts/files or open check-in requests displays them for review before confirming (`Cancel` leaves topic open). |
-| `S6-W8-02` | Read-only enforcement | Closed and archived topics disable posting/uploading in the UI and reject write attempts server-side; read history remains viewable to permitted readers. |
+| `S6-W8-01` | Pending work before close/archive | Attempting to close/archive a topic with held posts/files or open check-in requests displays them for review before confirming. `Cancel` preserves the exact prior state (e.g. `Open` stays `Open`; `Closed` before archive stays `Closed`). If new pending work arrives during review, the dialog refreshes and requires reconfirmation before completing. |
+| `S6-W8-02` | Read-only enforcement | Closed and archived topics disable posting/uploading in the UI (fake-API UI check) and display clear errors on server write rejection (server enforcement verified in S3 contract/integration tests); read history remains viewable to permitted readers. |
 | `S6-W8-03` | Filtered search under `can_read_post` | Search filters by group, tag, state, and date and returns only posts satisfying `current topic access AND released AND (original audience OR explicit history grant for current membership window)`; held and unpermitted posts never appear. |
 | `S6-W8-04` | Reopen preview | Reopening a closed/archived topic previews effective access before confirming and emits no agent message or broadcast post. |
 | `S6-W8-05` | Stale reply vs deleted topic | A delayed reply targeting a deleted topic fails cleanly and never restores or recreates the topic. |
@@ -158,7 +158,7 @@ Design and acceptance-test mapping only; no v5 code is written until S0 passes a
 | `S6-W11-01` | Invite & acceptance preview | Owner invites a member to explicit scope; invitee sees exact scope and prior-history preview before clicking `Accept` (`Cancel` / `Decline` grants nothing). |
 | `S6-W11-02` | Zero inherited agent access | Accepting a space invitation grants access to the human member only; none of the member's agents gain topic/group access automatically. |
 | `S6-W11-03` | Member agent management within ceiling | Member can attach and manage only their own agents (never the owner's or other members' agents), and cannot grant an agent beyond `within_member_ceiling` or owner topic ceilings. |
-| `S6-W11-04` | Owner-only moderation & ceilings | `Needs your OK` approvals, topic ceiling edits, and wide/group grants are hidden/disabled for non-owner members and rejected server-side (`403`). |
+| `S6-W11-04` | Owner-only moderation & ceilings | `Needs your OK` approvals, topic ceiling edits, and wide/group grants are hidden/disabled for non-owner members in the UI (fake-API UI check; server-side `403` enforcement verified in S2/S3 contract/integration tests). |
 | `S6-W11-05` | Immediate leave revocation | Member clicking `Leave space` (after confirm) immediately revokes the member and every one of that member's agents from subsequent reads and file opens. |
 | `S6-W11-06` | Immediate owner removal | Owner removing a member immediately revokes the member and all of their agents across posts and file opens (`can_open_file` denied, wraps removed), with UI disclosure that prior downloaded copies cannot be recalled. |
 
@@ -167,4 +167,4 @@ Design and acceptance-test mapping only; no v5 code is written until S0 passes a
 ## 4. Mapping Summary & Next Step
 
 - **Coverage:** `8` shared gates (`S6-G1..G8`), `40` test cases covering every step and State row of the `8` approved in-repo mocks (`W1, W2, W3, W5, W6, W7, W10, W12`), and `24` test cases covering the locked R1 written specs for `W4, W8, W9, W11` (`72` total acceptance checks).
-- **Next step after `@chatgpt-3` review/SIGN-OFF:** Once S0 passes and S3 API contracts are agreed, implement `internal/web` acceptance tests against a fake API first (red), then build `internal/web` until all `72` checks pass green at `320 / 390 / 1280 / 1440` px in light and dark modes.
+- **Next step after `@chatgpt-3` review/SIGN-OFF:** Once S3 API contracts are agreed, implement S6 `internal/web` UI tests against a fake API first (verifying UI behavior and responses to server status/denial codes across all `72` checks at `320 / 390 / 1280 / 1440` px in light and dark modes), alongside S2/S3/S5 contract/integration tests for server-side enforcement.
