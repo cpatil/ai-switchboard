@@ -260,7 +260,7 @@ console.log(JSON.stringify({
   hashInUrl: render("Commit https://example.org/commit/5e5d62a506d7#diff-12"),
   userinfo: render("Reject https://user:pass@example.org/secret"),
   idnHost: render("Lookalike https://\u0435xample.org/login."),
-  localHost: render("https://localhost:8080/x and https://printer.local/ and https://nas.home.arpa/"),
+  localHost: render("https://localhost:8080/x and https://printer.local/ and https://nas.home.arpa/ and https://home.arpa/"),
   // Private addresses are assembled from octets so the publication scan (which flags literal IPs) stays strict.
   privateV4: render([[192,168,1,1],[10,0,0,5],[127,0,0,1],[172,20,1,1],[169,254,1,1],[100,64,0,1]].map(o=>"https://"+o.join(".")+"/").join(" ")),
   numericV4: render("https://2130706433/ and https://0x7f.1/"),
@@ -292,7 +292,7 @@ console.log(JSON.stringify({
 		"hashInUrl": `Commit <a class="post-link" href="https://example.org/commit/5e5d62a506d7#diff-12" target="_blank" rel="noopener noreferrer">https://example.org/commit/5e5d62a506d7#diff-12</a>`,
 		"userinfo":  `Reject https://user:pass@example.org/secret`,
 		"idnHost":   `Lookalike <a class="post-link" href="https://xn--xample-2of.org/login" target="_blank" rel="noopener noreferrer">https://xn--xample-2of.org/login</a>.`,
-		"localHost": `https://localhost:8080/x and https://printer.local/ and https://nas.home.arpa/`,
+		"localHost": `https://localhost:8080/x and https://printer.local/ and https://nas.home.arpa/ and https://home.arpa/`,
 		"privateV4": strings.Join(privateV4Want, " "),
 		"numericV4": `https://2130706433/ and https://0x7f.1/`,
 		"ipv6":      `https://[::1]/ and https://[fd00::1]/`,

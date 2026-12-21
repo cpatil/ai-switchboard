@@ -17230,7 +17230,7 @@ function isPublicLinkHost(h) {
   if (parts.length<2 || parts.some(function(p){return !p;})) return false;
   const tld=parts[parts.length-1];
   if (["localhost","local","internal","lan","home","corp","intranet","private","test","invalid","example"].indexOf(tld)>=0) return false;
-  if (h.endsWith(".home.arpa")) return false;
+  if (h==="home.arpa" || h.endsWith(".home.arpa")) return false;
   if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) {
     const o=parts.map(Number);
     if (o[0]===0 || o[0]===10 || o[0]===127 || o[0]>=224) return false;
