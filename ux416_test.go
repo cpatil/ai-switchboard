@@ -1,0 +1,210 @@
+package main
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// 4.16.0: browser sign-in extension and the all-topics review queue.
+
+func ux416Hub(t *testing.T) (*ServerHub, *Board, http.Handler) {
+	t.Helper()
+	hub, err := NewServerHub(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt, err := hub.EnsureTenants([]string{"owner@example.org"}, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := hub.GetBoard(tt[0].Entry.BoardID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hub, b, buildHubHandler(hub, "https://example.org")
+}
+
+func ux416Call(h http.Handler, b *Board, method, path, cookie string, csrf bool) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "https://example.org/b/"+b.boardID+path, strings.NewReader("{}"))
+	req.RemoteAddr = "203.0.113.9:5000"
+	req.Header.Set("Content-Type", "application/json")
+	if csrf {
+		req.Header.Set("X-Switchboard-CSRF", "1")
+	}
+	req.AddCookie(&http.Cookie{Name: secureCookieName, Value: cookie})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func ux416Cookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	for _, c := range w.Result().Cookies() {
+		if c.Name == secureCookieName {
+			return c
+		}
+	}
+	t.Fatal("no session cookie set")
+	return nil
+}
+
+func TestUX416ExtendBrowserSession(t *testing.T) {
+	hub, b, h := ux416Hub(t)
+	start := time.Now()
+	cookie := hub.signBrowserSession(b.boardID, true)
+	if !strings.HasPrefix(cookie, "sess2|") {
+		t.Fatalf("new sign-ins use sess2: %q", cookie)
+	}
+	// whoami reports both the end and the 30-day limit.
+	var who struct {
+		Exp   string `json:"session_expires_at"`
+		Limit string `json:"session_limit_at"`
+	}
+	w := ux416Call(h, b, http.MethodGet, "/api/auth/whoami", cookie, false)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &who) != nil || who.Exp == "" || who.Limit == "" {
+		t.Fatalf("whoami %d %s", w.Code, w.Body)
+	}
+	// Without the CSRF header the extension is refused.
+	if w := ux416Call(h, b, http.MethodPost, "/api/auth/extend", cookie, false); w.Code != http.StatusForbidden {
+		t.Fatalf("no CSRF: %d", w.Code)
+	}
+	// 14 days, then 21, 28, and the 30-day cap; one more is AT_LIMIT and leaves the cookie alone.
+	for i, days := range []int{21, 28, 30} {
+		w := ux416Call(h, b, http.MethodPost, "/api/auth/extend", cookie, true)
+		if w.Code != 200 {
+			t.Fatalf("extend %d: %d %s", i, w.Code, w.Body)
+		}
+		c := ux416Cookie(t, w)
+		s, ok := hub.parseBrowserSession(c.Value)
+		want := start.Add(time.Duration(days) * 24 * time.Hour).Unix()
+		if !ok || s.Exp < want-5 || s.Exp > want+5 || s.SignIn < start.Unix()-5 || !s.Owner {
+			t.Fatalf("extend %d: %+v ok=%v want exp≈%d", i, s, ok, want)
+		}
+		if c.MaxAge < int(s.Exp-time.Now().Unix())-5 || c.MaxAge > int(s.Exp-time.Now().Unix())+5 {
+			t.Fatalf("cookie MaxAge %d does not match expiry", c.MaxAge)
+		}
+		cookie = c.Value
+	}
+	w = ux416Call(h, b, http.MethodPost, "/api/auth/extend", cookie, true)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "AT_LIMIT") || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("at limit: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestUX416LegacyAndForgedSessions(t *testing.T) {
+	hub, b, h := ux416Hub(t)
+	sign := func(payload string) string {
+		mac := hmac.New(sha256.New, hub.cookieHMACKey)
+		mac.Write([]byte(payload))
+		return payload + "|" + hex.EncodeToString(mac.Sum(nil))
+	}
+	exp := time.Now().Add(2 * time.Hour).Unix()
+	// A 4.15 cookie still signs in; its sign-in time is taken as 14 days before its expiry,
+	// so it can be extended to 16 days after that, not 30 days from now.
+	legacy := sign(fmt.Sprintf("sess1|%s|1|%d", b.boardID, exp))
+	if w := ux416Call(h, b, http.MethodGet, "/api/auth/whoami", legacy, false); w.Code != 200 {
+		t.Fatalf("legacy whoami %d", w.Code)
+	}
+	w := ux416Call(h, b, http.MethodPost, "/api/auth/extend", legacy, true)
+	if w.Code != 200 {
+		t.Fatalf("legacy extend %d %s", w.Code, w.Body)
+	}
+	s, ok := hub.parseBrowserSession(ux416Cookie(t, w).Value)
+	if want := exp + 7*24*3600; !ok || s.Exp != want || s.SignIn != exp-14*24*3600 {
+		t.Fatalf("legacy extended %+v want exp %d", s, want)
+	}
+	// A sess2 cookie whose sign-in time was moved later fails its signature.
+	good := hub.signSession(browserSession{BoardID: b.boardID, Owner: true, Exp: exp, SignIn: exp - 3600})
+	parts := strings.Split(good, "|")
+	parts[4] = fmt.Sprint(exp)
+	if w := ux416Call(h, b, http.MethodPost, "/api/auth/extend", strings.Join(parts, "|"), true); w.Code != http.StatusUnauthorized {
+		t.Fatalf("tampered sign-in time: %d", w.Code)
+	}
+	// Sign-in after expiry is malformed even when signed.
+	if _, ok := hub.parseBrowserSession(hub.signSession(browserSession{BoardID: b.boardID, Exp: exp, SignIn: exp + 1})); ok {
+		t.Fatal("sign-in after expiry accepted")
+	}
+	// An expired session is refused.
+	if _, ok := hub.parseBrowserSession(hub.signSession(browserSession{BoardID: b.boardID, Exp: time.Now().Unix() - 1, SignIn: 1})); ok {
+		t.Fatal("expired session accepted")
+	}
+}
+
+func TestUX416ExtendNeedsBrowserSession(t *testing.T) {
+	f := setup(t)
+	// A bearer token (an AI's or the owner's key) is not a browser sign-in.
+	if out := f.request(t, "admin", "POST", "/api/auth/extend", "{}", 400); !strings.Contains(out, "signed-in browser") {
+		t.Fatalf("admin bearer: %s", out)
+	}
+	f.request(t, "chatgpt", "POST", "/api/auth/extend", "{}", 400)
+}
+
+func TestUX416ReviewQueue(t *testing.T) {
+	f := setup(t)
+	pol := f.b.GetPolicy()
+	pol.ScanPII = true
+	if err := f.b.savePolicyUnlocked(pol); err != nil {
+		t.Fatal(err)
+	}
+	root := f.post(t, 0)
+	q1 := heldDraft(t, f, "Reach me at a@example.com about the plan.", root.ThreadID, root.ID)
+	q2 := heldDraft(t, f, "Or b@example.com works too.", root.ThreadID, root.ID)
+	var got struct {
+		Items []struct {
+			QID      int    `json:"qid"`
+			Room     string `json:"room"`
+			ThreadID int    `json:"thread_id"`
+			Sender   string `json:"sender"`
+			Content  string `json:"content"`
+		} `json:"items"`
+	}
+	out := f.request(t, "admin", "GET", "/api/quarantine/queue", "", 200)
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Items) != 2 || got.Items[0].QID != q1.QID || got.Items[1].QID != q2.QID || got.Items[0].Room != "general" ||
+		got.Items[0].ThreadID != root.ThreadID || got.Items[0].Sender != "chatgpt" {
+		t.Fatalf("queue %s", out)
+	}
+	// The queue carries only what is needed to find each post: never the draft text.
+	if strings.Contains(out, "example.com") || got.Items[0].Content != "" {
+		t.Fatalf("queue leaks draft text: %s", out)
+	}
+	f.request(t, "chatgpt", "GET", "/api/quarantine/queue", "", 403)
+	f.request(t, "admin", "POST", "/api/quarantine/queue", "", 405)
+}
+
+// Extending a session with no end date must not give it one (it would shorten a permanent key).
+func TestUX416ExtendKeepsNoExpiry(t *testing.T) {
+	f := setup(t)
+	before, _ := f.b.loadAgentsUnlocked()
+	var id string
+	for _, a := range before {
+		if a.Agent == "chatgpt" && a.Role != "admin" {
+			if a.ExpiresAt != "" {
+				t.Skip("fixture key has an end date")
+			}
+			id = a.ID
+		}
+	}
+	if id == "" {
+		t.Fatal("no chatgpt session")
+	}
+	if _, err := f.b.manageAgent(f.admin, agentChange{ID: id, Action: "extend", Hours: 168}); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := f.b.loadAgentsUnlocked()
+	for _, a := range after {
+		if a.ID == id && (a.ExpiresAt != "" || a.LastActive == "") {
+			t.Fatalf("extend changed a no-expiry key: expires %q, last active %q", a.ExpiresAt, a.LastActive)
+		}
+	}
+}

@@ -84,7 +84,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.15.3"
+	boardVersion         = "4.16.0"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -2775,11 +2775,14 @@ func (b *Board) manageAgent(owner *AgentCredential, in agentChange) (string, err
 			if in.IfExpired && !isCredentialExpired(*a) {
 				return errAlreadyActive
 			}
-			expiry, _ := time.Parse(time.RFC3339, a.ExpiresAt)
-			if expiry.Before(now) {
-				expiry = now
+			// 4.16.0: a session with no end date keeps none; extending only restarts its idle timer.
+			if strings.TrimSpace(a.ExpiresAt) != "" {
+				expiry, _ := time.Parse(time.RFC3339, a.ExpiresAt)
+				if expiry.Before(now) {
+					expiry = now
+				}
+				a.ExpiresAt = expiry.Add(time.Duration(in.Hours) * time.Hour).Format(time.RFC3339)
 			}
-			a.ExpiresAt = expiry.Add(time.Duration(in.Hours) * time.Hour).Format(time.RFC3339)
 			a.LastActive = now.Format(time.RFC3339)
 		case "freeze":
 			a.Frozen = true
@@ -9731,36 +9734,75 @@ func (h *ServerHub) LookupBoardByEmail(email string) (*Board, *TenantEntry, erro
 	return nil, nil, errors.New("email is not on this switchboard's private allowlist")
 }
 
+// 4.16.0: a browser sign-in lasts 14 days. The owner can extend it a week at a time from the
+// expiry banner, but never past 30 days after signing in: a copied cookie cannot renew itself forever.
+const (
+	browserSessionTTL    = 14 * 24 * time.Hour
+	browserSessionExtend = 7 * 24 * time.Hour
+	browserSessionMax    = 30 * 24 * time.Hour
+)
+
+type browserSession struct {
+	BoardID string
+	Owner   bool
+	Exp     int64 // unix seconds
+	SignIn  int64 // unix seconds; for a 4.15 (sess1) cookie, Exp minus 14 days
+}
+
 func (h *ServerHub) signBrowserSession(boardID string, isOwner bool) string {
-	exp := time.Now().Add(14 * 24 * time.Hour).Unix()
+	now := time.Now()
+	return h.signSession(browserSession{BoardID: boardID, Owner: isOwner, Exp: now.Add(browserSessionTTL).Unix(), SignIn: now.Unix()})
+}
+
+func (h *ServerHub) signSession(s browserSession) string {
 	ownerFlag := "0"
-	if isOwner {
+	if s.Owner {
 		ownerFlag = "1"
 	}
-	payload := fmt.Sprintf("sess1|%s|%s|%d", boardID, ownerFlag, exp)
+	payload := fmt.Sprintf("sess2|%s|%s|%d|%d", s.BoardID, ownerFlag, s.Exp, s.SignIn)
 	mac := hmac.New(sha256.New, h.cookieHMACKey)
 	mac.Write([]byte(payload))
 	return payload + "|" + hex.EncodeToString(mac.Sum(nil))
 }
 
-func (h *ServerHub) verifyBrowserSession(cookieVal string) (boardID string, isOwner bool, ok bool) {
+// parseBrowserSession accepts sess2 and the 4.15 sess1 format, so signing in again is never forced.
+func (h *ServerHub) parseBrowserSession(cookieVal string) (browserSession, bool) {
+	var s browserSession
 	parts := strings.Split(strings.TrimSpace(cookieVal), "|")
-	if len(parts) != 5 || parts[0] != "sess1" {
-		return "", false, false
+	if !(len(parts) == 5 && parts[0] == "sess1") && !(len(parts) == 6 && parts[0] == "sess2") {
+		return s, false
+	}
+	n := len(parts) - 1
+	mac := hmac.New(sha256.New, h.cookieHMACKey)
+	mac.Write([]byte(strings.Join(parts[:n], "|")))
+	got, err := hex.DecodeString(parts[n])
+	if err != nil || !hmac.Equal(mac.Sum(nil), got) {
+		return s, false
 	}
 	exp, err := strconv.ParseInt(parts[3], 10, 64)
 	if err != nil || time.Now().Unix() > exp {
-		return "", false, false
+		return s, false
 	}
-	payload := strings.Join(parts[:4], "|")
-	mac := hmac.New(sha256.New, h.cookieHMACKey)
-	mac.Write([]byte(payload))
-	expected := mac.Sum(nil)
-	got, err := hex.DecodeString(parts[4])
-	if err != nil || !hmac.Equal(expected, got) {
-		return "", false, false
+	signIn := exp - int64(browserSessionTTL/time.Second)
+	if n == 5 {
+		if signIn, err = strconv.ParseInt(parts[4], 10, 64); err != nil || signIn > exp {
+			return s, false
+		}
 	}
-	return parts[1], parts[2] == "1", true
+	return browserSession{BoardID: parts[1], Owner: parts[2] == "1", Exp: exp, SignIn: signIn}, true
+}
+
+func (h *ServerHub) verifyBrowserSession(cookieVal string) (boardID string, isOwner bool, ok bool) {
+	s, ok := h.parseBrowserSession(cookieVal)
+	return s.BoardID, s.Owner, ok
+}
+
+// extendedExpiry is one week past the later of the expiry and now, capped at 30 days after sign-in.
+// It reports false when that would not move the expiry.
+func extendedExpiry(s browserSession, now time.Time) (int64, bool) {
+	exp := max(s.Exp, now.Unix()) + int64(browserSessionExtend/time.Second)
+	exp = min(exp, s.SignIn+int64(browserSessionMax/time.Second))
+	return exp, exp > s.Exp
 }
 
 // ---------------------------------------------------------------------------
@@ -10589,6 +10631,10 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, val string) {
+	setSessionCookieFor(w, r, val, int(browserSessionTTL/time.Second))
+}
+
+func setSessionCookieFor(w http.ResponseWriter, r *http.Request, val string, maxAge int) {
 	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	cName := devCookieName
 	if isHTTPS {
@@ -10601,7 +10647,7 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, val string) {
 		HttpOnly: true,
 		Secure:   isHTTPS,
 		SameSite: http.SameSiteStrictMode,
-		MaxAge:   86400 * 14,
+		MaxAge:   maxAge,
 	})
 }
 
@@ -10652,8 +10698,9 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			return nil, nil, nil, false, false
 		}
 
-		// Case 1: HMAC-signed Google OIDC / Admin browser session cookie (`sess1|<boardID>|<isOwner>|<exp>|<sig>`)
-		if viaCookie && strings.HasPrefix(tok, "sess1|") {
+		// Case 1: HMAC-signed Google OIDC / Admin browser session cookie
+		// (`sess2|<boardID>|<isOwner>|<exp>|<signIn>|<sig>`, or the 4.15 `sess1` without signIn)
+		if viaCookie && (strings.HasPrefix(tok, "sess1|") || strings.HasPrefix(tok, "sess2|")) {
 			sessBoardID, sessOwner, valid := hub.verifyBrowserSession(tok)
 			if !valid {
 				// On a blocked address an invalid session gets the same 429 as everything else, so
@@ -10889,8 +10936,46 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			}
 			if cred.Role == "admin" {
 				resp["bound_email"] = entry.Email
+				// 4.16.0: the expiry banner needs the browser sign-in's end and its 30-day limit.
+				if tok, viaCookie := extractAuthToken(r); viaCookie {
+					if s, ok := hub.parseBrowserSession(tok); ok {
+						resp["session_expires_at"] = time.Unix(s.Exp, 0).UTC().Format(time.RFC3339)
+						resp["session_limit_at"] = time.Unix(s.SignIn+int64(browserSessionMax/time.Second), 0).UTC().Format(time.RFC3339)
+					}
+				}
 			}
 			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+
+		// 4.16.0: one click from the expiry banner adds a week to the owner's browser sign-in.
+		if subPath == "/api/auth/extend" {
+			r.Body = http.MaxBytesReader(w, r.Body, 1024)
+			_, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", true)
+			if !ok {
+				return
+			}
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			tok, viaCookie := extractAuthToken(r)
+			s, valid := hub.parseBrowserSession(tok)
+			if cred.Role != "admin" || !viaCookie || !valid {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "only a signed-in browser can be extended here"})
+				return
+			}
+			now := time.Now()
+			exp, moved := extendedExpiry(s, now)
+			limit := time.Unix(s.SignIn+int64(browserSessionMax/time.Second), 0).UTC().Format(time.RFC3339)
+			if !moved {
+				writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "code": "AT_LIMIT", "error": "this sign-in has reached its 30-day limit; sign in again when it ends", "limit_at": limit})
+				return
+			}
+			s.Exp = exp
+			setSessionCookieFor(w, r, hub.signSession(s), int(exp-now.Unix()))
+			log.Printf("audit: board %s owner extended browser sign-in to %s", s.BoardID, time.Unix(exp, 0).UTC().Format(time.RFC3339))
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "expires_at": time.Unix(exp, 0).UTC().Format(time.RFC3339), "limit_at": limit})
 			return
 		}
 
@@ -12320,6 +12405,34 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "messages": msgs, "next_after": next, "more": more, "through": through})
+			return
+		}
+
+		// 4.16.0: every post that needs the owner's OK, in all topics, oldest first, for the review view.
+		if subPath == "/api/quarantine/queue" {
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", false)
+			if !ok {
+				return
+			}
+			if r.Method != http.MethodGet {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if cred.Role != "admin" {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "admin required"})
+				return
+			}
+			list, err := b.ListQuarantine(cred, "")
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			slices.SortFunc(list, func(x, y QuarantinedPost) int { return x.QID - y.QID })
+			items := make([]map[string]any, 0, len(list))
+			for _, q := range list {
+				items = append(items, map[string]any{"qid": q.QID, "room": q.Room, "thread_id": q.ThreadID, "thread_topic": q.ThreadTopic, "sender": q.Sender, "created_at": q.CreatedAt})
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
 			return
 		}
 
@@ -14278,6 +14391,29 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   #img-lightbox img {display:block;max-width:min(92vw,1200px);max-height:calc(94vh - 90px);height:auto;background:#fff}
   @media (max-width:640px) {#img-lightbox img {max-width:100%;max-height:100%}}
   @media (max-width:640px) {dialog.img-dlg {max-width:100vw;max-height:100vh;width:100vw;height:100vh;border-radius:0;margin:0}}
+  /* 4.16.0: top alerts and the review view */
+  #top-alerts {margin:6px -20px -11px;}
+  .ta-row {display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:7px 20px;font-size:13.5px;border-top:1px solid var(--border);}
+  .ta-expiry {background:rgba(244,63,94,0.14);color:var(--tx-bad);}
+  .ta-held {background:rgba(245,158,11,0.14);color:var(--tx-warn);}
+  .ta-link {background:none;border:0;padding:6px 2px;min-height:44px;font:inherit;font-weight:700;color:inherit;text-decoration:underline;cursor:pointer;}
+  #review-bar {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px -20px -11px;padding:6px 20px;border-top:1px solid var(--border);background:var(--surface);}
+  #review-bar #rv-pos {font-weight:700;}
+  #review-bar #rv-state {flex:1 1 14rem;color:var(--tx-soft);font-size:13px;}
+  #review-bar .btn {min-height:44px;}
+  .msg-pending.rv-focus {outline:3px solid var(--amber);outline-offset:3px;}
+  .rv-note {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 0;padding:8px 10px;border-radius:8px;background:rgba(56,189,248,0.12);color:var(--tx-info);font-size:13px;}
+  .msg-pending.rv-staged .action-row {opacity:.75;}
+  @media (max-width:640px) {
+    #top-alerts,#review-bar {margin-left:-16px;margin-right:-16px;} .ta-row,#review-bar {padding-left:16px;padding-right:16px;}
+    /* One row of controls; the status line wraps under it in small type. */
+    #review-bar {gap:2px 8px;padding-top:4px;padding-bottom:4px;}
+    #review-bar .rv-word {display:none;}
+    #review-bar #rv-back,#review-bar #rv-fwd {min-width:44px;padding-left:0;padding-right:0;}
+    #review-bar #rv-pos {flex:1 1 auto;font-size:13.5px;}
+    #review-bar #rv-state {order:9;flex-basis:100%;font-size:12.5px;}
+    .ta-row {font-size:13px;gap:0 10px;}
+  }
 </style>
 </head>
 <body>
@@ -14387,6 +14523,18 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <button class="btn primary" type="button" onclick="toggleConnectDrawer()">+ Invite AI</button>
       <button class="btn danger" type="button" id="btn-lockdown-top" onclick="toggleLockdown()">Pause AIs</button>
     </div>
+  </div>
+  <!-- 4.16.0: expiry warning and posts waiting for the owner, always at the top. -->
+  <div id="top-alerts" hidden>
+    <div class="ta-row ta-expiry" id="ta-expiry" role="status" hidden><span id="ta-expiry-text"></span><button type="button" class="ta-link" id="ta-extend">Extend all by 1 week</button></div>
+    <div class="ta-row ta-held" id="ta-held" role="status" hidden><span id="ta-held-text"></span><button type="button" class="ta-link" id="ta-review">Review them</button></div>
+  </div>
+  <div id="review-bar" role="region" aria-label="Review posts that need your OK" hidden>
+    <button type="button" class="btn" id="rv-back" aria-label="Previous post">&lsaquo;<span class="rv-word"> Back</span></button>
+    <span id="rv-pos" aria-live="polite"></span>
+    <span id="rv-state" aria-live="polite"></span>
+    <button type="button" class="btn" id="rv-fwd" aria-label="Next post"><span class="rv-word">Forward </span>&rsaquo;</button>
+    <button type="button" class="btn" id="rv-done">Done</button>
   </div>
 </header>
 
@@ -18109,16 +18257,27 @@ async function killStream(sid, freeze) {
 
 const heldVersions=new Map();
 async function decideQ(qid, action) {
+  const body=heldDecisionBody(qid, action);
+  if (!body) return;
+  // 4.16.0: in the review view a decision waits UX416.UNDO_MS before it is sent, so Back can change it.
+  if (rvStage(qid, action, body)) return;
+  await sendDecision(qid, action, body);
+}
+function heldDecisionBody(qid, action) {
   const head=action==="block"?0:heldVersions.get(qid);
-  if (head && !confirm("Newer replies arrived through #"+head+". Approve this older draft anyway after reviewing those replies?")) return;
+  if (head && !confirm("Newer replies arrived through #"+head+". Approve this older draft anyway after reviewing those replies?")) return null;
   // 4.14.0: approve exactly what the owner was shown. A text draft cannot be approved before its
   // plan has loaded; the server refuses a plan that changed since.
   const card=document.getElementById("held-"+qid), isText=card && card.dataset.text==="1";
   const pk=card ? card.dataset.draftKey : "", pl=pk ? planCache.get(pk) : null, body={qid: qid, action: action, confirmed_head: head};
   if (action!=="block" && isText) {
-    if (!pl || !pl.plan) {toast("Still checking what was flagged. Try again in a moment.");return;}
+    if (!pl || !pl.plan) {toast("Still checking what was flagged. Try again in a moment.");return null;}
     body.plan_digest=pl.plan.digest;
   }
+  return body;
+}
+async function sendDecision(qid, action, body) {
+  const card=document.getElementById("held-"+qid), pk=card ? card.dataset.draftKey : "";
   const decision = await apiFetch("/api/quarantine/decide", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) });
   if (!decision.ok) {
     const err=await decision.json().catch(function(){return {};});
@@ -18128,12 +18287,13 @@ async function decideQ(qid, action) {
       await refreshState();
       const note=document.querySelector("#held-"+qid+" .held-note");
       if (note) note.focus({preventScroll:false});
-      return;
+      return false;
     }
-    toast(err.error || "Review could not be saved."); await refreshState(); return;
+    toast(err.error || "Review could not be saved."); await refreshState(); return false;
   }
   toast(action === "block" ? "Post cancelled." : "Approved and sent!");
   await refreshState();
+  return true;
 }
 
 /*DLP414-BEGIN*/
@@ -20461,6 +20621,7 @@ function refreshState(older) {
         await loadFeedPage(wantOlder);
       } while (reloadFeed || queuedOlder);
       imagesAfterRender();
+      ux416AfterRender();
     } finally { loadingFeed = null; }
   })();
   return loadingFeed;
@@ -21791,6 +21952,7 @@ async function boot() {
     return;
   }
   const wData = await who.json();
+  ux416Boot(wData);
   if (wData.google_client_id) GOOGLE_CLIENT_ID = wData.google_client_id;
   if (wData.board_id && window.location.pathname === "/") {
     window.history.replaceState(null, "", "/b/" + wData.board_id + "/" + window.location.search);
@@ -21802,6 +21964,271 @@ async function boot() {
   connectSSE();
   try { if (localStorage.getItem("aisb_seen_intro_v45") !== "1") { openQuickIntro(false); } } catch (e) { openQuickIntro(false); }
 }
+
+/*UX416-BEGIN*/
+// 4.16.0: a banner when the owner's sign-in or an AI session ends within 3 hours, with one link
+// that extends them all by a week; a banner for posts that need the owner's OK, opening a review
+// view that walks each post inside its own thread.
+const UX416={WARN_MS:3*3600*1000, UNDO_MS:30000, WEEK_H:168, AGENTS_MS:120000, QUEUE_MS:3000};
+const ux={admin:false, sessExp:0, sessLimit:0, agents:[], agentsAt:0, queue:[], queueAt:0, queueBusy:null};
+const rv={on:false, list:[], i:0, staged:new Map(), done:new Map(), tick:0};
+const RV_LABEL={redact:"Hide private info and send", approve_raw:"Send as-is", block:"Don\u2019t send"};
+function uxTime(ms) {return new Date(ms).toLocaleString([], {weekday:"short", hour:"numeric", minute:"2-digit"});}
+function ux416Boot(w) {
+  ux.admin=w.role==="admin";
+  if (!ux.admin) return;
+  ux.sessExp=Date.parse(w.session_expires_at||"")||0;
+  ux.sessLimit=Date.parse(w.session_limit_at||"")||0;
+  document.getElementById("ta-extend").onclick=extendAllExpiring;
+  document.getElementById("ta-review").onclick=startReview;
+  document.getElementById("rv-back").onclick=function(){rvGo(rv.i-1);};
+  document.getElementById("rv-fwd").onclick=function(){rvGo(rv.i+1);};
+  document.getElementById("rv-done").onclick=endReview;
+  addEventListener("beforeunload", function(e){ if (rv.staged.size) {e.preventDefault();e.returnValue="";} });
+  setInterval(paintTopAlerts, 30000);
+  loadAgentsForBanner(true);
+}
+async function loadAgentsForBanner(force) {
+  if (!ux.admin || (!force && Date.now()-ux.agentsAt<UX416.AGENTS_MS)) return;
+  ux.agentsAt=Date.now();
+  try {
+    const r=await apiFetch("/api/agents", {cache:"no-store"});
+    if (r.ok) ux.agents=(await r.json()).agents||[];
+  } catch (e) {}
+  paintTopAlerts();
+}
+function loadHeldQueue(force) {
+  if (!ux.admin) return Promise.resolve();
+  if (ux.queueBusy) return ux.queueBusy;
+  if (!force && Date.now()-ux.queueAt<UX416.QUEUE_MS) return Promise.resolve();
+  ux.queueBusy=(async function(){
+    try {
+      const r=await apiFetch("/api/quarantine/queue", {cache:"no-store"});
+      if (r.ok) {ux.queue=(await r.json()).items||[]; ux.queueAt=Date.now();}
+    } catch (e) {}
+    finally {ux.queueBusy=null;}
+    paintTopAlerts();
+  })();
+  return ux.queueBusy;
+}
+// What ends within 3 hours: the browser sign-in and each live AI session (expiry or idle deadline).
+function expiringSoon(now) {
+  const out=[];
+  if (ux.sessExp>now && ux.sessExp-now<UX416.WARN_MS) out.push({kind:"browser", at:ux.sessExp, canExtend:ux.sessLimit>ux.sessExp});
+  ux.agents.forEach(function(a){
+    if (a.revoked || a.expired) return;
+    const at=Math.min.apply(null, [a.expires_at, a.idle_end].map(function(x){return Date.parse(x||"");}).filter(Number.isFinite));
+    if (at>now && at-now<UX416.WARN_MS) out.push({kind:"agent", id:a.id, name:a.agent, at:at, canExtend:true});
+  });
+  // Soonest first, but the owner's own sign-in always leads the sentence.
+  return out.sort(function(x,y){return (x.kind==="browser" ? -1 : 0)-(y.kind==="browser" ? -1 : 0) || x.at-y.at;});
+}
+function paintTopAlerts() {
+  if (!ux.admin) return;
+  const now=Date.now(), soon=expiringSoon(now);
+  const ex=document.getElementById("ta-expiry"), held=document.getElementById("ta-held");
+  if (soon.length) {
+    const names=[], seen={};
+    soon.forEach(function(x){
+      const n=x.kind==="browser" ? "Your sign-in" : x.name;
+      seen[n]=(seen[n]||0)+1;
+      if (seen[n]===1) names.push(n);
+    });
+    const shown=names.map(function(n){return seen[n]>1 ? n+" ("+seen[n]+" sessions)" : n;});
+    const list=shown.length>1 ? shown.slice(0,-1).join(", ")+" and "+shown[shown.length-1] : shown[0];
+    const first=Math.min.apply(null, soon.map(function(x){return x.at;}));
+    let text=list+(soon.length>1 ? " end" : " ends")+" within 3 hours (first at "+uxTime(first)+").";
+    const capped=soon.find(function(x){return !x.canExtend;});
+    if (capped) text+=" Your sign-in has reached its 30-day limit: sign in again after "+uxTime(capped.at)+".";
+    document.getElementById("ta-expiry-text").textContent=text;
+    document.getElementById("ta-extend").hidden=!soon.some(function(x){return x.canExtend;});
+  }
+  ex.hidden=!soon.length;
+  const n=ux.queue.length;
+  if (n) {
+    const rooms=Array.from(new Set(ux.queue.map(function(q){return "#"+q.room;})));
+    document.getElementById("ta-held-text").textContent=n+(n===1 ? " post needs" : " posts need")+" your OK in "+
+      (rooms.length>2 ? rooms.length+" topics" : rooms.join(" and "))+".";
+  }
+  held.hidden=!n || rv.on;
+  document.getElementById("top-alerts").hidden=ex.hidden && held.hidden;
+}
+// One click, no confirmation: every item ending within 3 hours gets one more week.
+async function extendAllExpiring() {
+  const btn=document.getElementById("ta-extend");
+  const items=expiringSoon(Date.now()).filter(function(x){return x.canExtend;});
+  if (!items.length || btn.disabled) return;
+  btn.disabled=true;
+  let done=0;
+  const failed=[];
+  for (const x of items) {
+    try {
+      if (x.kind==="browser") {
+        const r=await apiFetch("/api/auth/extend", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
+        const j=await r.json().catch(function(){return {};});
+        if (r.ok) {ux.sessExp=Date.parse(j.expires_at)||ux.sessExp; done++;}
+        else {if (j.code==="AT_LIMIT") ux.sessLimit=ux.sessExp; failed.push("your sign-in");}
+      } else {
+        const r=await apiFetch("/api/agents", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({id:x.id, action:"extend", hours:UX416.WEEK_H})});
+        if (r.ok) done++; else failed.push(x.name);
+      }
+    } catch (e) {failed.push(x.kind==="browser" ? "your sign-in" : x.name);}
+  }
+  btn.disabled=false;
+  await loadAgentsForBanner(true);
+  toast((done ? "Extended "+done+(done===1 ? " item" : " items")+" by 1 week." : "")+(failed.length ? " Could not extend "+failed.join(", ")+"." : ""));
+}
+function ux416AfterRender() {
+  if (!ux.admin) return;
+  loadHeldQueue(false).then(function(){ if (rv.on) rvMerge(); });
+  loadAgentsForBanner(false);
+  rvDecorate();
+}
+
+// Review view: Back and Forward move between posts; a decision waits 30 s, then sends.
+async function startReview() {
+  await loadHeldQueue(true);
+  if (!ux.queue.length) {toast("Nothing needs your OK right now.");return;}
+  rv.on=true; rv.list=ux.queue.slice(); rv.i=0; rv.done.clear();
+  document.getElementById("review-bar").hidden=false;
+  paintTopAlerts();
+  await rvGo(0);
+}
+// New posts that need an OK join the end of the list while reviewing.
+function rvMerge() {
+  const have=new Set(rv.list.map(function(q){return q.qid;}));
+  ux.queue.forEach(function(q){ if (!have.has(q.qid)) rv.list.push(q); });
+  rvPaint();
+}
+function rvState(qid) {
+  if (rv.staged.has(qid)) return "staged";
+  if (rv.done.has(qid)) return "done";
+  return ux.queue.some(function(q){return q.qid===qid;}) ? "open" : "gone";
+}
+async function rvGo(i) {
+  if (!rv.on) return;
+  rv.i=Math.max(0, Math.min(i, rv.list.length));
+  rvPaint();
+  const q=rv.list[rv.i];
+  if (!q) return;
+  if (feedView==="table") await setFeedView("threads");
+  if (q.room!==currentRoom) {
+    currentRoom=q.room;
+    const sel=document.getElementById("room-switch");
+    if (sel) sel.value=q.room;
+    roomChanged();
+  }
+  statusFilter="all";
+  ["all","pending","blocked","released"].forEach(function(k){const x=document.getElementById("flt-"+k);if (x) x.classList.toggle("active",k==="all");});
+  const tid=q.thread_id||q.qid;
+  if (focusedThreadId!==tid) {
+    focusedThreadId=tid;
+    document.getElementById("btn-show-all-threads").style.display="inline-flex";
+    noteConversation(tid, q.thread_topic||"");
+  }
+  await refreshState();
+  await afterLayout();
+  if (!rv.on || rv.list[rv.i]!==q) return;
+  const el=document.getElementById("held-"+q.qid) || document.getElementById("conversation-"+tid);
+  if (el) {
+    scrollBy(0, el.getBoundingClientRect().top-readingTop()-12);
+    const b=el.id.indexOf("held-")===0 && Array.from(el.querySelectorAll(".action-row button")).find(function(x){return !x.hidden && !x.disabled && x.getClientRects().length;});
+    (b || el).focus({preventScroll:true});
+  }
+  rvPaint();
+}
+function rvStage(qid, action, body) {
+  if (!rv.on || !rv.list.some(function(q){return q.qid===qid;})) return false;
+  const old=rv.staged.get(qid);
+  if (old) clearTimeout(old.timer);
+  rv.staged.set(qid, {action:action, body:body, at:Date.now()+UX416.UNDO_MS, timer:setTimeout(function(){rvCommit(qid);}, UX416.UNDO_MS)});
+  rvTicker();
+  rvDecorate();
+  // Forward to the next post that still needs a decision.
+  let next=rv.list.findIndex(function(q,k){return k>rv.i && rvState(q.qid)==="open";});
+  if (next<0) next=rv.list.length;
+  rvGo(next);
+  return true;
+}
+function rvUndo(qid) {
+  const s=rv.staged.get(qid);
+  if (!s) return;
+  clearTimeout(s.timer);
+  rv.staged.delete(qid);
+  rvDecorate(); rvPaint();
+}
+async function rvCommit(qid) {
+  const s=rv.staged.get(qid);
+  if (!s) return;
+  clearTimeout(s.timer);
+  rv.staged.delete(qid);
+  const ok=await sendDecision(qid, s.action, s.body);
+  if (ok) rv.done.set(qid, {action:s.action, at:Date.now()});
+  await loadHeldQueue(true);
+  rvDecorate(); rvPaint();
+}
+async function endReview() {
+  const pending=Array.from(rv.staged.keys());
+  for (const qid of pending) await rvCommit(qid);
+  rv.on=false; rv.list=[]; rv.done.clear();
+  document.getElementById("review-bar").hidden=true;
+  document.querySelectorAll(".msg-pending.rv-focus").forEach(function(el){el.classList.remove("rv-focus");});
+  paintTopAlerts();
+}
+function rvTicker() {
+  if (rv.tick) return;
+  rv.tick=setInterval(function(){
+    if (!rv.staged.size) {clearInterval(rv.tick); rv.tick=0;}
+    rvDecorate(); rvPaint();
+  }, 1000);
+}
+function rvLeft(s) {return Math.max(0, Math.ceil((s.at-Date.now())/1000));}
+function rvPaint() {
+  if (!rv.on) return;
+  const n=rv.list.length, q=rv.list[rv.i], st=document.getElementById("rv-state");
+  document.getElementById("rv-pos").textContent=q ? (rv.i+1)+" of "+n+" \u00b7 #"+q.room : "Reviewed all "+n;
+  document.getElementById("rv-back").disabled=rv.i===0;
+  document.getElementById("rv-fwd").disabled=rv.i>=n;
+  const k=rv.staged.size;
+  const done=document.getElementById("rv-done");
+  done.textContent=k ? "Finish now ("+k+")" : "Done";
+  // The accessible name starts with the visible words, so voice control can say "Finish now".
+  done.setAttribute("aria-label", k ? "Finish now ("+k+"): send the waiting "+(k===1 ? "decision" : "decisions")+" and close the review" : "Done: close the review");
+  if (!q) {
+    st.textContent=k ? k+(k===1 ? " decision is" : " decisions are")+" waiting to send. Go Back to change one." : "Nothing left to review.";
+    return;
+  }
+  const s=rv.staged.get(q.qid), d=rv.done.get(q.qid);
+  if (s) st.textContent="You chose \u201c"+RV_LABEL[s.action]+"\u201d. It "+(s.action==="block" ? "is cancelled" : "sends")+" in "+rvLeft(s)+" s. Choose again to change it.";
+  else if (d) st.textContent=d.action==="block" ? "Not sent. This can\u2019t be undone." : "Sent at "+new Date(d.at).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})+". It can\u2019t be unsent: the AIs may have read it.";
+  else if (rvState(q.qid)==="gone") st.textContent="Already decided elsewhere.";
+  else st.textContent="Needs your decision. Forward skips it for now.";
+}
+// Marks the post being reviewed and shows a held decision with its countdown and Undo.
+function rvDecorate() {
+  document.querySelectorAll(".msg-pending.rv-focus,.msg-pending.rv-staged").forEach(function(el){el.classList.remove("rv-focus","rv-staged");});
+  document.querySelectorAll(".rv-note").forEach(function(el){el.remove();});
+  if (!rv.on) return;
+  const q=rv.list[rv.i], cur=q && document.getElementById("held-"+q.qid);
+  if (cur) cur.classList.add("rv-focus");
+  rv.staged.forEach(function(s, qid){
+    const el=document.getElementById("held-"+qid);
+    if (!el) return;
+    el.classList.add("rv-staged");
+    const note=document.createElement("div");
+    note.className="rv-note";
+    const t=document.createElement("span");
+    t.textContent="Your choice: "+RV_LABEL[s.action]+" \u00b7 "+(s.action==="block" ? "cancels" : "sends")+" in "+rvLeft(s)+" s";
+    const u=document.createElement("button");
+    u.type="button"; u.className="btn"; u.textContent="Undo";
+    u.setAttribute("aria-label", "Undo your choice for this post");
+    u.onclick=function(){rvUndo(qid);};
+    note.append(t, u);
+    const row=el.querySelector(".action-row");
+    if (row) row.after(note); else el.appendChild(note);
+  });
+}
+/*UX416-END*/
 
 boot();
 </script>
