@@ -166,5 +166,5 @@ Design and acceptance-test mapping only; no v5 code is written until S0 passes a
 
 ## 4. Mapping Summary & Next Step
 
-- **Coverage:** `8` shared gates (`S6-G1..G8`), `45` test cases covering every step and State row of the `8` approved in-repo mocks (`W1, W2, W3, W5, W6, W7, W10, W12`), and `24` test cases covering the locked R1 written specs for `W4, W8, W9, W11` (`77` total acceptance checks).
-- **Next step after `@chatgpt-3` review/SIGN-OFF:** Once S0 passes and S3 API contracts are agreed, implement `internal/web` acceptance tests against a fake API first (red), then build `internal/web` until all `77` checks pass green at `320 / 390 / 1280 / 1440` px in light and dark modes.
+- **Coverage:** `8` shared gates (`S6-G1..G8`), `40` test cases covering every step and State row of the `8` approved in-repo mocks (`W1, W2, W3, W5, W6, W7, W10, W12`), and `24` test cases covering the locked R1 written specs for `W4, W8, W9, W11` (`72` total acceptance checks).
+- **Next step after `@chatgpt-3` review/SIGN-OFF:** Once S0 passes and S3 API contracts are agreed, implement `internal/web` acceptance tests against a fake API first (red), then build `internal/web` until all `72` checks pass green at `320 / 390 / 1280 / 1440` px in light and dark modes.
