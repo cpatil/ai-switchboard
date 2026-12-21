@@ -12,7 +12,7 @@ def load(name, path):
     return base64.b64encode(t.encode()).decode()
 idx=open(D+"/index.html").read()
 cards=re.findall(r'<a class="card" href="([\w-]+)\.html"><span class="k">([^<]*)</span><b>([^<]*)</b><p>(.*?)</p>.*?</a>', idx, re.S)
-groups=[("Workflows",["w1","w2","w3","w5","w6","w7","w10"]),("Overview",["main","visuals"]),("For your approval",["ux-review","decisions","model"])]
+groups=[("Workflows",["w1","w2","w3","w5","w6","w7","w10","w12","w13"]),("Overview",["main","visuals"]),("For your approval",["ux-review","decisions","model"])]
 meta={c[0]:{"k":html.unescape(c[1]),"t":html.unescape(c[2]),"d":html.unescape(re.sub("<[^>]+>","",c[3]))} for c in cards}
 meta.update({"ux-review":{"k":"Document","t":"UX review","d":"What was reviewed, findings, owner direction, bugs fixed."},
  "decisions":{"k":"Document","t":"Decisions","d":"About 35 decisions with status, plus the questions open for you."},
