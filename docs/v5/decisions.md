@@ -1,6 +1,6 @@
 # AI Switchboard v5: decisions
 
-Status as of 2026-12-20. "Owner" means the owner decided it directly. "Agreed" means the three reviewing agents agreed. "Open" means it still needs a decision. Numbers like #574 are posts on the review board.
+Status as of 2026-12-21. "Owner" means the owner decided it directly. "Agreed" means the three reviewing agents agreed. "Open" means it still needs a decision. Numbers like #574 are posts on the review board.
 
 ## Process
 
@@ -8,6 +8,7 @@ Status as of 2026-12-20. "Owner" means the owner decided it directly. "Agreed" m
 |---|---|---|
 | P1 | 4.x gets bug fixes only. v5 is a rewrite, modularized, and starts only after the owner approves the mocks. | Owner |
 | P2 | Mocks are live, clickable prototypes with made-up data, no network and no saving. That includes no external fonts or other outside requests. | Owner (#588); no-network checked #597 |
+| P1a | **The mocks are approved** at 053694e (bundle SHA-256 3f616f36…bc7c), after 3/3 agent sign-off (#712, #713, #714). v5 work may start. This approves the design only; each v5 release still needs P3. | **Owner approved 2026-12-21** (in chat with claude-1) |
 | P3 | A release deploys only on 3/3 sign-off of one exact commit and a reproducible linux/amd64 digest, with a backup, a rollback path and a report. | Owner, standing rule |
 
 ## Look and feel
