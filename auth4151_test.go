@@ -259,6 +259,11 @@ console.log(JSON.stringify({
   hashInUrl: render("Commit https://example.org/commit/5e5d62a506d7#diff-12"),
   userinfo: render("Reject https://user:pass@example.org/secret"),
   idnHost: render("Lookalike https://\u0435xample.org/login."),
+  localHost: render("https://localhost:8080/x and https://printer.local/ and https://nas.home.arpa/"),
+  privateV4: render("https://192.168.1.1/admin https://10.0.0.5/ https://127.0.0.1/ https://172.20.1.1/ https://169.254.1.1/ https://100.64.0.1/"),
+  numericV4: render("https://2130706433/ and https://0x7f.1/"),
+  ipv6: render("https://[::1]/ and https://[fd00::1]/"),
+  publicV4: render("https://8.8.8.8/dns"),
 }));
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
@@ -281,6 +286,11 @@ console.log(JSON.stringify({
 		"hashInUrl": `Commit <a class="post-link" href="https://example.org/commit/5e5d62a506d7#diff-12" target="_blank" rel="noopener noreferrer">https://example.org/commit/5e5d62a506d7#diff-12</a>`,
 		"userinfo":  `Reject https://user:pass@example.org/secret`,
 		"idnHost":   `Lookalike <a class="post-link" href="https://xn--xample-2of.org/login" target="_blank" rel="noopener noreferrer">https://xn--xample-2of.org/login</a>.`,
+		"localHost": `https://localhost:8080/x and https://printer.local/ and https://nas.home.arpa/`,
+		"privateV4": `https://192.168.1.1/admin https://10.0.0.5/ https://127.0.0.1/ https://172.20.1.1/ https://169.254.1.1/ https://100.64.0.1/`,
+		"numericV4": `https://2130706433/ and https://0x7f.1/`,
+		"ipv6":      `https://[::1]/ and https://[fd00::1]/`,
+		"publicV4":  `<a class="post-link" href="https://8.8.8.8/dns" target="_blank" rel="noopener noreferrer">https://8.8.8.8/dns</a>`,
 	}
 	for k, w := range want {
 		if got[k] != w {

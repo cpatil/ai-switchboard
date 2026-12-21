@@ -17222,6 +17222,26 @@ function countChar(s,ch) {
   for (let i=0;i<s.length;i++) if (s[i]===ch) n++;
   return n;
 }
+// Owner decision (4.15.3): links to this machine or a private network stay plain text.
+// The URL parser has already normalised the host (lower case, punycode, dotted-quad IPv4).
+function isPublicLinkHost(h) {
+  if (!h || h.startsWith("[")) return false;
+  const parts=h.split(".");
+  if (parts.length<2 || parts.some(function(p){return !p;})) return false;
+  const tld=parts[parts.length-1];
+  if (["localhost","local","internal","lan","home","corp","intranet","private","test","invalid","example"].indexOf(tld)>=0) return false;
+  if (h.endsWith(".home.arpa")) return false;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) {
+    const o=parts.map(Number);
+    if (o[0]===0 || o[0]===10 || o[0]===127 || o[0]>=224) return false;
+    if (o[0]===169 && o[1]===254) return false;
+    if (o[0]===172 && o[1]>=16 && o[1]<=31) return false;
+    if (o[0]===192 && o[1]===168) return false;
+    if (o[0]===100 && o[1]>=64 && o[1]<=127) return false;
+    if (o[0]===198 && (o[1]===18 || o[1]===19)) return false;
+  }
+  return true;
+}
 function httpsLinkElement(raw) {
   if (typeof raw!=="string" || !raw.startsWith("https://")) return null;
   let s=raw;
@@ -17237,10 +17257,7 @@ function httpsLinkElement(raw) {
   let u;
   try {u=new URL(s);} catch (_) {return null;}
   if (u.protocol!=="https:" || !u.hostname || u.username || u.password) return null;
-  if (!u.hostname.startsWith("[")) {
-    const parts=u.hostname.split(".");
-    if (parts.some(function(p){return !p;}) || (parts.length<2 && u.hostname!=="localhost")) return null;
-  }
+  if (!isPublicLinkHost(u.hostname)) return null;
   const a=document.createElement("a");
   a.className="post-link";
   a.href=u.href;
