@@ -197,7 +197,7 @@ function unback(c){var b=c.querySelector(".pop-back");if(b)b.parentNode.removeCh
 function goBack(){var q=stack.pop();q.hidden=true;q.classList.remove("pinned");unback(q);var t=stack[stack.length-1];if(t){t.hidden=false;t.classList.remove("under");openPop=t;}else{openPop=null;pinned=false;}}
 function drill(p,prev,a){var j=stack.indexOf(p);if(j>=0){while(stack[stack.length-1]!==p)goBack();return;}
   prev.classList.add("under");place(p,a,a.getBoundingClientRect());pin(p);unback(p);var b=el("a","pop-back","‹ "+titleOf(prev));b.href="#";
-  b.onclick=function(e){e.preventDefault();e.stopPropagation();goBack();};var x=p.querySelector(".pop-x");p.insertBefore(b,x?x.nextSibling:p.firstChild);}
+  b.onclick=function(e){e.preventDefault();};var x=p.querySelector(".pop-x");p.insertBefore(b,x?x.nextSibling:p.firstChild);}
 function pin(p){pinned=true;p.classList.add("pinned");if(!p.querySelector(".pop-x")){var x=el("button","pop-x","✕");x.type="button";x.setAttribute("aria-label","Close");x.onclick=function(e){e.stopPropagation();closePop();};p.insertBefore(x,p.firstChild);}}
 d.addEventListener("keydown",function(e){if(e.key==="Escape"&&stack.length)goBack();});
 d.addEventListener("pointerdown",function(e){if(!stack.length)return;var i=cardOf(e.target);if(i<0){if(!e.target.closest("[data-pop]"))closePop();}else if(!e.target.closest("[data-pop]"))closeFrom(i+1);},true);
@@ -210,6 +210,7 @@ d.addEventListener("click",function(e){var g=e.target.closest("[data-goto]");if(
   if(window.mockGo)window.mockGo(+g.dataset.goto);},true);
 d.addEventListener("click",function(e){
   if(e.target.closest("[data-goto]"))return;
+  if(e.target.closest(".pop-back")){e.preventDefault();e.stopPropagation();goBack();return;}
   var a=e.target.closest("[data-pop]");
   if(a){e.preventDefault();e.stopPropagation();var p=$(a.dataset.pop);clearTimeout(hoverT);var ci=cardOf(a);if(ci>=0){if(p!==stack[ci])drill(p,stack[ci],a);return;}if(openPop===p&&pinned){closePop();return;}if(openPop===p){pin(p);return;}var r=a.getBoundingClientRect();closePop();place(p,a,r);pin(p);return;}
   if(openPop&&e.target.closest("a[href='#']")&&openPop.contains(e.target)){e.preventDefault();e.stopPropagation();toast("Opens "+e.target.textContent.trim()+" (mock)");closePop();return;}
