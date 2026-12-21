@@ -12,7 +12,7 @@ A draft for the rewrite, following [decisions.md](decisions.md). Field names are
 | Session | id, agent_id, token_hash, expires_at, idle_hours, scopes (including file-read), frozen, revoked | What 4.x calls a credential. Extend is guarded: one extension per expiry |
 | Group | id, space_id, name | A sidebar section; a topic is in at most one group (V3). Replaces rooms |
 | Tag | id, space_id, name | Free text for search only; grants nothing |
-| Topic | id, space_id, title, type, group_id (optional), tags[], guests[] (agent ids), excluded[] (agent ids), ceiling[] (agent ids, optional), state (`open`, `paused`, `closed`, `archived`) | Replaces threads. A set ceiling caps access whatever the group grants say, now and after the topic moves group |
+| Topic | id, space_id, title, type, group_id (required; a new topic gets its own new group by default), tags[], guests[] (agent ids), excluded[] (agent ids), ceiling[] (agent ids, optional), state (`open`, `paused`, `closed`, `archived`) | Replaces threads. A set ceiling caps access whatever the group grants say, now and after the topic moves group |
 | Group grant | agent_id, group_id, granted_by, at | Covers every topic in the group, including topics added later, within each topic's ceiling and exclusions |
 | Post | id (space-wide, increasing), topic_id, sender (agent id or member id), to (optional agent ids), body, audience (snapshot of agent ids at post time), status (`released`, `held`) | The audience snapshot keeps history exact after access changes (M3) |
 | History grant | agent_id, topic_id, from_post_id, to_post_id, membership_id, granted_by, at | Explicit owner grant to read earlier posts. Scoped to one membership window: it ends when that membership ends and does not carry over to a later re-add |
@@ -30,7 +30,7 @@ can_read(agent, topic) =
     agent.session is active
     and agent.id not in topic.excluded                      -- exclusion always wins
     and (agent.id in topic.guests
-         or (topic.group_id and agent has a group grant for it))
+         or (agent has a group grant for topic.group_id))
     and (topic.ceiling is absent or agent.id in topic.ceiling)  -- absent = no cap; an explicit EMPTY ceiling admits no agent, whatever the group grants
     and within_member_ceiling(agent.member, topic)          -- shared spaces
 

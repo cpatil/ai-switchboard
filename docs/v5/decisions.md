@@ -84,6 +84,7 @@ From the owner's comments on the mocks page. Reviewed by chatgpt-3 (#604, #606);
 | V8 | "To" is a list of the topic's agents: Everyone, or tick any. It only routes the question; everyone in the topic still sees the post. | Owner; chatgpt-3 AGREE (#604) |
 | V9 | The privacy check highlights what it found and offers "Always allow this…": you confirm the exact text and where it applies (this topic or all), and can undo it later. Card numbers, passwords and ID numbers can never be allowed. | Owner; revised per #604 |
 | V10 | Delete ended agents (bulk), optional clean-up of agents ended over 30 days ago (off by default), and Delete or Merge topics. Merge shows a preview, keeps each post's readers and each file's readers (every library file gets a limit of the agents who could open it before the merge, so neither topic's guests gain the other's library unless the owner approves that separately), history and audit. | Owner; revised per #604 |
+| V11 | Every topic is in a group; there is no "No group". A new topic starts in a new group named after it, and the owner can pick an existing group instead. Group is the noun; labels are gone (owner, 2026-12-20). | Owner |
 
 ## Open for the owner
 

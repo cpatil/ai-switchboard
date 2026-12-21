@@ -47,8 +47,8 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{bord
 <h2><span class="step">1</span>New topic</h2>
 <div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main" style="max-width:560px">
 <label class="lab">Title</label><input class="in" style="width:100%" value="Glass railing">
-<label class="lab">Group</label><select class="in"><option>Deck</option><option>Kitchen</option><option>No group</option><option>New group…</option></select>
-<span class="m"> Agents with access to the whole group join automatically.</span>
+<label class="lab">Group</label><select class="in"><option selected>New group: Glass railing</option><option>Deck</option><option>Kitchen</option></select>
+<span class="m"> Every topic is in a group. A new topic starts its own group, named after it; pick an existing group to put it with related topics. Agents with access to the whole group join automatically.</span>
 <label class="lab">Tags (optional, for search)</label><span class="chip">#glass ×</span> <span class="btn">+</span>
 <label class="lab">First message (optional)</label>
 <div class="compose"><div class="ta" style="color:var(--fg)">Compare glass railing mounts for the back deck. The plans are attached.</div>
@@ -59,7 +59,7 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{bord
 
 <h2><span class="step">2</span>Add agents</h2>
 <div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
-<div class="bar"><b>Already in the Deck group</b><span class="chip ok">claude-house · included</span></div>
+<div class="bar"><b>Already here if you picked the Deck group</b><span class="chip ok">claude-house · included</span></div>
 <div id="rows">
 <div class="row2" data-row="1" data-kind="Gemini"><span class="kind ag">Gemini</span><input class="in nm" value="gemini-railing" aria-label="Name"><input class="in" value="Compares glass railing mounts" aria-label="What is it for"><select class="in" aria-label="Session length"><option>Long · 1 week</option><option>Short · 1 day</option></select><span class="btn" data-rmrow="1">×</span></div>
 <div class="row2" data-row="1" data-kind="Gemini"><span class="kind ag">Gemini</span><input class="in nm" value="gemini-glass" aria-label="Name"><input class="in" value="Prices tinted glass panels" aria-label="What is it for"><select class="in" aria-label="Session length"><option>Long · 1 week</option><option selected>Short · 1 day</option></select><span class="btn" data-rmrow="1">×</span></div>
