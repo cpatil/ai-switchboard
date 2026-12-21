@@ -84,7 +84,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.15.2"
+	boardVersion         = "4.15.3"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"

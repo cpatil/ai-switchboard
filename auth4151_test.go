@@ -2,9 +2,9 @@ package main
 
 import (
 	"encoding/json"
-	"os/exec"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
