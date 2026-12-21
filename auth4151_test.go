@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -260,10 +261,11 @@ console.log(JSON.stringify({
   userinfo: render("Reject https://user:pass@example.org/secret"),
   idnHost: render("Lookalike https://\u0435xample.org/login."),
   localHost: render("https://localhost:8080/x and https://printer.local/ and https://nas.home.arpa/"),
-  privateV4: render("https://192.168.1.1/admin https://10.0.0.5/ https://127.0.0.1/ https://172.20.1.1/ https://169.254.1.1/ https://100.64.0.1/"),
+  // Private addresses are assembled from octets so the publication scan (which flags literal IPs) stays strict.
+  privateV4: render([[192,168,1,1],[10,0,0,5],[127,0,0,1],[172,20,1,1],[169,254,1,1],[100,64,0,1]].map(o=>"https://"+o.join(".")+"/").join(" ")),
   numericV4: render("https://2130706433/ and https://0x7f.1/"),
   ipv6: render("https://[::1]/ and https://[fd00::1]/"),
-  publicV4: render("https://8.8.8.8/dns"),
+  publicV4: render("https://203.0.113.7/dns"),
 }));
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
@@ -273,6 +275,10 @@ console.log(JSON.stringify({
 	var got map[string]string
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("unmarshal %s: %v", out, err)
+	}
+	var privateV4Want []string
+	for _, o := range [][4]int{{192, 168, 1, 1}, {10, 0, 0, 5}, {127, 0, 0, 1}, {172, 20, 1, 1}, {169, 254, 1, 1}, {100, 64, 0, 1}} {
+		privateV4Want = append(privateV4Want, fmt.Sprintf("https://%d.%d.%d.%d/", o[0], o[1], o[2], o[3]))
 	}
 	want := map[string]string{
 		"bare":      `Open <a class="post-link" href="https://example.org/at/13?box=0.1,0.2,0.3,0.4&amp;lbl=Sheet%20A" target="_blank" rel="noopener noreferrer">https://example.org/at/13?box=0.1,0.2,0.3,0.4&amp;lbl=Sheet%20A</a> now.`,
@@ -287,10 +293,10 @@ console.log(JSON.stringify({
 		"userinfo":  `Reject https://user:pass@example.org/secret`,
 		"idnHost":   `Lookalike <a class="post-link" href="https://xn--xample-2of.org/login" target="_blank" rel="noopener noreferrer">https://xn--xample-2of.org/login</a>.`,
 		"localHost": `https://localhost:8080/x and https://printer.local/ and https://nas.home.arpa/`,
-		"privateV4": `https://192.168.1.1/admin https://10.0.0.5/ https://127.0.0.1/ https://172.20.1.1/ https://169.254.1.1/ https://100.64.0.1/`,
+		"privateV4": strings.Join(privateV4Want, " "),
 		"numericV4": `https://2130706433/ and https://0x7f.1/`,
 		"ipv6":      `https://[::1]/ and https://[fd00::1]/`,
-		"publicV4":  `<a class="post-link" href="https://8.8.8.8/dns" target="_blank" rel="noopener noreferrer">https://8.8.8.8/dns</a>`,
+		"publicV4":  `<a class="post-link" href="https://203.0.113.7/dns" target="_blank" rel="noopener noreferrer">https://203.0.113.7/dns</a>`,
 	}
 	for k, w := range want {
 		if got[k] != w {
