@@ -105,9 +105,12 @@ BODY = W13CSS + f'''
 <tr><td>Several things end soon</td><td>One banner names them all, your sign-in first: "Your sign-in, gemini-railing and claude-house end within 3 hours". An agent with two sessions shows "(2 sessions)".</td></tr>
 <tr><td>Sign-in at its 30-day limit</td><td>"Your sign-in has reached its 30-day limit: sign in again after 4:10 PM." The link still extends the agents.</td></tr>
 <tr><td>An agent with no end date</td><td>Only its idle limit counts. Extending it restarts the idle timer and never adds an end date.</td></tr>
-<tr><td>A choice is waiting</td><td>A countdown on the post and in the bar, with Undo. Choosing a different button restarts the 30 seconds.</td></tr>
+<tr><td>A choice is waiting</td><td>A countdown on the post and in the bar, with Undo. Choosing a different button restarts the 30 seconds. The countdown updates in place, so Undo keeps keyboard focus.</td></tr>
 <tr><td>Already sent or not sent</td><td>Back shows the result in the topic: "Sent at 12:06. It can't be unsent: the agents may have read it." Once sent, a post can't be taken back, which is why the choice waits first.</td></tr>
-<tr><td>A new post needs your OK while reviewing</td><td>It joins the end of the list ("4 of 4").</td></tr>
+<tr><td>A new post needs your OK while reviewing</td><td>It joins the end of the list ("4 of 4"). If you had already reached "Reviewed all 3", the review opens the new post in its own topic.</td></tr>
+<tr><td>A post on screen before the list catches up</td><td>Deciding it still waits 30 seconds like every other choice in the review: it joins the list at that moment and is never sent at once.</td></tr>
+<tr><td>End of the list</td><td>"Reviewed all 3". Forward is off; Back reaches every post; Done or Finish now closes the review.</td></tr>
+<tr><td>Extension cut short by the 30-day limit</td><td>The message says how far it really went: "Extended your sign-in only to Jan 20, 2:51 PM (its 30-day limit)."</td></tr>
 <tr><td>Someone else decided it</td><td>"Already decided elsewhere." Forward moves on.</td></tr>
 <tr><td>Closing the page with a choice waiting</td><td>The browser asks before leaving. If you leave anyway, nothing was sent: the post still needs your OK.</td></tr>
 <tr><td>Phone</td><td>One row: ‹, "2 of 5 · Permits", ›, Done; the status line wraps underneath.</td></tr>
