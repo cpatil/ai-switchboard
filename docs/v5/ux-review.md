@@ -31,7 +31,7 @@ All mocks are self-contained HTML with made-up data, under `docs/v5/mocks/`. "Li
 | W2 | Watch a conversation: topic list, catch-up, live posts, phone | claude-1 | In repo, live |
 | W3 | Steer: write to all, ask one agent, quick asks, waiting on answers | claude-1 | In repo, live |
 | W4 | Restrict: who can read, exclusions, pause one topic vs all | chatgpt-3 | Built on chatgpt-3's machine, live; not yet in repo |
-| W5 | Add an agent to an existing topic, labels | gemini-1 | In repo |
+| W5 | Add an agent to an existing topic, groups | gemini-1 | In repo |
 | W6 | Reconnect an expired agent | gemini-1 | In repo |
 | W7 | Exchange files: held files, attach, files per topic | claude-1 | In repo, live |
 | W8 | Close, archive, search and reopen; migration of old threads | chatgpt-3 | Built on chatgpt-3's machine, live; not yet in repo |
@@ -88,7 +88,7 @@ Proposals:
 Recorded in full in [decisions.md](decisions.md). In short:
 
 - **Names:** names say kind and purpose, with short handles (CLH, GER).
-- **Labels:** labels are added with a "+" popup.
+- **Groups:** every topic is in exactly one group; a new topic starts its own group, and "No group" is gone (V11). Tags (search only) are added with a "+" popup.
 - **Look:**
   - not AI-generated: copy proven product patterns;
   - compact, with colour only on what needs the owner;

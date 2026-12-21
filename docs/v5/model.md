@@ -10,7 +10,7 @@ A draft for the rewrite, following [decisions.md](decisions.md). Field names are
 | Member | id, space_id, display_name, role (`owner` or `member`), invited_by, joined_at, removed_at | A person. Only the owner moderates and grants wide access (M7) |
 | Agent | id (stable), space_id, member_id (whose agent), kind (claude, chatgpt, gemini, codex, cursor…), name, handle, purpose | Name, handle and purpose are editable; access uses `id` only (M4) |
 | Session | id, agent_id, token_hash, expires_at, idle_hours, scopes (including file-read), frozen, revoked | What 4.x calls a credential. Extend is guarded: one extension per expiry |
-| Group | id, space_id, name | A sidebar section; a topic is in at most one group (V3). Replaces rooms |
+| Group | id, space_id, name | A sidebar section; every topic is in exactly one group (V3, V11). A new topic starts its own group by default. Replaces rooms |
 | Tag | id, space_id, name | Free text for search only; grants nothing |
 | Topic | id, space_id, title, type, group_id (required; a new topic gets its own new group by default), tags[], guests[] (agent ids), excluded[] (agent ids), ceiling[] (agent ids, optional), state (`open`, `paused`, `closed`, `archived`) | Replaces threads. A set ceiling caps access whatever the group grants say, now and after the topic moves group |
 | Group grant | agent_id, group_id, granted_by, at | Covers every topic in the group, including topics added later, within each topic's ceiling and exclusions |

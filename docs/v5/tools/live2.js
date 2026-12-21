@@ -4,17 +4,21 @@ var d=document,$=function(s,r){return (r||d).querySelector(s)},$$=function(s,r){
 function toast(t){var e=$(".toast");if(!e)return;e.textContent=t;e.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(function(){e.style.display="none"},2600);}
 function el(t,c,x){var e=d.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
 $$(".pop").forEach(function(p){p.hidden=true;});
-var openPop=null,hoverT=null,canHover=matchMedia("(hover:hover)").matches;
-function place(p,a){d.body.appendChild(p);p.hidden=false;var r=a.getBoundingClientRect(),w=Math.min(280,innerWidth-16);p.style.width=w+"px";
+var openPop=null,hoverT=null,hoverMute=0,canHover=matchMedia("(hover:hover)").matches;
+function place(p,a,r0){var r=r0||a.getBoundingClientRect();d.body.appendChild(p);p.hidden=false;var w=Math.min(280,innerWidth-16);p.style.width=w+"px";
   p.style.left=Math.max(8,Math.min(r.left+scrollX,scrollX+innerWidth-w-8))+"px";p.style.top=(r.bottom+scrollY+6)+"px";openPop=p;}
 function closePop(){if(openPop){openPop.hidden=true;openPop=null;}}
 $$("[data-pop]").forEach(function(a){var p=$(a.dataset.pop);if(!p)return;a.style.cursor="pointer";a.setAttribute("tabindex","0");
-  a.addEventListener("mouseenter",function(){if(canHover){clearTimeout(hoverT);closePop();place(p,a);}});
+  a.addEventListener("mouseenter",function(){if(canHover&&Date.now()>hoverMute){clearTimeout(hoverT);var r=a.getBoundingClientRect();closePop();place(p,a,r);}});
   a.addEventListener("mouseleave",function(){if(canHover)hoverT=setTimeout(function(){if(!p.matches(":hover"))closePop();},250);});
   p.addEventListener("mouseleave",function(){if(canHover)closePop();});});
+d.addEventListener("click",function(e){var g=e.target.closest("[data-goto]");if(!g)return;e.preventDefault();e.stopPropagation();closePop();hoverMute=Date.now()+900;
+  var pg=g.dataset.page;if(pg&&d.title.indexOf(pg)!==0){toast("Opens the full summary page (see "+pg+", step "+g.dataset.goto+")");return;}
+  if(window.mockGo)window.mockGo(+g.dataset.goto);},true);
 d.addEventListener("click",function(e){
+  if(e.target.closest("[data-goto]"))return;
   var a=e.target.closest("[data-pop]");
-  if(a){e.preventDefault();e.stopPropagation();var p=$(a.dataset.pop);if(openPop===p){closePop();return;}closePop();place(p,a);return;}
+  if(a){e.preventDefault();e.stopPropagation();var p=$(a.dataset.pop);if(openPop===p){closePop();return;}var r=a.getBoundingClientRect();closePop();place(p,a,r);return;}
   if(openPop&&e.target.closest("a[href='#']")&&openPop.contains(e.target)){e.preventDefault();e.stopPropagation();toast("Opens "+e.target.textContent.trim()+" (mock)");closePop();return;}
   if(openPop&&!openPop.contains(e.target))closePop();
   var x=e.target.closest("[data-extend]");
@@ -45,9 +49,19 @@ d.addEventListener("paste",function(e){var c=e.target.closest&&e.target.closest(
     var r=el("span"),rm=el("span","btn","Remove");rm.dataset.rm="1";r.appendChild(rm);bar.appendChild(r);card.appendChild(bar);c.insertBefore(card,$(".ta",c));});
   toast("Pasted. Encrypted automatically when sent; nothing leaves your computer in this mock.");});
 // "+ Add agent" dropdown adds a row from a template.
+/* Add agent: a small menu of chips instead of the phone's full-screen picker. The hidden select keeps the logic. */
+$$("select.addagent").forEach(function(s){var w=document.createElement("span");w.className="am-wrap";s.parentNode.insertBefore(w,s);w.appendChild(s);s.hidden=true;
+  var b=document.createElement("button");b.type="button";b.className="btn am-btn";b.textContent="+ Add agent";b.setAttribute("aria-expanded","false");w.insertBefore(b,s);
+  var p=document.createElement("div");p.className="am-pop";p.hidden=true;p.setAttribute("role","menu");
+  $$("optgroup",s).forEach(function(g){var h=document.createElement("div");h.className="am-h";h.textContent=g.label;p.appendChild(h);var r=document.createElement("div");r.className="am-row";
+    $$("option",g).forEach(function(o){var c=document.createElement("button");c.type="button";c.className="chip am-chip";c.setAttribute("role","menuitem");c.textContent=o.textContent;
+      c.onclick=function(){s.value=o.value||o.textContent;s.dispatchEvent(new Event("change"));close();};r.appendChild(c);});p.appendChild(r);});
+  w.appendChild(p);function close(){p.hidden=true;b.setAttribute("aria-expanded","false");}
+  b.onclick=function(e){e.stopPropagation();p.hidden=!p.hidden;b.setAttribute("aria-expanded",String(!p.hidden));};
+  document.addEventListener("click",function(e){if(!w.contains(e.target))close();});document.addEventListener("keydown",function(e){if(e.key==="Escape")close();});});
 $$("select.addagent").forEach(function(s){s.addEventListener("change",function(){var k=s.value;if(!k)return;s.value="";
   var list=$(s.dataset.list),tpl=$(s.dataset.tpl);if(!list||!tpl){toast("Adds "+k+" (mock)");return;}var row=tpl.content.firstElementChild.cloneNode(true);if(/^existing:/.test(k)){var nm=k.slice(9);row.dataset.kind="Existing";$(".kind",row).textContent="Existing";$(".nm",row).value=nm;$(".nm",row).readOnly=true;list.appendChild(row);toast(nm+" keeps its session; it just joins this topic.");return;}
-  var n=$$("[data-kind='"+k+"']",list).length,base={Claude:"claude",ChatGPT:"chatgpt",Gemini:"gemini",Codex:"codex",Cursor:"cursor"}[k]||"agent";
+  var n=$$("[data-kind='"+k+"']",list).length,base={Claude:"claude",ChatGPT:"chatgpt",Gemini:"gemini",Codex:"codex",Cursor:"cursor",Antigravity:"antigravity"}[k]||"agent";
   row.dataset.kind=k;$(".kind",row).textContent=k;$(".nm",row).value=base+"-"+["deck","glass","stain","quotes"][n%4];list.appendChild(row);
   toast("Added a "+k+" session. Add as many of the same kind as you like.");});});
 // Group scope radios update the summary line.

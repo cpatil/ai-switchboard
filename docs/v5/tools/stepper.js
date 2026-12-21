@@ -30,7 +30,7 @@ function show(scroll){steps.forEach(function(s,i){s.style.display=(!one||i===cur
   back.disabled=one&&cur===0;next.textContent=one&&cur===steps.length-1?"↺ Again":"Next ›";all.textContent=one?"All":"One";
   try{history.replaceState(null,"","#step-"+(cur+1));}catch(e){}
   if(scroll){steps[cur].scrollIntoView({block:"start"});steps[cur].classList.add("cflash");setTimeout(function(){steps[cur].classList.remove("cflash");},700);}}
-function go(i){cur=(i+steps.length)%steps.length;one=true;show(true);}
+function go(i){cur=(i+steps.length)%steps.length;one=true;show(true);}window.mockGo=function(n){go(n-1);};
 back.onclick=function(){go(cur-1);};next.onclick=function(){go(cur===steps.length-1?0:cur+1);};
 all.onclick=function(){one=!one;show(false);if(one)steps[cur].scrollIntoView({block:"start"});};
 d.addEventListener("keydown",function(e){if(e.target.closest&&e.target.closest("input,textarea,[contenteditable=true]"))return;if(e.key==="ArrowRight")next.onclick();if(e.key==="ArrowLeft"&&!back.disabled)back.onclick();});

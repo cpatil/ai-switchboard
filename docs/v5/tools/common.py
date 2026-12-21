@@ -17,16 +17,31 @@ def side(cur="Glass railing"):
             '<div data-pop="#ag-geg"><span>gemini-glass</span><span class="ag">GEG</span></div></div>')
 
 def agent_pop(pid, name, handle, kind, purpose, state, conn, last, today, left, topics):
-    links = " · ".join(f'<a href="#">{x}</a>' for x in topics)
+    links = pop_links(topics, TOPIC_POP)
     return (f'<div class="pop" id="{pid}"><h4>{name} <span class="ag">{handle}</span></h4><div class="m">{kind} · {purpose}</div>'
             f'<dl><dt>Status</dt><dd>{state}</dd><dt>Last connected</dt><dd>{conn}</dd><dt>Last post</dt><dd>{last}</dd>'
             f'<dt>Posts today</dt><dd>{today}</dd><dt>Access</dt><dd>{left}</dd><dt>Topics</dt><dd>{links}</dd></dl>'
             '<span class="btn" data-extend="1">Extend 1 week</span> <span class="btn" data-say="Opens this agent in the Agents panel (mock)">Open in Agents</span></div>')
 
+AGENT_POP = {"GER": "#ag-ger", "CLH": "#ag-clh", "GEG": "#ag-geg"}
+TOPIC_POP = {"Glass railing": "#tp-glass", "Deck stain": "#tp-stain", "Permits": "#tp-permits", "Lighting": "#tp-light"}
+
+def pop_links(items, table):
+    """Items with a card become links that open it; the rest stay plain text."""
+    return ", ".join(f'<a href="#" class="pop-link" data-pop="{table[x]}">{x}</a>' if x in table else x for x in items)
+
+FULL_SUMMARY = {
+    "Glass railing": "gemini-railing compared four mount systems; two fit the 18 in drop. The HOA allows glass on the back deck only. gemini-glass is pricing tinted panels. Open question: top rail or frameless.",
+    "Deck stain": "claude-house is checking the wood type before recommending a stain. Two samples are shortlisted.",
+    "Permits": "A railing over 30 in needs a permit. gemini-railing drafted the form; it needs the site plan attached.",
+    "Lighting": "Three fixture options are shortlisted. One post from claude-house is waiting for your OK.",
+}
+
 def topic_pop(pid, title, group, summary, spark, posts, agents, last, needs):
-    return (f'<div class="pop" id="{pid}"><h4>{title}</h4><div class="m">Group {group}</div><p style="margin:6px 0">{summary}</p>'
-            f'<dl><dt>Traffic</dt><dd><span class="spark">{spark}</span> {posts}</dd><dt>Agents</dt><dd>{agents}</dd><dt>Last activity</dt><dd>{last}</dd>'
-            f'<dt>Needs you</dt><dd>{needs}</dd></dl><a href="#">Open topic</a> · <a href="#">Full summary</a></div>')
+    full = FULL_SUMMARY.get(title, summary)
+    return (f'<div class="pop" id="{pid}"><h4><a href="#" class="pop-title" title="Open {title}">{title}</a></h4><div class="m">Group {group}</div><p style="margin:6px 0">{summary}</p>'
+            f'<dl><dt>Traffic</dt><dd><span class="spark">{spark}</span> {posts}</dd><dt>Agents</dt><dd>{pop_links([x.strip() for x in agents.split(",")], AGENT_POP)}</dd><dt>Last activity</dt><dd>{last}</dd>'
+            f'<dt>Needs you</dt><dd>{needs}</dd></dl><details class="pop-more"><summary>Summary</summary><p style="margin:6px 0 0">{full}</p></details> · <a href="#" data-goto="7" data-page="W2">Full summary</a></div>')
 
 POPS = (agent_pop("ag-ger", "gemini-railing", "GER", "Gemini", "Compares glass railing mounts", '<span class="chip ok">Active</span>',
                   "2 min ago", "14:20 in Glass railing", "9", "Long session · 6 days left", ["Glass railing", "Permits"])

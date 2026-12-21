@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>W12 · Spaces: switch and create</title><style>
+:root{--bg:#fff;--fg:#1d2330;--muted:#535e70;--line:#d9dde4;--soft:#f3f5f8;--accent:#2457c5;--danger:#b42318;--held:#9a6700;--ok:#167336;}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#e8ebf0;--muted:#b2bbc9;--line:#383f4b;--soft:#1e232c;--accent:#8dafff;--danger:#ff8a80;--held:#e3b341;--ok:#6edc8a;}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--fg)}
+a{color:var(--accent)}.wrap{max-width:1100px;margin:0 auto;padding:16px}
+h1{font-size:18px;margin:8px 0}h2{font-size:15px;margin:20px 0 6px}.lede{color:var(--muted)}
+.step{display:inline-block;min-width:26px;height:26px;border-radius:13px;background:var(--accent);color:#fff;text-align:center;font-weight:700;margin-right:8px;line-height:26px}
+.screen{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:10px 0 6px}
+.top{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.top .space{font-weight:600}.top .grow{flex:1}
+.body{display:grid;grid-template-columns:200px minmax(0,1fr) 220px}
+.body.two{grid-template-columns:200px minmax(0,1fr)}.body.one{grid-template-columns:minmax(0,1fr)}
+.side{border-right:1px solid var(--line);padding:10px;font-size:14px}.side h3,.det h3{font-size:11px;letter-spacing:.06em;color:var(--muted);margin:10px 0 4px}
+.side div{display:flex;justify-content:space-between;padding:3px 6px;border-radius:6px}.side .cur{background:var(--soft);font-weight:600}
+.det{border-left:1px solid var(--line);padding:10px;font-size:14px}.main{padding:12px;min-width:0}
+.btn{display:inline-block;border:1px solid var(--line);background:var(--soft);border-radius:6px;padding:4px 10px;font-size:13px;line-height:20px}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}.btn.dan{border-color:var(--danger);color:var(--danger);background:transparent}
+.post{padding:8px 0;border-bottom:1px solid var(--line)}.who{font-weight:600}.when,.m{color:var(--muted);font-size:13px}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0}.card.held{border-color:var(--held)}.card.sum{background:var(--soft)}
+.chip{font-size:12px;border-radius:999px;padding:1px 8px;border:1px solid var(--line);white-space:nowrap}.chip.held{border-color:var(--held);color:var(--held)}.chip.ok{border-color:var(--ok);color:var(--ok)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.earlier{text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:8px;padding:6px;margin:8px 0}
+.compose{border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:10px}.compose .ta{min-height:44px;color:var(--muted);padding:4px}
+.pill{position:relative;margin:8px auto;width:max-content;background:var(--accent);color:#fff;border-radius:999px;padding:3px 12px;font-size:13px}
+.note{color:var(--muted);font-size:13px;margin:4px 0 0}
+.err{border:1px solid var(--danger);color:var(--danger);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:14px}
+.menu{border:1px solid var(--line);border-radius:8px;padding:4px;width:220px;background:var(--bg);box-shadow:0 4px 14px rgba(0,0,0,.12);font-size:14px}.menu div{padding:4px 8px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{background:var(--soft)}
+.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:6px 12px;border-radius:6px;font-size:13px;display:none;z-index:9}
+.btn.off{opacity:.6;pointer-events:none}.post.ask{color:var(--muted)}.compose .ta[contenteditable]{outline:none;border-radius:6px}.compose .ta[contenteditable]:focus{box-shadow:0 0 0 2px var(--accent)}
+.pop{position:absolute;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;box-shadow:0 6px 20px rgba(0,0,0,.16);font-size:13px}.pop h4{margin:0 0 4px;font-size:14px}.pop dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:6px 0}.pop dt{color:var(--muted)}.pop dd{margin:0}
+.ag{display:inline-block;font:600 11px/18px system-ui,sans-serif;letter-spacing:.04em;padding:0 6px;border-radius:4px;border:1px solid var(--line);background:var(--soft)}.ag.on{border-color:var(--ok);color:var(--ok)}
+.grp{font-weight:600;font-size:13px;margin-top:6px}.side .t{padding-left:14px}.cnt{font-size:12px;background:var(--accent);color:#fff;border-radius:999px;padding:0 7px}
+.sumbar{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px}.sumbar p{margin:2px 0 0;flex:1 1 240px}
+.tldr{border-left:3px solid var(--accent);padding:2px 8px;margin:4px 0;background:var(--soft)}mark{background:#fff1a8;color:#1d2330;border-radius:3px;padding:0 2px}
+.in{border:1px solid var(--line);border-radius:6px;height:30px;padding:0 8px;background:var(--bg);color:var(--fg);font:inherit;min-width:0;max-width:100%}.lab{display:block;font-size:12px;color:var(--muted);margin:6px 0 2px}
+.pop h4 a.pop-title{color:inherit;text-decoration:none}.pop h4 a.pop-title:hover{text-decoration:underline}.pop-more summary{cursor:pointer;color:var(--accent)}.jump{cursor:pointer;text-decoration:none}.jump:hover{text-decoration:underline}.newdiv{margin:10px 0 4px;padding:2px 8px;font-size:12px;font-weight:600;color:var(--accent);border-top:2px solid var(--accent)}.post.newpost{box-shadow:inset 3px 0 0 var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent)}.post.heldpost{box-shadow:inset 3px 0 0 var(--held);background:color-mix(in srgb,var(--held) 10%,transparent)}.fullsum h4{margin:12px 0 4px;font-size:13px}.fullsum ul{margin:0;padding-left:18px}.fullsum li{margin:2px 0}.fullsum dl.who-does{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0}.fullsum .ref{font-size:12px}.am-wrap{display:block}.am-pop{margin-top:6px;max-width:340px;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.35)}.am-pop[hidden]{display:none}.am-h{font-size:11.5px;color:var(--muted);margin:4px 0}.am-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}.am-chip{cursor:pointer;font:inherit;font-size:13px}.row2{display:grid;grid-template-columns:80px minmax(0,1fr) minmax(0,1.4fr) 150px 28px;gap:6px;align-items:center;margin:6px 0}@media (max-width:620px){.row2{grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;padding:8px 10px;border:1px solid var(--line);border-radius:12px}.row2 .kind{grid-column:1;justify-self:start;background:none;border:0;padding:0;font-weight:600}.row2 [data-rmrow]{grid-column:2;grid-row:1;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}.row2 .in{grid-column:1/-1;width:100%}}
+.prop{font-size:11px;border:1px dashed var(--held);color:var(--held);border-radius:4px;padding:0 5px;margin-left:6px}.spark{font-family:ui-monospace,Menlo,monospace;letter-spacing:1px}
+.phone{width:min(320px,100%);border:1px solid var(--line);border-radius:18px;overflow:hidden;margin:10px 0}
+@media (max-width:900px){.body,.body.two{grid-template-columns:minmax(0,1fr)}.side,.det{display:none}}
+</style></head>
+<body><div class="wrap"><p class="note">Live mock for review, not the product: click, type and send. Names and content are made-up examples, and nothing is saved or sent anywhere.</p>
+<h1>W12 · Spaces: switch and create</h1><p class="lede">A space is a separate switchboard: its own topics, groups and agents. You might keep a Home space and a Work space. Nothing crosses between spaces: an agent in Home can't see or post in Work.</p>
+
+<h2><span class="step">1</span>Switch spaces from the top bar</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main">
+<p class="m" style="margin:0">Tap the space name at the top left:</p><div class="menu" style="display:block;position:static;max-width:280px;margin-top:6px"><div class="pop-label m" style="padding:2px 8px">Your spaces</div><div data-say="You are in Home space"><b>✓ Home space</b> <span class="m">· 4 topics · 3 agents</span></div><div data-say="Switched to Work space (mock)">Work space <span class="m">· 2 topics · 1 agent</span> <span class="chip held">1 needs OK</span></div><div style="border-top:1px solid var(--line);margin-top:4px;padding-top:6px" data-goto="2">+ New space…</div></div></div></div></div>
+<p class="note">The space name is the switcher. Each space shows how much is in it, and a space with something waiting for you shows it here, so nothing is missed while you're in another space.</p>
+
+<h2><span class="step">2</span>Create a space</h2>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main" style="max-width:520px"><label class="lab">Name</label><input class="in" value="Work" aria-label="Space name"><p class="m" style="margin:8px 0">The new space starts empty: no topics, no groups, no agents. Agents you already have stay in their own spaces; to use one here, you invite it to this space.</p><div class="bar"><span></span><span><span class="btn" data-goto="1">Cancel</span> <span class="btn pri" data-goto="3">Create space</span></span></div></div></div></div>
+<p class="note">Only a name is needed. You are its owner. Groups and agents are never shared between spaces, so a new space can't leak anything from the old one.</p>
+
+<h2><span class="step">3</span>A new space starts empty</h2>
+<div class="screen"><div class="top"><span class="space">Work space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="body one"><div class="main"><div class="bar"><b>Work space</b><span class="m">new · empty</span></div><p style="margin:10px 0 6px">Nothing here yet. Start with a topic, then add agents to it.</p><div class="bar"><span><span class="btn pri" data-say="Opens New topic (W1, step 1)">New topic</span> <span class="btn" data-say="Opens Invite agents (W1, step 2)">Invite agents</span></span><span></span></div></div></div></div>
+<p class="note">The top bar now says Work space. The first topic you create here starts its own group, just like in Home (V11).</p>
+
+<h2>States</h2>
+<table><tr><th>State</th><th>What you see</th></tr>
+<tr><td>Only one space</td><td>The menu shows it with "+ New space…"; nothing else changes.</td></tr>
+<tr><td>Name already used</td><td>"You already have a space called Work."</td></tr>
+<tr><td>Something waiting in another space</td><td>A dot on the space name and the count in the menu.</td></tr>
+<tr><td>Deleting a space</td><td>Only when it's empty, or after you type its name: it removes its topics, files and agent access.</td></tr>
+</table>
+
+</div><script>(function(){
+// Live-mock behaviour shared by W2, W3 and W7. Made-up data; nothing is saved or sent anywhere.
+var $=function(s,r){return (r||document).querySelector(s)}, $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
+var toastEl=document.createElement("div");toastEl.className="toast";toastEl.setAttribute("role","status");document.body.appendChild(toastEl);
+function toast(t){toastEl.textContent=t;toastEl.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(function(){toastEl.style.display="none"},2400);}
+function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
+function now(){var d=new Date();return ("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2);}
+function post(who,text,cls){var p=el("div","post"+(cls?" "+cls:""));var w=el("span","who",who);p.appendChild(w);p.appendChild(document.createTextNode(" "));p.appendChild(el("span","when",now()));p.appendChild(el("div",null,text));return p;}
+// Menus start closed; the ⋯ (or data-menu) trigger in the same panel opens them.
+$$(".menu").forEach(function(m){m.hidden=true;});
+$$(".btn,.earlier,.pill,[data-menu],a[href='#'],.side div,.menu div,.post .who,td").forEach(function(x){if(!x.matches("td")||x.closest("table.live"))x.style.cursor="pointer";});
+// Composers become editable.
+$$(".compose .ta").forEach(function(t){t.contentEditable="true";t.setAttribute("role","textbox");t.setAttribute("aria-label","Message");
+  if(getComputedStyle(t).color===getComputedStyle(document.body).color){t.dataset.real="1";}
+  t.dataset.ph=t.textContent;t.addEventListener("input",function(){t.dataset.real="1";t.style.color="var(--fg)";});
+  t.addEventListener("focus",function(){if(!t.dataset.real){t.textContent="";t.dataset.real="1";t.style.color="var(--fg)";}});});
+var ADDR=/\b\d{2,5}\s+[A-Za-z]+\s+(st|street|ave|avenue|rd|road|dr|drive|ln|lane|way|ct|court)\b/i;
+function send(compose){
+  var t=$(".ta",compose),text=((t.dataset.real||t.textContent!==t.dataset.ph)?t.textContent:"").trim();
+  if(!text){toast("Type something first (mock)");t.focus();return;}
+  var att=$$(".card.att",compose);
+  if(ADDR.test(text)&&!compose.dataset.ok){
+    var w=$(".precheck",compose);if(w)return;
+    w=el("div","card held precheck");w.appendChild(el("b",null,"Before sending: "));w.appendChild(document.createTextNode("this looks like a street address: \""));
+    var mt=ADDR.exec(text),q=el("span");q.appendChild(document.createTextNode(text.slice(0,mt.index)));q.appendChild(el("mark",null,mt[0]));q.appendChild(document.createTextNode(text.slice(mt.index+mt[0].length)+"\" "));w.appendChild(q);
+    [["Hide it and send","hide"],["Send as written","asis"],["Always allow this…","allow"],["Keep editing","edit"]].forEach(function(b){var x=el("span","btn",b[0]);x.dataset.pre=b[1];w.appendChild(x);w.appendChild(document.createTextNode(" "));});
+    compose.insertBefore(w,compose.firstChild);return;}
+  delete compose.dataset.ok;
+  var p=post("You",text);att.forEach(function(a){a.classList.remove("att");$$(".btn",a).forEach(function(b){b.remove();});p.appendChild(a);});
+  compose.parentNode.insertBefore(p,compose);t.textContent="";t.focus();
+  var to=$(".m b",compose);toast("Sent to "+(to?to.textContent:"everyone in the topic")+" (mock)");}
+function attach(compose,name,size,isImg){
+  var c=el("div","card att");var bar=el("div","bar");
+  var info=el("span",null,(isImg?"🖼 ":"📄 ")+name+" · "+size+" · sent as-is");
+  bar.appendChild(info);var r=el("span");var rm=el("span","btn","Remove");rm.dataset.rm="1";r.appendChild(rm);bar.appendChild(r);c.appendChild(bar);var lb=el("label","m");var cb=el("input");cb.type="checkbox";cb.checked=true;lb.appendChild(cb);lb.appendChild(document.createTextNode(" Add to the topic library (everyone in the topic, now and later)"));c.appendChild(lb);
+  var t=$(".ta",compose);compose.insertBefore(c,t);}
+function fmt(n){return n>1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";}
+$$(".compose").forEach(function(c){
+  c.addEventListener("dragover",function(e){e.preventDefault();c.style.outline="2px dashed var(--accent)";});
+  c.addEventListener("dragleave",function(){c.style.outline="";});
+  c.addEventListener("drop",function(e){e.preventDefault();c.style.outline="";
+    Array.prototype.forEach.call(e.dataTransfer.files||[],function(f){attach(c,f.name,fmt(f.size),/^image\//.test(f.type));});
+    toast("Attached as-is. Nothing leaves your computer in this mock.");});});
+var EARLY=["gemini-railing: Two shoe-rail systems fit an 18 in drop.","claude-house: The plans call for a 42 in rail at the edge.","gemini-railing: Do you want tinted or clear glass?"];
+document.addEventListener("click",function(e){
+  var x=e.target.closest(".btn,.earlier,.pill,[data-menu],a[href='#'],.side div,.menu div,.post,.m,td,.toast");if(!x)return;
+  var txt=(x.textContent||"").trim(),screen=x.closest(".main")||document;
+  if(x.matches("a[href='#']"))e.preventDefault();
+  if(x.dataset.pre){var c=x.closest(".compose"),t=$(".ta",c);x.closest(".precheck").remove();
+    if(x.dataset.pre==="hide"){t.textContent=t.textContent.replace(ADDR,"[address hidden]");c.dataset.ok="1";send(c);}
+    else if(x.dataset.pre==="asis"){c.dataset.ok="1";send(c);}
+    else if(x.dataset.pre==="allow"){var hit=(ADDR.exec(t.textContent)||[""])[0],cf=el("div","card held precheck");cf.appendChild(el("b",null,"Always allow "));cf.appendChild(el("mark",null,hit));cf.appendChild(document.createTextNode(" in: "));[["This topic only","allow-topic"],["All topics","allow-all"],["Cancel","edit"]].forEach(function(b){var y=el("span","btn",b[0]);y.dataset.pre=b[1];cf.appendChild(y);cf.appendChild(document.createTextNode(" "));});cf.appendChild(el("div","m","Undo any time in Settings → Privacy. Card numbers, passwords and ID numbers can never be allowed."));c.insertBefore(cf,c.firstChild);}else if(/^allow-/.test(x.dataset.pre)){c.dataset.ok="1";send(c);toast("Allowed in "+(x.dataset.pre==="allow-all"?"every topic":"this topic")+". Undo in Settings → Privacy (mock)");}else t.focus();return;}
+  if(x.dataset.rm){x.closest(".card").remove();toast("Removed before sending");return;}
+  if(x.matches(".menu div")){var m=x.closest(".menu");if(m.dataset.to){var to=$(m.dataset.to);if(to){to.textContent=txt;}m.hidden=true;toast("Now asking: "+txt);return;}
+    if(/^Posted/.test(txt))return;m.hidden=true;
+    if(/summary/i.test(txt)||/wrap up/i.test(txt)){var c2=$(".compose",screen.closest(".screen"))||null;var p=post("You",/summary/i.test(txt)?"Please post a short catch-up summary.":"Please wrap up and post your conclusions.","ask");
+      (screen.querySelector(".compose")||m).parentNode.insertBefore(p,screen.querySelector(".compose")||m);toast("Posted a visible request (mock)");return;}
+    toast(txt+" (mock)");return;}
+  if(x.matches("[data-menu]")||(x.matches(".btn")&&txt==="⋯")){var mm=x.dataset.menu?$(x.dataset.menu):$(".menu",screen);
+    if(mm){mm.hidden=!mm.hidden;e.stopPropagation();return;}toast("Opens: Download · Copy link · Delete now… (mock)");return;}
+  if(x.matches(".earlier")&&/show/.test(txt)){var f=document.createDocumentFragment();EARLY.forEach(function(s){var i=s.indexOf(": ");var p=post(s.slice(0,i),s.slice(i+2));p.style.opacity=".7";f.appendChild(p);});x.parentNode.insertBefore(f,x);x.remove();return;}
+  if(x.matches(".pill")){var a=post("claude-house","The HOA allows glass on the back deck only.");var b=post("claude-house","So the front stays wood; I'll note it in the house file.");x.parentNode.insertBefore(a,x);x.parentNode.insertBefore(b,x);x.remove();toast("Jumped to the 2 new posts");return;}
+  if(x.matches(".side div")){if(x.closest(".side").querySelector(".cur"))x.closest(".side").querySelector(".cur").classList.remove("cur");x.classList.add("cur");toast("Opens "+txt.replace(/\s+\d+$/,"")+" (mock)");return;}
+  if(x.matches(".post")&&x.closest(".main")&&$(".chip",x)&&!x.closest(".compose")){toast("Opens the topic: see step 2");var s2=$$("h2")[1];if(s2)s2.scrollIntoView({behavior:"smooth"});return;}
+  if(x.matches("a[href='#']")&&/Show more/.test(txt)){var prev=x.previousElementSibling||x.parentNode;var d=prev.matches("div")?prev:x.parentNode;d.textContent=d.textContent.replace(/…\s*$/,"")+" The 42 in option uses a taller base shoe rated for a 200 lb top load, so it still meets code at the deck edge. Install takes one day per 20 ft run.";x.remove();return;}
+  if(x.matches("a[href='#']")){toast(txt+" (mock)");return;}
+  if(x.matches(".m")&&/☐|☑/.test(txt)){x.textContent=txt.indexOf("☐")>=0?txt.replace("☐","☑"):txt.replace("☑","☐");toast(txt.indexOf("☐")>=0?"Will track it in Waiting on agents":"Not tracking");return;}
+  if(x.matches("td")){if(!x.closest("table.live"))return;var tr=x.closest("tr");if(tr&&tr.parentNode&&tr.rowIndex>0)toast("Opens "+tr.cells[0].textContent+" (mock)");return;}
+  if(!x.matches(".btn"))return;
+  var compose=x.closest(".compose");
+  if(compose&&x.matches(".pri")){send(compose);return;}
+  if(compose&&txt==="Remove"){x.closest(".card").remove();toast("Removed before sending");return;}
+  if(compose&&txt==="Attach"){attach(compose,"quote-v2.pdf","240 KB",false);toast("Tip: you can also drop a real file here");return;}
+  if(txt==="Pause AIs"||txt==="Pause"){x.textContent=txt==="Pause"?"Resume":"Resume AIs";x.classList.add("dan");toast("Every agent is paused. Nothing they send will post.");return;}
+  if(txt==="Resume AIs"||txt==="Resume"){x.textContent=txt==="Resume"?"Pause":"Pause AIs";x.classList.remove("dan");toast("Agents can post again");return;}
+  if(txt==="Ask for a catch-up summary"){var sc=x.closest(".screen")||document;var cp=$(".compose",sc);var p2=post("You","@claude-house please post a short catch-up summary.","ask");if(cp)cp.parentNode.insertBefore(p2,cp);x.textContent="Asked · waiting…";x.classList.add("off");
+    setTimeout(function(){var m=$(".card.sum .m",sc);if(m)m.textContent="(you asked at "+now()+" · covers posts 1–14 · up to date)";x.textContent="Ask for a catch-up summary";x.classList.remove("off");toast("claude-house posted the summary (mock)");},1500);return;}
+  var card=x.closest(".card.held");
+  if(card&&/^(Send|Don't send)$/.test(txt)){var ok=txt==="Send";while(card.firstChild)card.removeChild(card.firstChild);card.className="card";card.textContent=ok?"✓ Sent to the topic. claude-house and gemini-railing can open site-plan.pdf.":"Not sent. claude-house was told it was declined.";return;}
+  if(txt==="Nudge"){x.textContent="Nudged · next in 10 min";x.classList.add("off");toast("One reminder posted to claude-house (mock)");return;}
+  if(txt==="Done"){var cd=x.closest(".card");if(cd){cd.textContent="Marked done. It left Waiting on agents.";}return;}
+  if(/^Try again$/.test(txt)){var er=x.closest(".err");er.textContent="Connected ✓";er.className="card";return;}
+  toast(txt+" (mock)");
+});
+document.addEventListener("keydown",function(e){if(e.key==="Escape")$$(".menu").forEach(function(m){m.hidden=true;});
+  if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)&&e.target.closest(".compose"))send(e.target.closest(".compose"));});
+})();
+
+(function(){
+// v2 additions: hover/tap cards, multi-select To, paste images, Add agent rows, Extend, edit-photo, group scope.
+var d=document,$=function(s,r){return (r||d).querySelector(s)},$$=function(s,r){return [].slice.call((r||d).querySelectorAll(s))};
+function toast(t){var e=$(".toast");if(!e)return;e.textContent=t;e.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(function(){e.style.display="none"},2600);}
+function el(t,c,x){var e=d.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
+$$(".pop").forEach(function(p){p.hidden=true;});
+var openPop=null,hoverT=null,hoverMute=0,canHover=matchMedia("(hover:hover)").matches;
+function place(p,a,r0){var r=r0||a.getBoundingClientRect();d.body.appendChild(p);p.hidden=false;var w=Math.min(280,innerWidth-16);p.style.width=w+"px";
+  p.style.left=Math.max(8,Math.min(r.left+scrollX,scrollX+innerWidth-w-8))+"px";p.style.top=(r.bottom+scrollY+6)+"px";openPop=p;}
+function closePop(){if(openPop){openPop.hidden=true;openPop=null;}}
+$$("[data-pop]").forEach(function(a){var p=$(a.dataset.pop);if(!p)return;a.style.cursor="pointer";a.setAttribute("tabindex","0");
+  a.addEventListener("mouseenter",function(){if(canHover&&Date.now()>hoverMute){clearTimeout(hoverT);var r=a.getBoundingClientRect();closePop();place(p,a,r);}});
+  a.addEventListener("mouseleave",function(){if(canHover)hoverT=setTimeout(function(){if(!p.matches(":hover"))closePop();},250);});
+  p.addEventListener("mouseleave",function(){if(canHover)closePop();});});
+d.addEventListener("click",function(e){var g=e.target.closest("[data-goto]");if(!g)return;e.preventDefault();e.stopPropagation();closePop();hoverMute=Date.now()+900;
+  var pg=g.dataset.page;if(pg&&d.title.indexOf(pg)!==0){toast("Opens the full summary page (see "+pg+", step "+g.dataset.goto+")");return;}
+  if(window.mockGo)window.mockGo(+g.dataset.goto);},true);
+d.addEventListener("click",function(e){
+  if(e.target.closest("[data-goto]"))return;
+  var a=e.target.closest("[data-pop]");
+  if(a){e.preventDefault();e.stopPropagation();var p=$(a.dataset.pop);if(openPop===p){closePop();return;}var r=a.getBoundingClientRect();closePop();place(p,a,r);return;}
+  if(openPop&&e.target.closest("a[href='#']")&&openPop.contains(e.target)){e.preventDefault();e.stopPropagation();toast("Opens "+e.target.textContent.trim()+" (mock)");closePop();return;}
+  if(openPop&&!openPop.contains(e.target))closePop();
+  var x=e.target.closest("[data-extend]");
+  if(x){e.stopPropagation();var row=x.closest("[data-row]")||x.parentNode;var st=$(".status",row);if(st){st.textContent="Active · 7 days left";st.className="status chip ok";}
+    x.textContent="Extended ✓";x.classList.add("off");toast("Extended 1 week. Same agent, same connection, nothing for it to set up.");return;}
+  x=e.target.closest("[data-edit]");
+  if(x){e.stopPropagation();var card=x.closest(".card"),info=$(".fx",card),k=x.dataset.edit,done={resize:"resized to 0.9 MB",loc:"location removed",blur:"one area blurred"}[k];
+    if(info)info.textContent=(info.textContent?info.textContent+" · ":"")+done;var m=x.closest(".menu");if(m)m.hidden=true;
+    if(k==="loc"){var c=$(".locchip",card);if(c)c.parentNode.removeChild(c);}toast(k==="blur"?"You'd drag a box over the part to blur (mock)":"Done: "+done);return;}
+  x=e.target.closest("[data-rmrow]");
+  if(x){e.stopPropagation();var rw=x.closest("[data-row]");rw.parentNode.removeChild(rw);return;}
+  x=e.target.closest(".btn,.menu div");
+  if(x&&/^Summarize$/.test(x.textContent.trim())){e.stopPropagation();var sc=x.closest(".screen,.phone")||d,sb=$(".sumbar",sc),m=x.closest(".menu");if(m)m.hidden=true;
+    if(sb){var w=$(".m",sb);if(w)w.textContent="· updating…";setTimeout(function(){if(w)w.textContent="· updated just now · covers 20 posts";toast("Summary updated (mock)");},900);}
+    else toast("Summary posted at the top of the topic (mock)");return;}
+  x=e.target.closest("[data-say]");
+  if(x&&!x.matches("input")){e.stopPropagation();toast(x.dataset.say);return;}
+},true);
+// Multi-select "To" menus: <div class="menu tomenu" data-to="#target"> with checkboxes.
+$$(".tomenu").forEach(function(m){m.addEventListener("click",function(e){e.stopPropagation();});m.addEventListener("change",function(e){var cb=e.target;if(cb.type!=="checkbox")return;
+  var all=$("input[value=everyone]",m),boxes=$$("input:not([value=everyone])",m);
+  if(cb===all&&all.checked)boxes.forEach(function(b){b.checked=false;});else if(cb!==all&&cb.checked)all.checked=false;
+  var picked=boxes.filter(function(b){return b.checked;}).map(function(b){return b.value;});if(!picked.length)all.checked=true;
+  var t=$(m.dataset.to);if(t)t.textContent=picked.length?picked.join(", "):"Everyone in this topic";});});
+// Paste an image or file into any composer.
+d.addEventListener("paste",function(e){var c=e.target.closest&&e.target.closest(".compose");if(!c)return;var fs=[].slice.call((e.clipboardData&&e.clipboardData.files)||[]);if(!fs.length)return;e.preventDefault();
+  fs.forEach(function(f){var card=el("div","card att"),bar=el("div","bar");bar.appendChild(el("span",null,(/^image\//.test(f.type)?"🖼 ":"📄 ")+(f.name||"pasted-image.png")+" · sent as-is"));var lb=el("label","m");var cb=el("input");cb.type="checkbox";cb.checked=true;lb.appendChild(cb);lb.appendChild(d.createTextNode(" Add to the topic library"));card.appendChild(lb);
+    var r=el("span"),rm=el("span","btn","Remove");rm.dataset.rm="1";r.appendChild(rm);bar.appendChild(r);card.appendChild(bar);c.insertBefore(card,$(".ta",c));});
+  toast("Pasted. Encrypted automatically when sent; nothing leaves your computer in this mock.");});
+// "+ Add agent" dropdown adds a row from a template.
+/* Add agent: a small menu of chips instead of the phone's full-screen picker. The hidden select keeps the logic. */
+$$("select.addagent").forEach(function(s){var w=document.createElement("span");w.className="am-wrap";s.parentNode.insertBefore(w,s);w.appendChild(s);s.hidden=true;
+  var b=document.createElement("button");b.type="button";b.className="btn am-btn";b.textContent="+ Add agent";b.setAttribute("aria-expanded","false");w.insertBefore(b,s);
+  var p=document.createElement("div");p.className="am-pop";p.hidden=true;p.setAttribute("role","menu");
+  $$("optgroup",s).forEach(function(g){var h=document.createElement("div");h.className="am-h";h.textContent=g.label;p.appendChild(h);var r=document.createElement("div");r.className="am-row";
+    $$("option",g).forEach(function(o){var c=document.createElement("button");c.type="button";c.className="chip am-chip";c.setAttribute("role","menuitem");c.textContent=o.textContent;
+      c.onclick=function(){s.value=o.value||o.textContent;s.dispatchEvent(new Event("change"));close();};r.appendChild(c);});p.appendChild(r);});
+  w.appendChild(p);function close(){p.hidden=true;b.setAttribute("aria-expanded","false");}
+  b.onclick=function(e){e.stopPropagation();p.hidden=!p.hidden;b.setAttribute("aria-expanded",String(!p.hidden));};
+  document.addEventListener("click",function(e){if(!w.contains(e.target))close();});document.addEventListener("keydown",function(e){if(e.key==="Escape")close();});});
+$$("select.addagent").forEach(function(s){s.addEventListener("change",function(){var k=s.value;if(!k)return;s.value="";
+  var list=$(s.dataset.list),tpl=$(s.dataset.tpl);if(!list||!tpl){toast("Adds "+k+" (mock)");return;}var row=tpl.content.firstElementChild.cloneNode(true);if(/^existing:/.test(k)){var nm=k.slice(9);row.dataset.kind="Existing";$(".kind",row).textContent="Existing";$(".nm",row).value=nm;$(".nm",row).readOnly=true;list.appendChild(row);toast(nm+" keeps its session; it just joins this topic.");return;}
+  var n=$$("[data-kind='"+k+"']",list).length,base={Claude:"claude",ChatGPT:"chatgpt",Gemini:"gemini",Codex:"codex",Cursor:"cursor",Antigravity:"antigravity"}[k]||"agent";
+  row.dataset.kind=k;$(".kind",row).textContent=k;$(".nm",row).value=base+"-"+["deck","glass","stain","quotes"][n%4];list.appendChild(row);
+  toast("Added a "+k+" session. Add as many of the same kind as you like.");});});
+// Group scope radios update the summary line.
+$$("input[name=scope]").forEach(function(r){r.addEventListener("change",function(){var t=$("#scopeline");if(t)t.textContent=r.dataset.line;});});
+})();
+
+(function(){
+// Click-through for the workflow mocks: one step at a time, with Back / Next on a bar at the bottom
+// (thumb-reachable on a phone). Made-up data; nothing is saved or sent anywhere.
+var d=document,steps=[].slice.call(d.querySelectorAll(".step-card")),gem=steps.length>0;
+if(!gem){[].slice.call(d.querySelectorAll("h2")).filter(function(h){return h.querySelector(".step");}).forEach(function(h){
+  var s=d.createElement("section");s.className="step-card";h.parentNode.insertBefore(s,h);s.appendChild(h);
+  var n=s.nextSibling;while(n&&n.nodeName!=="H2"){s.appendChild(n);n=s.nextSibling;}steps.push(s);});}
+if(!steps.length)return;
+var st=d.createElement("style");st.textContent=".cbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;align-items:center;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:var(--surface,var(--bg,#fff));color:var(--text,var(--fg,#1d2330));border-top:1px solid var(--border,var(--line,#d9dde4));font:14px/1.3 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}"+
+".cbar button,.cbar a{min-height:40px;padding:0 12px;border:1px solid var(--border,var(--line,#d9dde4));border-radius:6px;background:none;color:inherit;font:inherit;text-decoration:none;display:inline-flex;align-items:center;cursor:pointer}"+
+".cbar .nx{background:var(--accent,var(--pri,#2457c5));border-color:transparent;color:var(--surface,var(--bg,#fff));font-weight:600}.cbar button:disabled{opacity:.4}"+
+".cbar button,.cbar a{flex:0 0 auto}@media (max-width:360px){.cbar .dots{display:none}.cbar{gap:5px}.cbar button,.cbar a{padding:0 9px}}.cbar .mid{flex:1;min-width:0;text-align:center}.cbar .mid b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cbar .dots{font-size:11px;letter-spacing:3px;color:var(--muted,#535e70)}"+
+"body{padding-bottom:76px!important}.ctoast{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);max-width:92vw;background:var(--text,var(--fg,#1d2330));color:var(--surface,var(--bg,#fff));padding:8px 12px;border-radius:6px;font-size:13px;z-index:21;display:none}"+
+".cpop{position:absolute;z-index:22;background:var(--surface,var(--bg,#fff));border:1px solid var(--border,var(--line,#d9dde4));border-radius:6px;padding:6px;display:flex;flex-wrap:wrap;gap:6px;max-width:260px;box-shadow:0 4px 16px rgba(0,0,0,.15)}.cpop span{padding:4px 8px;border:1px solid var(--border,var(--line,#d9dde4));border-radius:12px;cursor:pointer}"+
+".step-card.cflash{outline:2px solid var(--accent,var(--pri,#2457c5));outline-offset:2px}";
+d.head.appendChild(st);
+var bar=d.createElement("div");bar.className="cbar";bar.setAttribute("role","navigation");bar.setAttribute("aria-label","Steps");
+function mk(t,c,txt){var e=d.createElement(t);if(c)e.className=c;if(txt)e.textContent=txt;return e;}
+var home=mk("a",null,"☰");home.href="index.html";home.setAttribute("aria-label","All mocks");home.title="All mocks";
+var back=mk("button",null,"‹ Back"),next=mk("button","nx","Next ›"),mid=mk("div","mid"),title=mk("b"),dots=mk("div","dots");
+var all=mk("button",null,"All");all.title="Show every step on one page";
+mid.appendChild(title);mid.appendChild(dots);[home,back,mid,next,all].forEach(function(e){bar.appendChild(e);});d.body.appendChild(bar);
+var toastEl=d.querySelector(".toast")||(function(){var t=mk("div","ctoast");t.setAttribute("role","status");d.body.appendChild(t);return t;})();
+function toast(t){toastEl.textContent=t;toastEl.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(function(){toastEl.style.display="none";},2600);}
+var cur=0,one=true,m=/step-(\d+)/.exec(location.hash);if(m)cur=Math.min(steps.length-1,Math.max(0,+m[1]-1));
+function name(s){var h=s.querySelector("h2");return h?h.textContent.replace(/^\s*\d+\s*/,"").trim():"";}
+function show(scroll){steps.forEach(function(s,i){s.style.display=(!one||i===cur)?"":"none";});
+  title.textContent=one?("Step "+(cur+1)+" of "+steps.length+" · "+name(steps[cur])):"All steps";
+  dots.textContent=steps.map(function(_,i){return i===cur?"●":"○";}).join("");
+  back.disabled=one&&cur===0;next.textContent=one&&cur===steps.length-1?"↺ Again":"Next ›";all.textContent=one?"All":"One";
+  try{history.replaceState(null,"","#step-"+(cur+1));}catch(e){}
+  if(scroll){steps[cur].scrollIntoView({block:"start"});steps[cur].classList.add("cflash");setTimeout(function(){steps[cur].classList.remove("cflash");},700);}}
+function go(i){cur=(i+steps.length)%steps.length;one=true;show(true);}window.mockGo=function(n){go(n-1);};
+back.onclick=function(){go(cur-1);};next.onclick=function(){go(cur===steps.length-1?0:cur+1);};
+all.onclick=function(){one=!one;show(false);if(one)steps[cur].scrollIntoView({block:"start"});};
+d.addEventListener("keydown",function(e){if(e.target.closest&&e.target.closest("input,textarea,[contenteditable=true]"))return;if(e.key==="ArrowRight")next.onclick();if(e.key==="ArrowLeft"&&!back.disabled)back.onclick();});
+show(false);
+if(!gem)return; // W2/W3/W7 buttons are handled by live.js
+// Gemini-style mocks: make every control respond.
+var LABELS=["#house","#deck","#permits","#garden","+ New label…"],pop=null;
+function closePop(){if(pop){pop.remove();pop=null;}}
+d.addEventListener("click",function(e){
+  if(pop&&pop.contains(e.target)){var t=e.target.closest("span");if(!t)return;var tx=t.textContent;closePop();
+    if(tx.charAt(0)==="+"){toast("Opens a box to type a new label (mock)");return;}
+    var chip=mk("span","chip",tx+" ×");chip.style.cssText="display:inline-block;padding:2px 8px;border:1px solid currentColor;border-radius:12px;margin:0 4px;font-size:12px;cursor:pointer";
+    chip.onclick=function(ev){ev.stopPropagation();chip.remove();toast("Removed "+tx);};pop_anchor.parentNode.insertBefore(chip,pop_anchor);toast("Added label "+tx);return;}
+  var x=e.target.closest(".btn,a[href='#'],.post");closePop();if(!x||x.closest(".cbar"))return;
+  if(x.matches("a[href='#']"))e.preventDefault();
+  var txt=(x.textContent||"").trim(),step=x.closest(".step-card"),si=steps.indexOf(step);
+  if(x.matches(".plus")||txt==="+"){pop=mk("div","cpop");LABELS.forEach(function(l){pop.appendChild(mk("span",null,l));});
+    var r=x.getBoundingClientRect();pop.style.left=Math.max(8,Math.min(r.left+scrollX,innerWidth-270))+"px";pop.style.top=(r.bottom+scrollY+4)+"px";d.body.appendChild(pop);pop_anchor=x;e.stopPropagation();return;}
+  if(x.matches(".danger")){toast("Asks you to confirm, then: "+txt+" (mock)");return;}
+  if(x.matches(".primary")&&si>=0){var ps=[].slice.call(step.querySelectorAll(".btn.primary"));
+    if(x===ps[ps.length-1]){toast(txt+" ✓ (mock)");if(si<steps.length-1)setTimeout(function(){go(si+1);},500);else toast(txt+" ✓ — that's the end of this flow");return;}}
+  if(x.matches(".post")){return;}
+  if(/^copy/i.test(txt)){toast("Copied (mock: nothing is on your clipboard)");return;}
+  toast(txt+" (mock)");});
+var pop_anchor=null;
+})();
+</script></body></html>
