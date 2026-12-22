@@ -48,7 +48,7 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{bord
 .ban.exp{background:color-mix(in srgb,#d33 12%,transparent)}.ban.hld{background:color-mix(in srgb,var(--held) 14%,transparent)}
 .banlink{font-weight:700;color:inherit;padding:10px 2px}
 .banhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px}
-.banlist{list-style:none;margin:0 0 4px;padding:0}
+.banlist{list-style:none;margin:0 0 4px;padding:0;max-height:9.5rem;overflow-y:auto;overscroll-behavior:contain}
 .banlist li{display:grid;grid-template-columns:minmax(9rem,1.2fr) minmax(6rem,1fr) minmax(10rem,1.6fr);gap:2px 12px;padding:5px 0;border-top:1px solid var(--line)}
 @media (max-width:600px){.banlist li{grid-template-columns:1fr auto}.banlist li .m{grid-column:1 / -1}}
 .rvbar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 12px;border-bottom:1px solid var(--line)}
@@ -59,7 +59,7 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{bord
 @media (max-width:600px){.rvbar .w{display:none}.rvstate{order:9;flex-basis:100%;font-size:12.5px}.rvpos{flex:1}}
 </style>
 <h2><span class="step">1</span>Something ends within 3 hours: one link extends it all</h2>
-<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="ban exp" id="w13exp" style="display:block"><div class="banhead"><b>Ending within 3 hours</b><a href="#" class="banlink" id="w13extend">Extend all</a></div><ul class="banlist"><li><b>Your sign-in</b><span>ends 4:10 PM</span><span class="m">+1 week, to Dec 29, 4:10 PM</span></li><li><b>gemini-railing</b><span>ends 5:00 PM</span><span class="m">+1 week, to Dec 29, 5:00 PM</span></li><li><b>claude-house</b><span>ends 6:30 PM</span><span class="m">idle timer restarts, to Dec 22, 2:30 PM</span></li></ul></div><div class="body one"><div class="main"><p class="m" style="margin:0">The banner stays at the top of every screen until nothing ends within 3 hours. Tap <b>Extend all</b>: there is no confirmation step.</p></div></div></div>
+<div class="screen"><div class="top"><span class="space">Home space</span><span class="grow"></span><span class="btn">Search</span><span class="btn">Pause AIs</span><span class="btn">You ▾</span></div><div class="ban exp" id="w13exp" style="display:block"><div class="banhead"><b>Ending within 3 hours (3)</b><a href="#" class="banlink" id="w13extend">Extend all</a></div><ul class="banlist"><li><b>Your sign-in</b><span>ends 4:10 PM</span><span class="m">+1 week, to Dec 28, 4:10 PM</span></li><li><b>gemini-railing</b><span>ends 5:00 PM</span><span class="m">+1 week, to Dec 28, 5:00 PM</span></li><li><b>claude-house</b><span>ends 6:30 PM</span><span class="m">idle timer restarts, to Dec 22, 2:30 PM</span></li></ul></div><div class="body one"><div class="main"><p class="m" style="margin:0">The banner stays at the top of every screen until nothing ends within 3 hours. Tap <b>Extend all</b>: there is no confirmation step.</p></div></div></div>
 <p class="note">It covers your own sign-in and every agent whose access, or idle limit, ends within 3 hours. Each with an end date gets one more week; an agent with no end date gets its idle timer restarted instead. The message after the click says the real new time for each. Your sign-in can be extended up to 30 days after you signed in; after that the banner says when to sign in again instead of offering the link.</p>
 
 <h2><span class="step">2</span>Posts that need your OK, and the review view</h2>
@@ -68,6 +68,7 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}th,td{bord
 
 <h2>States</h2>
 <table><tr><th>State</th><th>What you see</th></tr>
+<tr><td>Many things end at once</td><td>The heading gives the count, "Ending within 3 hours (10)". The list stays short (about 5 rows on a computer, 2 to 3 on a phone) and scrolls, so the board stays visible below it.</td></tr>
 <tr><td>Several things end soon</td><td>One row each, your sign-in first: what it is, when it ends, and what Extend all does to it. An agent with two sessions gets two rows, "(session 1)" and "(session 2)".</td></tr>
 <tr><td>Sign-in at its 30-day limit</td><td>Its row says "30-day limit reached: sign in again after 4:10 PM"; near the limit it says "to Jan 20, 2:51 PM (30-day limit)". The link still extends the agents.</td></tr>
 <tr><td>The link's words</td><td>"Extend all by 1 week" only when everything listed certainly gains a full week. "Extend all by up to 1 week" when a limit may cut one short: a sign-in near its 30-day limit (day 28 gains 2 days), or an agent whose idle limit ends sooner. "Extend all" when an agent with no end date is listed (here, claude-house), because that one only gets its idle timer restarted. The message after the click gives the real new times.</td></tr>
