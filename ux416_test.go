@@ -236,7 +236,16 @@ const out={
   limit: UX416R.report([{kind:"browser",ok:false,code:"AT_LIMIT"}], agents, now, fmt),
   failed: UX416R.report([{kind:"browser",ok:false,code:""},{kind:"agent",id:"dated",name:"gemini-1",ok:false}], agents, now, fmt),
   noreload: UX416R.report([{kind:"agent",id:"dated",name:"gemini-1",ok:true},{kind:"browser",ok:true,before:now+H,after:now+H+168*H}], null, now, fmt),
-  labelDated: UX416R.label([{kind:"browser",canExtend:true},{kind:"agent",canExtend:true,dated:true}]),
+  labelDated: UX416R.label([{kind:"browser",canExtend:true,week:true},{kind:"agent",canExtend:true,dated:true,week:true}]),
+  labelUpTo: UX416R.label([{kind:"browser",canExtend:true,week:false},{kind:"agent",canExtend:true,dated:true,week:true}]),
+  // Day 28 of 30: only 48 h left before the limit.
+  weekCapped: String(UX416R.fullWeek({kind:"browser",exp:now+H,limit:now+49*H}, now)),
+  weekRoom: String(UX416R.fullWeek({kind:"browser",exp:now+H,limit:now+400*H}, now)),
+  // Dated agent, 1 h left, 2 h idle limit: it ends 2 h from now, not a week.
+  weekIdle: String(UX416R.fullWeek({kind:"agent",expires_at:iso(now+H),idle_hours:2}, now)),
+  weekLongIdle: String(UX416R.fullWeek({kind:"agent",expires_at:iso(now+H),idle_hours:24*30}, now)),
+  weekNoIdle: String(UX416R.fullWeek({kind:"agent",expires_at:iso(now+H),idle_hours:0}, now)),
+  weekUndated: String(UX416R.fullWeek({kind:"agent",expires_at:"",idle_hours:2}, now)),
   labelIdle: UX416R.label([{kind:"agent",canExtend:true,dated:false}]),
   labelMixed: UX416R.label([{kind:"browser",canExtend:true},{kind:"agent",canExtend:true,dated:false}])};
 console.log(JSON.stringify(out));`
@@ -258,10 +267,17 @@ console.log(JSON.stringify(out));`
 		// Any other failure never claims the 30-day limit.
 		"failed": "Could not extend your sign-in, gemini-1.",
 		// The agent list failed to reload: confirm without a stale time, and say times will follow.
-		"noreload":   "Extended gemini-1; your sign-in to 2027-01-08T01:00. The new times could not be loaded; they will show after the next refresh.",
-		"labelDated": "Extend all by 1 week",
-		"labelIdle":  "Extend all",
-		"labelMixed": "Extend all",
+		"noreload":     "Extended gemini-1; your sign-in to 2027-01-08T01:00. The new times could not be loaded; they will show after the next refresh.",
+		"labelDated":   "Extend all by 1 week",
+		"labelUpTo":    "Extend all by up to 1 week",
+		"weekCapped":   "false",
+		"weekRoom":     "true",
+		"weekIdle":     "false",
+		"weekLongIdle": "true",
+		"weekNoIdle":   "true",
+		"weekUndated":  "false",
+		"labelIdle":    "Extend all",
+		"labelMixed":   "Extend all",
 	}
 	for k, w := range want {
 		if got[k] != w {

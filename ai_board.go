@@ -21997,12 +21997,23 @@ const UX416R=(function(){
     return ((done.length ? "Extended "+done.join("; ")+"." : "")+(failed.length ? " Could not extend "+failed.join(", ")+"." : "")+
       (stale ? " The new times could not be loaded; they will show after the next refresh." : "")).trim();
   }
-  // "by 1 week" only when every item extended really gets a week (an undated agent only restarts its idle timer).
+  // Whether one click certainly moves this item's end a full week later (#801). A sign-in can
+  // stop at its 30-day limit; a dated agent ends at its idle limit if that comes first.
+  function fullWeek(x, now) {
+    if (x.kind==="browser") return x.limit-Math.max(x.exp, now)>=WEEK;
+    const exp=Date.parse(x.expires_at||"");
+    if (!Number.isFinite(exp)) return false;
+    const idle=Number(x.idle_hours)||0;
+    return idle<=0 || now+idle*3600000>=Math.max(exp, now)+WEEK;
+  }
+  // "by 1 week" only when every item gains a full week; "by up to 1 week" when a limit may cut one
+  // short; plain "Extend all" when an agent with no end date only restarts its idle timer.
   function label(items) {
     const ext=(items||[]).filter(function(x){return x.canExtend;});
-    return ext.length && ext.every(function(x){return x.kind==="browser" || x.dated;}) ? "Extend all by 1 week" : "Extend all";
+    if (!ext.length || ext.some(function(x){return x.kind!=="browser" && !x.dated;})) return "Extend all";
+    return ext.every(function(x){return x.week;}) ? "Extend all by 1 week" : "Extend all by up to 1 week";
   }
-  return {report:report, deadline:deadline, label:label};
+  return {report:report, deadline:deadline, label:label, fullWeek:fullWeek};
 })();
 /*UX416R-END*/
 
@@ -22065,11 +22076,13 @@ function loadHeldQueue(force) {
 // What ends within 3 hours: the browser sign-in and each live AI session (expiry or idle deadline).
 function expiringSoon(now) {
   const out=[];
-  if (ux.sessExp>now && ux.sessExp-now<UX416.WARN_MS) out.push({kind:"browser", at:ux.sessExp, canExtend:ux.sessLimit>ux.sessExp});
+  if (ux.sessExp>now && ux.sessExp-now<UX416.WARN_MS) out.push({kind:"browser", at:ux.sessExp, canExtend:ux.sessLimit>ux.sessExp,
+    week:UX416R.fullWeek({kind:"browser", exp:ux.sessExp, limit:ux.sessLimit}, now)});
   ux.agents.forEach(function(a){
     if (a.revoked || a.expired) return;
     const at=Math.min.apply(null, [a.expires_at, a.idle_end].map(function(x){return Date.parse(x||"");}).filter(Number.isFinite));
-    if (at>now && at-now<UX416.WARN_MS) out.push({kind:"agent", id:a.id, name:a.agent, at:at, canExtend:true, dated:!!String(a.expires_at||"").trim()});
+    if (at>now && at-now<UX416.WARN_MS) out.push({kind:"agent", id:a.id, name:a.agent, at:at, canExtend:true, dated:!!String(a.expires_at||"").trim(),
+      week:UX416R.fullWeek({kind:"agent", expires_at:a.expires_at, idle_hours:a.idle_hours}, now)});
   });
   // Soonest first, but the owner's own sign-in always leads the sentence.
   return out.sort(function(x,y){return (x.kind==="browser" ? -1 : 0)-(y.kind==="browser" ? -1 : 0) || x.at-y.at;});
