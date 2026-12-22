@@ -234,7 +234,11 @@ const out={
   week: UX416R.report([{kind:"browser",ok:true,before:now+H,after:now+H+168*H}], agents, now, fmt),
   capped: UX416R.report([{kind:"browser",ok:true,before:now+H,after:now+49*H}], agents, now, fmt),
   limit: UX416R.report([{kind:"browser",ok:false,code:"AT_LIMIT"}], agents, now, fmt),
-  failed: UX416R.report([{kind:"browser",ok:false,code:""},{kind:"agent",id:"dated",name:"gemini-1",ok:false}], agents, now, fmt)};
+  failed: UX416R.report([{kind:"browser",ok:false,code:""},{kind:"agent",id:"dated",name:"gemini-1",ok:false}], agents, now, fmt),
+  noreload: UX416R.report([{kind:"agent",id:"dated",name:"gemini-1",ok:true},{kind:"browser",ok:true,before:now+H,after:now+H+168*H}], null, now, fmt),
+  labelDated: UX416R.label([{kind:"browser",canExtend:true},{kind:"agent",canExtend:true,dated:true}]),
+  labelIdle: UX416R.label([{kind:"agent",canExtend:true,dated:false}]),
+  labelMixed: UX416R.label([{kind:"browser",canExtend:true},{kind:"agent",canExtend:true,dated:false}])};
 console.log(JSON.stringify(out));`
 	raw, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
@@ -253,6 +257,11 @@ console.log(JSON.stringify(out));`
 		"limit":  "Could not extend your sign-in (it is at its 30-day limit).",
 		// Any other failure never claims the 30-day limit.
 		"failed": "Could not extend your sign-in, gemini-1.",
+		// The agent list failed to reload: confirm without a stale time, and say times will follow.
+		"noreload":   "Extended gemini-1; your sign-in to 2027-01-08T01:00. The new times could not be loaded; they will show after the next refresh.",
+		"labelDated": "Extend all by 1 week",
+		"labelIdle":  "Extend all",
+		"labelMixed": "Extend all",
 	}
 	for k, w := range want {
 		if got[k] != w {

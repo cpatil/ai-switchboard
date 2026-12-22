@@ -21976,6 +21976,7 @@ const UX416R=(function(){
   }
   function report(results, agents, now, fmt) {
     const done=[], failed=[];
+    let stale=false;
     results.forEach(function(r){
       if (r.kind==="browser") {
         if (!r.ok) {failed.push(r.code==="AT_LIMIT" ? "your sign-in (it is at its 30-day limit)" : "your sign-in"); return;}
@@ -21984,16 +21985,24 @@ const UX416R=(function(){
         return;
       }
       if (!r.ok) {failed.push(r.name); return;}
-      const a=(agents||[]).find(function(x){return x.id===r.id;});
+      // No fresh agent list: confirm the extension without a time rather than show a stale one.
+      if (!agents) {done.push(r.name); stale=true; return;}
+      const a=agents.find(function(x){return x.id===r.id;});
       if (!a) {done.push(r.name); return;}
       const end=deadline(a);
       // A session with no end date only gets its idle timer restarted: say so, with the real deadline.
       if (!String(a.expires_at||"").trim()) done.push(r.name+" (idle timer restarted"+(end ? ", now ends "+fmt(end) : "")+")");
       else done.push(r.name+" to "+fmt(end));
     });
-    return ((done.length ? "Extended "+done.join("; ")+"." : "")+(failed.length ? " Could not extend "+failed.join(", ")+"." : "")).trim();
+    return ((done.length ? "Extended "+done.join("; ")+"." : "")+(failed.length ? " Could not extend "+failed.join(", ")+"." : "")+
+      (stale ? " The new times could not be loaded; they will show after the next refresh." : "")).trim();
   }
-  return {report:report, deadline:deadline};
+  // "by 1 week" only when every item extended really gets a week (an undated agent only restarts its idle timer).
+  function label(items) {
+    const ext=(items||[]).filter(function(x){return x.canExtend;});
+    return ext.length && ext.every(function(x){return x.kind==="browser" || x.dated;}) ? "Extend all by 1 week" : "Extend all";
+  }
+  return {report:report, deadline:deadline, label:label};
 })();
 /*UX416R-END*/
 
@@ -22021,17 +22030,23 @@ function ux416Boot(w) {
   document.getElementById("rv-fwd").onclick=function(){rvGo(rv.i+1);};
   document.getElementById("rv-done").onclick=endReview;
   addEventListener("beforeunload", function(e){ if (rv.staged.size) {e.preventDefault();e.returnValue="";} });
-  setInterval(paintTopAlerts, 30000);
+  // Every 10 s: repaint, and read the agents again when due (2 minutes, or 10 s after a failed read).
+  setInterval(function(){loadAgentsForBanner(false); paintTopAlerts();}, 10000);
   loadAgentsForBanner(true);
 }
+// Returns the fresh rows, or null when this read failed (the old rows stay for the banner).
 async function loadAgentsForBanner(force) {
-  if (!ux.admin || (!force && Date.now()-ux.agentsAt<UX416.AGENTS_MS)) return;
+  if (!ux.admin || (!force && Date.now()-ux.agentsAt<UX416.AGENTS_MS)) return null;
   ux.agentsAt=Date.now();
+  let fresh=null;
   try {
     const r=await apiFetch("/api/agents", {cache:"no-store"});
-    if (r.ok) ux.agents=(await r.json()).agents||[];
+    if (r.ok) fresh=ux.agents=(await r.json()).agents||[];
   } catch (e) {}
+  // A failed read is retried soon, not after the usual 2 minutes (#799).
+  if (!fresh) ux.agentsAt=Date.now()-UX416.AGENTS_MS+10000;
   paintTopAlerts();
+  return fresh;
 }
 function loadHeldQueue(force) {
   if (!ux.admin) return Promise.resolve();
@@ -22054,7 +22069,7 @@ function expiringSoon(now) {
   ux.agents.forEach(function(a){
     if (a.revoked || a.expired) return;
     const at=Math.min.apply(null, [a.expires_at, a.idle_end].map(function(x){return Date.parse(x||"");}).filter(Number.isFinite));
-    if (at>now && at-now<UX416.WARN_MS) out.push({kind:"agent", id:a.id, name:a.agent, at:at, canExtend:true});
+    if (at>now && at-now<UX416.WARN_MS) out.push({kind:"agent", id:a.id, name:a.agent, at:at, canExtend:true, dated:!!String(a.expires_at||"").trim()});
   });
   // Soonest first, but the owner's own sign-in always leads the sentence.
   return out.sort(function(x,y){return (x.kind==="browser" ? -1 : 0)-(y.kind==="browser" ? -1 : 0) || x.at-y.at;});
@@ -22077,7 +22092,9 @@ function paintTopAlerts() {
     const capped=soon.find(function(x){return !x.canExtend;});
     if (capped) text+=" Your sign-in has reached its 30-day limit: sign in again after "+uxTime(capped.at)+".";
     document.getElementById("ta-expiry-text").textContent=text;
-    document.getElementById("ta-extend").hidden=!soon.some(function(x){return x.canExtend;});
+    const ext=document.getElementById("ta-extend");
+    ext.hidden=!soon.some(function(x){return x.canExtend;});
+    ext.textContent=UX416R.label(soon);
   }
   ex.hidden=!soon.length;
   const n=ux.queue.length;
@@ -22114,8 +22131,9 @@ async function extendAllExpiring() {
     results.push(res);
   }
   btn.disabled=false;
-  await loadAgentsForBanner(true);
-  toast(UX416R.report(results, ux.agents, Date.now(), uxTime));
+  // Times come only from a fresh read; if it fails, the result is confirmed without times (#799).
+  const fresh=await loadAgentsForBanner(true);
+  toast(UX416R.report(results, fresh, Date.now(), uxTime));
 }
 function ux416AfterRender() {
   if (!ux.admin) return;
