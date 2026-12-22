@@ -246,6 +246,12 @@ const out={
   weekLongIdle: String(UX416R.fullWeek({kind:"agent",expires_at:iso(now+H),idle_hours:24*30}, now)),
   weekNoIdle: String(UX416R.fullWeek({kind:"agent",expires_at:iso(now+H),idle_hours:0}, now)),
   weekUndated: String(UX416R.fullWeek({kind:"agent",expires_at:"",idle_hours:2}, now)),
+  rows: JSON.stringify(UX416R.rows([
+    {kind:"browser",at:now+H,canExtend:true,exp:now+H,limit:now+49*H},
+    {kind:"agent",name:"gemini-1",at:now+H,expires_at:iso(now+H),idle_hours:0},
+    {kind:"agent",name:"gemini-1",at:now+2*H,expires_at:iso(now+2*H),idle_hours:2},
+    {kind:"agent",name:"chatgpt-3",at:now+2*H,expires_at:"",idle_hours:2}], now, fmt)),
+  rowLimit: UX416R.effect({kind:"browser",at:now+H,canExtend:false,exp:now+H,limit:now+H}, now, fmt),
   labelIdle: UX416R.label([{kind:"agent",canExtend:true,dated:false}]),
   labelMixed: UX416R.label([{kind:"browser",canExtend:true},{kind:"agent",canExtend:true,dated:false}])};
 console.log(JSON.stringify(out));`
@@ -276,8 +282,14 @@ console.log(JSON.stringify(out));`
 		"weekLongIdle": "true",
 		"weekNoIdle":   "true",
 		"weekUndated":  "false",
-		"labelIdle":    "Extend all",
-		"labelMixed":   "Extend all",
+		// One row per item; the second gemini-1 session is numbered; each says what the click does.
+		"rows": `[{"what":"Your sign-in","when":"ends 2027-01-01T01:00","effect":"to 2027-01-03T01:00 (30-day limit)"},` +
+			`{"what":"gemini-1 (session 1)","when":"ends 2027-01-01T01:00","effect":"+1 week, to 2027-01-08T01:00"},` +
+			`{"what":"gemini-1 (session 2)","when":"ends 2027-01-01T02:00","effect":"to 2027-01-01T02:00 (idle limit)"},` +
+			`{"what":"chatgpt-3","when":"ends 2027-01-01T02:00","effect":"idle timer restarts, to 2027-01-01T02:00"}]`,
+		"rowLimit":   "30-day limit reached: sign in again after 2027-01-01T01:00",
+		"labelIdle":  "Extend all",
+		"labelMixed": "Extend all",
 	}
 	for k, w := range want {
 		if got[k] != w {

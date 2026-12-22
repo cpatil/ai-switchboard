@@ -14394,7 +14394,13 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   /* 4.16.0: top alerts and the review view */
   #top-alerts {margin:6px -20px -11px;}
   .ta-row {display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:7px 20px;font-size:13.5px;border-top:1px solid var(--border);}
-  .ta-expiry {background:rgba(244,63,94,0.14);color:var(--tx-bad);}
+  .ta-expiry {display:block;background:rgba(244,63,94,0.14);color:var(--tx-bad);}
+  /* 4.16.0: one row per item: what, when it ends, and what Extend all does to it. */
+  .ta-head {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px;}
+  .ta-list {list-style:none;margin:0 0 4px;padding:0;}
+  .ta-list li {display:grid;grid-template-columns:minmax(9rem,1.2fr) minmax(7rem,1fr) minmax(10rem,1.6fr);gap:2px 12px;padding:5px 0;border-top:1px solid rgba(244,63,94,0.25);}
+  .ta-list .ta-what {font-weight:700;overflow-wrap:anywhere;}
+  .ta-list .ta-do {color:var(--tx-soft);}
   .ta-held {background:rgba(245,158,11,0.14);color:var(--tx-warn);}
   .ta-link {background:none;border:0;padding:6px 2px;min-height:44px;font:inherit;font-weight:700;color:inherit;text-decoration:underline;cursor:pointer;}
   #review-bar {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px -20px -11px;padding:6px 20px;border-top:1px solid var(--border);background:var(--surface);}
@@ -14413,6 +14419,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     #review-bar #rv-pos {flex:1 1 auto;font-size:13.5px;}
     #review-bar #rv-state {order:9;flex-basis:100%;font-size:12.5px;}
     .ta-row {font-size:13px;gap:0 10px;}
+    .ta-list li {grid-template-columns:1fr auto;} .ta-list .ta-do {grid-column:1 / -1;}
   }
 </style>
 </head>
@@ -14526,7 +14533,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   </div>
   <!-- 4.16.0: expiry warning and posts waiting for the owner, always at the top. -->
   <div id="top-alerts" hidden>
-    <div class="ta-row ta-expiry" id="ta-expiry" role="status" hidden><span id="ta-expiry-text"></span><button type="button" class="ta-link" id="ta-extend">Extend all by 1 week</button></div>
+    <div class="ta-row ta-expiry" id="ta-expiry" role="status" hidden>
+      <div class="ta-head"><b>Ending within 3 hours</b><button type="button" class="ta-link" id="ta-extend">Extend all</button></div>
+      <ul class="ta-list" id="ta-expiry-list" aria-label="Sign-in and AI sessions ending within 3 hours"></ul>
+    </div>
     <div class="ta-row ta-held" id="ta-held" role="status" hidden><span id="ta-held-text"></span><button type="button" class="ta-link" id="ta-review">Review them</button></div>
   </div>
   <div id="review-bar" role="region" aria-label="Review posts that need your OK" hidden>
@@ -22013,7 +22023,30 @@ const UX416R=(function(){
     if (!ext.length || ext.some(function(x){return x.kind!=="browser" && !x.dated;})) return "Extend all";
     return ext.every(function(x){return x.week;}) ? "Extend all by 1 week" : "Extend all by up to 1 week";
   }
-  return {report:report, deadline:deadline, label:label, fullWeek:fullWeek};
+  // What one click does to an item, in words, from the same limits as fullWeek.
+  function effect(x, now, fmt) {
+    if (x.kind==="browser") {
+      if (!x.canExtend) return "30-day limit reached: sign in again after "+fmt(x.at);
+      const to=Math.min(x.limit, Math.max(x.exp, now)+WEEK);
+      return fullWeek(x, now) ? "+1 week, to "+fmt(to) : "to "+fmt(to)+" (30-day limit)";
+    }
+    const idle=Number(x.idle_hours)||0, exp=Date.parse(x.expires_at||"");
+    if (!Number.isFinite(exp)) return idle>0 ? "idle timer restarts, to "+fmt(now+idle*3600000) : "idle timer restarts";
+    let to=Math.max(exp, now)+WEEK;
+    if (idle>0) to=Math.min(to, now+idle*3600000);
+    return fullWeek(x, now) ? "+1 week, to "+fmt(to) : "to "+fmt(to)+" (idle limit)";
+  }
+  // One row per item: your sign-in first, then each AI session; repeated names are numbered.
+  function rows(items, now, fmt) {
+    const count={}, seen={};
+    items.forEach(function(x){ if (x.kind!=="browser") count[x.name]=(count[x.name]||0)+1; });
+    return items.map(function(x){
+      let what="Your sign-in";
+      if (x.kind!=="browser") {seen[x.name]=(seen[x.name]||0)+1; what=x.name+(count[x.name]>1 ? " (session "+seen[x.name]+")" : "");}
+      return {what:what, when:"ends "+fmt(x.at), effect:effect(x, now, fmt)};
+    });
+  }
+  return {report:report, deadline:deadline, label:label, fullWeek:fullWeek, effect:effect, rows:rows};
 })();
 /*UX416R-END*/
 
@@ -22076,12 +22109,13 @@ function loadHeldQueue(force) {
 // What ends within 3 hours: the browser sign-in and each live AI session (expiry or idle deadline).
 function expiringSoon(now) {
   const out=[];
-  if (ux.sessExp>now && ux.sessExp-now<UX416.WARN_MS) out.push({kind:"browser", at:ux.sessExp, canExtend:ux.sessLimit>ux.sessExp,
+  if (ux.sessExp>now && ux.sessExp-now<UX416.WARN_MS) out.push({kind:"browser", at:ux.sessExp, canExtend:ux.sessLimit>ux.sessExp, exp:ux.sessExp, limit:ux.sessLimit,
     week:UX416R.fullWeek({kind:"browser", exp:ux.sessExp, limit:ux.sessLimit}, now)});
   ux.agents.forEach(function(a){
     if (a.revoked || a.expired) return;
     const at=Math.min.apply(null, [a.expires_at, a.idle_end].map(function(x){return Date.parse(x||"");}).filter(Number.isFinite));
     if (at>now && at-now<UX416.WARN_MS) out.push({kind:"agent", id:a.id, name:a.agent, at:at, canExtend:true, dated:!!String(a.expires_at||"").trim(),
+      expires_at:a.expires_at, idle_hours:a.idle_hours,
       week:UX416R.fullWeek({kind:"agent", expires_at:a.expires_at, idle_hours:a.idle_hours}, now)});
   });
   // Soonest first, but the owner's own sign-in always leads the sentence.
@@ -22092,19 +22126,19 @@ function paintTopAlerts() {
   const now=Date.now(), soon=expiringSoon(now);
   const ex=document.getElementById("ta-expiry"), held=document.getElementById("ta-held");
   if (soon.length) {
-    const names=[], seen={};
-    soon.forEach(function(x){
-      const n=x.kind==="browser" ? "Your sign-in" : x.name;
-      seen[n]=(seen[n]||0)+1;
-      if (seen[n]===1) names.push(n);
-    });
-    const shown=names.map(function(n){return seen[n]>1 ? n+" ("+seen[n]+" sessions)" : n;});
-    const list=shown.length>1 ? shown.slice(0,-1).join(", ")+" and "+shown[shown.length-1] : shown[0];
-    const first=Math.min.apply(null, soon.map(function(x){return x.at;}));
-    let text=list+(soon.length>1 ? " end" : " ends")+" within 3 hours (first at "+uxTime(first)+").";
-    const capped=soon.find(function(x){return !x.canExtend;});
-    if (capped) text+=" Your sign-in has reached its 30-day limit: sign in again after "+uxTime(capped.at)+".";
-    document.getElementById("ta-expiry-text").textContent=text;
+    const rows=UX416R.rows(soon, now, uxTime), list=document.getElementById("ta-expiry-list");
+    const key=JSON.stringify(rows);
+    // Rebuilt only when something changed, so the status region is not re-announced every 10 s.
+    if (list.dataset.key!==key) {
+      list.dataset.key=key;
+      list.replaceChildren.apply(list, rows.map(function(r){
+        const li=document.createElement("li");
+        [["ta-what",r.what],["ta-when",r.when],["ta-do",r.effect]].forEach(function(c){
+          const sp=document.createElement("span"); sp.className=c[0]; sp.textContent=c[1]; li.appendChild(sp);
+        });
+        return li;
+      }));
+    }
     const ext=document.getElementById("ta-extend");
     ext.hidden=!soon.some(function(x){return x.canExtend;});
     ext.textContent=UX416R.label(soon);
