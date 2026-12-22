@@ -14397,7 +14397,10 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .ta-expiry {display:block;background:rgba(244,63,94,0.14);color:var(--tx-bad);}
   /* 4.16.0: one row per item: what, when it ends, and what Extend all does to it. */
   .ta-head {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px;}
-  .ta-list {list-style:none;margin:0 0 4px;padding:0;}
+  /* Bounded so a long list never fills the sticky header (#807); it scrolls by touch, wheel or keyboard. */
+  .ta-list {list-style:none;margin:0 0 4px;padding:0;max-height:9.5rem;overflow-y:auto;overscroll-behavior:contain;}
+  .ta-list:focus-visible {outline:2px solid currentColor;outline-offset:2px;}
+  @media (max-height:500px) {.ta-list {max-height:3.6rem;}}
   .ta-list li {display:grid;grid-template-columns:minmax(9rem,1.2fr) minmax(7rem,1fr) minmax(10rem,1.6fr);gap:2px 12px;padding:5px 0;border-top:1px solid rgba(244,63,94,0.25);}
   .ta-list .ta-what {font-weight:700;overflow-wrap:anywhere;}
   .ta-list .ta-do {color:var(--tx-soft);}
@@ -14420,6 +14423,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     #review-bar #rv-state {order:9;flex-basis:100%;font-size:12.5px;}
     .ta-row {font-size:13px;gap:0 10px;}
     .ta-list li {grid-template-columns:1fr auto;} .ta-list .ta-do {grid-column:1 / -1;}
+    .ta-list {max-height:clamp(3.6rem, 20vh, 8rem);}
   }
 </style>
 </head>
@@ -14534,8 +14538,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   <!-- 4.16.0: expiry warning and posts waiting for the owner, always at the top. -->
   <div id="top-alerts" hidden>
     <div class="ta-row ta-expiry" id="ta-expiry" role="status" hidden>
-      <div class="ta-head"><b>Ending within 3 hours</b><button type="button" class="ta-link" id="ta-extend">Extend all</button></div>
-      <ul class="ta-list" id="ta-expiry-list" aria-label="Sign-in and AI sessions ending within 3 hours"></ul>
+      <div class="ta-head"><b id="ta-expiry-head">Ending within 3 hours</b><button type="button" class="ta-link" id="ta-extend">Extend all</button></div>
+      <ul class="ta-list" id="ta-expiry-list" tabindex="0" aria-label="Sign-in and AI sessions ending within 3 hours"></ul>
     </div>
     <div class="ta-row ta-held" id="ta-held" role="status" hidden><span id="ta-held-text"></span><button type="button" class="ta-link" id="ta-review">Review them</button></div>
   </div>
@@ -22121,6 +22125,9 @@ function expiringSoon(now) {
   // Soonest first, but the owner's own sign-in always leads the sentence.
   return out.sort(function(x,y){return (x.kind==="browser" ? -1 : 0)-(y.kind==="browser" ? -1 : 0) || x.at-y.at;});
 }
+// Write only on change: these sit in role=status regions, and a rewrite is re-announced (#807).
+function uxSetText(el, v) { if (el.textContent!==v) el.textContent=v; }
+function uxSetHidden(el, v) { if (el.hidden!==v) el.hidden=v; }
 function paintTopAlerts() {
   if (!ux.admin) return;
   const now=Date.now(), soon=expiringSoon(now);
@@ -22139,19 +22146,20 @@ function paintTopAlerts() {
         return li;
       }));
     }
+    uxSetText(document.getElementById("ta-expiry-head"), "Ending within 3 hours"+(rows.length>1 ? " ("+rows.length+")" : ""));
     const ext=document.getElementById("ta-extend");
-    ext.hidden=!soon.some(function(x){return x.canExtend;});
-    ext.textContent=UX416R.label(soon);
+    uxSetHidden(ext, !soon.some(function(x){return x.canExtend;}));
+    uxSetText(ext, UX416R.label(soon));
   }
-  ex.hidden=!soon.length;
+  uxSetHidden(ex, !soon.length);
   const n=ux.queue.length;
   if (n) {
     const rooms=Array.from(new Set(ux.queue.map(function(q){return "#"+q.room;})));
-    document.getElementById("ta-held-text").textContent=n+(n===1 ? " post needs" : " posts need")+" your OK in "+
-      (rooms.length>2 ? rooms.length+" topics" : rooms.join(" and "))+".";
+    uxSetText(document.getElementById("ta-held-text"), n+(n===1 ? " post needs" : " posts need")+" your OK in "+
+      (rooms.length>2 ? rooms.length+" topics" : rooms.join(" and "))+".");
   }
-  held.hidden=!n || rv.on;
-  document.getElementById("top-alerts").hidden=ex.hidden && held.hidden;
+  uxSetHidden(held, !n || rv.on);
+  uxSetHidden(document.getElementById("top-alerts"), ex.hidden && held.hidden);
 }
 // One click, no confirmation: every item ending within 3 hours is extended. The message comes
 // from UX416R.report, which states each item's real new deadline (#797).
