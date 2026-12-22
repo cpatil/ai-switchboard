@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -205,6 +206,57 @@ func TestUX416ExtendKeepsNoExpiry(t *testing.T) {
 	for _, a := range after {
 		if a.ID == id && (a.ExpiresAt != "" || a.LastActive == "") {
 			t.Fatalf("extend changed a no-expiry key: expires %q, last active %q", a.ExpiresAt, a.LastActive)
+		}
+	}
+}
+
+// TestUX416ExtendReportInNode: the extension message states what really happened (#797).
+func TestUX416ExtendReportInNode(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	f := setup(t)
+	page := f.request(t, "admin", "GET", "/", "", 200)
+	i, j := strings.Index(page, "/*UX416R-BEGIN*/"), strings.Index(page, "/*UX416R-END*/")
+	if i < 0 || j < i {
+		t.Fatal("helper block missing")
+	}
+	script := page[i:j] + `
+const H=3600000, now=Date.UTC(2027,0,1), fmt=function(ms){return new Date(ms).toISOString().slice(0,16);};
+const iso=function(ms){return new Date(ms).toISOString();};
+const agents=[
+  {id:"idle", agent:"chatgpt-3", expires_at:"", idle_end:iso(now+2*H)},
+  {id:"dated", agent:"gemini-1", expires_at:iso(now+170*H), idle_end:iso(now+300*H)}];
+const out={
+  idle: UX416R.report([{kind:"agent",id:"idle",name:"chatgpt-3",ok:true}], agents, now, fmt),
+  dated: UX416R.report([{kind:"agent",id:"dated",name:"gemini-1",ok:true}], agents, now, fmt),
+  week: UX416R.report([{kind:"browser",ok:true,before:now+H,after:now+H+168*H}], agents, now, fmt),
+  capped: UX416R.report([{kind:"browser",ok:true,before:now+H,after:now+49*H}], agents, now, fmt),
+  limit: UX416R.report([{kind:"browser",ok:false,code:"AT_LIMIT"}], agents, now, fmt),
+  failed: UX416R.report([{kind:"browser",ok:false,code:""},{kind:"agent",id:"dated",name:"gemini-1",ok:false}], agents, now, fmt)};
+console.log(JSON.stringify(out));`
+	raw, err := exec.Command(node, "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, raw)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("%v %s", err, raw)
+	}
+	want := map[string]string{
+		// No end date: only the idle timer restarts, and the real 2-hour deadline is shown.
+		"idle":   "Extended chatgpt-3 (idle timer restarted, now ends 2027-01-01T02:00).",
+		"dated":  "Extended gemini-1 to 2027-01-08T02:00.",
+		"week":   "Extended your sign-in to 2027-01-08T01:00.",
+		"capped": "Extended your sign-in to 2027-01-03T01:00 (its 30-day limit).",
+		"limit":  "Could not extend your sign-in (it is at its 30-day limit).",
+		// Any other failure never claims the 30-day limit.
+		"failed": "Could not extend your sign-in, gemini-1.",
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s: got %q\nwant %q", k, got[k], w)
 		}
 	}
 }

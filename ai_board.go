@@ -21965,6 +21965,38 @@ async function boot() {
   try { if (localStorage.getItem("aisb_seen_intro_v45") !== "1") { openQuickIntro(false); } } catch (e) { openQuickIntro(false); }
 }
 
+/*UX416R-BEGIN*/
+// 4.16.0: pure wording for the extension result, also run in node by the tests (#797).
+// results: [{kind:"browser"|"agent", id, name, ok, code, before, after}]; agents: /api/agents rows.
+const UX416R=(function(){
+  const WEEK=168*3600000;
+  function deadline(a) {
+    const v=[a.expires_at, a.idle_end].map(function(x){return Date.parse(x||"");}).filter(Number.isFinite);
+    return v.length ? Math.min.apply(null, v) : 0;
+  }
+  function report(results, agents, now, fmt) {
+    const done=[], failed=[];
+    results.forEach(function(r){
+      if (r.kind==="browser") {
+        if (!r.ok) {failed.push(r.code==="AT_LIMIT" ? "your sign-in (it is at its 30-day limit)" : "your sign-in"); return;}
+        const capped=r.after-Math.max(r.before, now)<WEEK-60000;
+        done.push("your sign-in to "+fmt(r.after)+(capped ? " (its 30-day limit)" : ""));
+        return;
+      }
+      if (!r.ok) {failed.push(r.name); return;}
+      const a=(agents||[]).find(function(x){return x.id===r.id;});
+      if (!a) {done.push(r.name); return;}
+      const end=deadline(a);
+      // A session with no end date only gets its idle timer restarted: say so, with the real deadline.
+      if (!String(a.expires_at||"").trim()) done.push(r.name+" (idle timer restarted"+(end ? ", now ends "+fmt(end) : "")+")");
+      else done.push(r.name+" to "+fmt(end));
+    });
+    return ((done.length ? "Extended "+done.join("; ")+"." : "")+(failed.length ? " Could not extend "+failed.join(", ")+"." : "")).trim();
+  }
+  return {report:report, deadline:deadline};
+})();
+/*UX416R-END*/
+
 /*UX416-BEGIN*/
 // 4.16.0: a banner when the owner's sign-in or an AI session ends within 3 hours, with one link
 // that extends them all by a week; a banner for posts that need the owner's OK, opening a review
@@ -22057,37 +22089,33 @@ function paintTopAlerts() {
   held.hidden=!n || rv.on;
   document.getElementById("top-alerts").hidden=ex.hidden && held.hidden;
 }
-// One click, no confirmation: every item ending within 3 hours gets one more week.
+// One click, no confirmation: every item ending within 3 hours is extended. The message comes
+// from UX416R.report, which states each item's real new deadline (#797).
 async function extendAllExpiring() {
   const btn=document.getElementById("ta-extend");
   const items=expiringSoon(Date.now()).filter(function(x){return x.canExtend;});
   if (!items.length || btn.disabled) return;
   btn.disabled=true;
-  let done=0;
-  const failed=[], short=[];
+  const results=[];
   for (const x of items) {
+    const res={kind:x.kind, id:x.id||"", name:x.name||"", ok:false, code:"", before:x.kind==="browser" ? ux.sessExp : 0, after:0};
     try {
       if (x.kind==="browser") {
         const r=await apiFetch("/api/auth/extend", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
         const j=await r.json().catch(function(){return {};});
-        if (r.ok) {
-          const was=ux.sessExp, now=Date.parse(j.expires_at)||ux.sessExp;
-          ux.sessExp=now;
-          // The 30-day limit can give less than a week: say how far it really moved (#793).
-          if (now-Math.max(was,Date.now())<UX416.WEEK_H*3600000-60000) short.push("your sign-in only to "+uxTime(now)+" (its 30-day limit)");
-          else done++;
-        }
-        else {if (j.code==="AT_LIMIT") ux.sessLimit=ux.sessExp; failed.push("your sign-in (at its 30-day limit)");}
+        res.ok=r.ok; res.code=j.code||"";
+        if (r.ok) {res.after=Date.parse(j.expires_at)||ux.sessExp; ux.sessExp=res.after;}
+        else if (j.code==="AT_LIMIT") ux.sessLimit=ux.sessExp;
       } else {
         const r=await apiFetch("/api/agents", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({id:x.id, action:"extend", hours:UX416.WEEK_H})});
-        if (r.ok) done++; else failed.push(x.name);
+        res.ok=r.ok;
       }
-    } catch (e) {failed.push(x.kind==="browser" ? "your sign-in" : x.name);}
+    } catch (e) {}
+    results.push(res);
   }
   btn.disabled=false;
   await loadAgentsForBanner(true);
-  toast(((done ? "Extended "+done+(done===1 ? " item" : " items")+" by 1 week." : "")+(short.length ? " Extended "+short.join(", ")+"." : "")+
-    (failed.length ? " Could not extend "+failed.join(", ")+"." : "")).trim());
+  toast(UX416R.report(results, ux.agents, Date.now(), uxTime));
 }
 function ux416AfterRender() {
   if (!ux.admin) return;
