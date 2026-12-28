@@ -297,3 +297,128 @@ console.log(JSON.stringify(out));`
 		}
 	}
 }
+
+// 4.16.1: one-click extension of all expired AI sessions (leaves active and revoked sessions untouched).
+func TestUX4161ExtendAllExpired(t *testing.T) {
+	f := setup(t)
+	s, err := f.b.IssueSessionBatch("gemini", []string{"a", "b", "c"}, 3, 24, 0, "general")
+	if err != nil || len(s) != 3 {
+		t.Fatalf("mint batch: %v %v", err, s)
+	}
+	idA := s[0]["id"].(string)
+	idB := s[1]["id"].(string)
+	idC := s[2]["id"].(string)
+	tokA := s[0]["token"].(string)
+	tokB := s[1]["token"].(string)
+	tokC := s[2]["token"].(string)
+
+	// Expire A and B, revoke C, and keep existing active fixtures active.
+	if _, err := f.b.manageAgent(f.admin, agentChange{ID: idA, Action: "expire"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.b.manageAgent(f.admin, agentChange{ID: idB, Action: "expire"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.b.manageAgent(f.admin, agentChange{ID: idC, Action: "expire"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.b.manageAgent(f.admin, agentChange{ID: idC, Action: "revoke"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.b.VerifyToken(tokA); !isInactiveToken(err) {
+		t.Fatalf("tokA should be expired: %v", err)
+	}
+	// Non-admin is forbidden.
+	f.request(t, "chatgpt", "POST", "/api/agents", `{"action":"extend_expired","hours":168}`, 403)
+
+	// One click extends both expired non-revoked sessions by 168h, leaving C revoked.
+	out := f.request(t, "admin", "POST", "/api/agents", `{"action":"extend_expired","hours":168}`, 200)
+	var resp struct {
+		OK            bool `json:"ok"`
+		ExtendedCount int  `json:"extended_count"`
+		Extended      []struct {
+			ID        string `json:"id"`
+			Agent     string `json:"agent"`
+			ExpiresAt string `json:"expires_at"`
+		} `json:"extended"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatalf("unmarshal %s: %v", out, err)
+	}
+	if !resp.OK || resp.ExtendedCount != 2 || len(resp.Extended) != 2 {
+		t.Fatalf("unexpected extend_expired response: %s", out)
+	}
+	if _, err := f.b.VerifyToken(tokA); err != nil {
+		t.Fatalf("tokA should work after extend_expired: %v", err)
+	}
+	if _, err := f.b.VerifyToken(tokB); err != nil {
+		t.Fatalf("tokB should work after extend_expired: %v", err)
+	}
+	if _, err := f.b.VerifyToken(tokC); !isInactiveToken(err) {
+		t.Fatalf("revoked tokC must stay revoked: %v", err)
+	}
+	// Clicking again immediately is a clean 0-count no-op.
+	out2 := f.request(t, "admin", "POST", "/api/agents", `{"action":"extend_expired","hours":168}`, 200)
+	if !strings.Contains(out2, `"extended_count":0`) {
+		t.Fatalf("second extend_expired should extend 0: %s", out2)
+	}
+}
+
+func TestUX4161ExpiredBannerInNode(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	f := setup(t)
+	page := f.request(t, "admin", "GET", "/", "", 200)
+	for _, want := range []string{
+		`id="ta-extend-expired"`,
+		`data-extend-expired`,
+		`action:"extend_expired"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("dashboard missing %q", want)
+		}
+	}
+	i, j := strings.Index(page, "/*UX416R-BEGIN*/"), strings.Index(page, "/*UX416R-END*/")
+	if i < 0 || j < i {
+		t.Fatal("UX416R block missing")
+	}
+	script := page[i:j] + `
+const H=3600000, now=Date.UTC(2027,0,5), fmt=function(ms){return new Date(ms).toISOString().slice(0,16);};
+const iso=function(ms){return new Date(ms).toISOString();};
+const exp1={kind:"agent", name:"claude-1", expired:true, at:now-10*H, canExtend:true, dated:true, expires_at:iso(now-10*H), idle_hours:168, week:true};
+const exp2={kind:"agent", name:"chatgpt-3", expired:true, at:now-5*H, canExtend:true, dated:true, expires_at:iso(now-5*H), idle_hours:168, week:true};
+const soon1={kind:"agent", name:"gemini-1", expired:false, at:now+H, canExtend:true, dated:true, expires_at:iso(now+H), idle_hours:0, week:true};
+console.log(JSON.stringify({
+  headOneExp: UX416R.heading([exp1]),
+  headTwoExp: UX416R.heading([exp1, exp2]),
+  headMixed: UX416R.heading([exp1, exp2, soon1]),
+  headSoon: UX416R.heading([soon1]),
+  lblExp: UX416R.label([exp1, exp2]),
+  lblMixed: UX416R.label([exp1, soon1]),
+  rowsExp: JSON.stringify(UX416R.rows([exp1, soon1], now, fmt)),
+}));`
+	raw, err := exec.Command(node, "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, raw)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("%v %s", err, raw)
+	}
+	want := map[string]string{
+		"headOneExp": "1 AI session expired",
+		"headTwoExp": "2 AI sessions expired",
+		"headMixed":  "2 expired · 1 ending within 3 hours",
+		"headSoon":   "Ending within 3 hours",
+		"lblExp":     "Extend all expired by 1 week",
+		"lblMixed":   "Extend all by 1 week",
+		"rowsExp":    `[{"what":"claude-1","when":"expired 2027-01-04T14:00","effect":"+1 week, to 2027-01-12T00:00"},{"what":"gemini-1","when":"ends 2027-01-05T01:00","effect":"+1 week, to 2027-01-12T01:00"}]`,
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s: got %q\nwant %q", k, got[k], w)
+		}
+	}
+}

@@ -84,7 +84,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.16.0"
+	boardVersion         = "4.16.1"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -2857,6 +2857,65 @@ func (b *Board) manageAgent(owner *AgentCredential, in agentChange) (string, err
 	b.flushActivity()
 	return replacement, nil
 }
+
+// 4.16.1: one-click extension of every expired, non-revoked AI session pass on this board.
+func (b *Board) extendExpiredAgents(owner *AgentCredential, hours int) ([]map[string]any, error) {
+	if owner == nil || owner.Role != "admin" {
+		return nil, errors.New("board owner required")
+	}
+	if hours == 0 {
+		hours = 7 * 24
+	}
+	if hours < 1 || hours > 8760 {
+		return nil, errors.New("enter 1 to 8760 hours")
+	}
+	var extended []map[string]any
+	err := b.withLock(true, func() error {
+		list, e := b.loadAgentsUnlocked()
+		if e != nil {
+			return e
+		}
+		now := time.Now().UTC()
+		for i := range list {
+			a := &list[i]
+			if a.Role == "admin" || a.Revoked || a.Deleted || !isCredentialExpired(*a) {
+				continue
+			}
+			// Same rule as manageAgent("extend"): undated keys keep no end date and restart their idle timer.
+			if strings.TrimSpace(a.ExpiresAt) != "" {
+				expiry, _ := time.Parse(time.RFC3339, a.ExpiresAt)
+				if expiry.Before(now) {
+					expiry = now
+				}
+				a.ExpiresAt = expiry.Add(time.Duration(hours) * time.Hour).Format(time.RFC3339)
+			}
+			a.LastActive = now.Format(time.RFC3339)
+			b.note(a.ID, "extend", "")
+			extended = append(extended, map[string]any{
+				"id":         a.ID,
+				"agent":      a.Agent,
+				"expires_at": a.ExpiresAt,
+				"idle_end":   idleEnd(*a),
+			})
+		}
+		if len(extended) == 0 {
+			return nil
+		}
+		return b.saveAgentsUnlocked(list)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(extended) > 0 {
+		b.broadcast(SSEEvent{Type: "access"})
+		b.flushActivity()
+	}
+	if extended == nil {
+		extended = []map[string]any{}
+	}
+	return extended, nil
+}
+
 func (b *Board) agentDashboard(owner *AgentCredential) ([]map[string]any, error) {
 	if owner == nil || owner.Role != "admin" {
 		return nil, errors.New("board owner required")
@@ -11374,6 +11433,15 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 					writeJSON(w, 400, map[string]any{"error": "invalid agent change"})
 					return
 				}
+				if change.Action == "extend_expired" {
+					extended, err := b.extendExpiredAgents(cred, change.Hours)
+					if err != nil {
+						writeJSON(w, 400, map[string]any{"error": err.Error()})
+						return
+					}
+					writeJSON(w, 200, map[string]any{"ok": true, "extended_count": len(extended), "extended": extended})
+					return
+				}
 				replacement, err := b.manageAgent(cred, change)
 				if errors.Is(err, errAlreadyActive) {
 					writeJSON(w, 200, map[string]any{"ok": true, "already_active": true})
@@ -14397,6 +14465,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   .ta-expiry {display:block;background:rgba(244,63,94,0.14);color:var(--tx-bad);}
   /* 4.16.0: one row per item: what, when it ends, and what Extend all does to it. */
   .ta-head {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px;}
+  .ta-actions {display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;}
   /* Bounded so a long list never fills the sticky header (#807); it scrolls by touch, wheel or keyboard. */
   .ta-list {list-style:none;margin:0 0 4px;padding:0;max-height:9.5rem;overflow-y:auto;overscroll-behavior:contain;}
   .ta-list:focus-visible {outline:2px solid currentColor;outline-offset:2px;}
@@ -14538,8 +14607,8 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
   <!-- 4.16.0: expiry warning and posts waiting for the owner, always at the top. -->
   <div id="top-alerts" hidden>
     <div class="ta-row ta-expiry" id="ta-expiry" role="status" hidden>
-      <div class="ta-head"><b id="ta-expiry-head">Ending within 3 hours</b><button type="button" class="ta-link" id="ta-extend">Extend all</button></div>
-      <ul class="ta-list" id="ta-expiry-list" tabindex="0" aria-label="Sign-in and AI sessions ending within 3 hours"></ul>
+      <div class="ta-head"><b id="ta-expiry-head">Ending within 3 hours</b><div class="ta-actions"><button type="button" class="ta-link" id="ta-extend-expired" hidden>Extend expired</button><button type="button" class="ta-link" id="ta-extend">Extend all</button></div></div>
+      <ul class="ta-list" id="ta-expiry-list" tabindex="0" aria-label="Expired or soon-ending sign-in and AI sessions"></ul>
     </div>
     <div class="ta-row ta-held" id="ta-held" role="status" hidden><span id="ta-held-text"></span><button type="button" class="ta-link" id="ta-review">Review them</button></div>
   </div>
@@ -17720,6 +17789,7 @@ async function expireAllTempSessions() {
     document.getElementById("batch-results-box").innerHTML = "";
     document.getElementById("quick-invite-result").style.display = "none";
     toast("Ended " + (d.expired_count || 0) + " temporary session pass(es).");
+    await loadAgentsForBanner(true);
     await loadBoardTokens();
     await refreshState();
   }
@@ -17729,23 +17799,54 @@ function buildAgentPanel() {
   const modal = document.createElement("dialog");
   modal.id = "agent-panel";
   modal.setAttribute("aria-labelledby","agent-panel-title");
-  modal.innerHTML = '<div class="agent-heading"><div><h2 id="agent-panel-title">Agent management</h2><small>Activity and access for this space</small></div><button type="button" class="btn" data-refresh>Refresh</button><button type="button" class="btn" data-close>Close</button></div><div role="status" class="agent-feedback"></div><div class="agent-rows"></div>';
+  modal.innerHTML = '<div class="agent-heading"><div><h2 id="agent-panel-title">Agent management</h2><small>Activity and access for this space</small></div><button type="button" class="btn primary" data-extend-expired hidden>Extend all expired</button><button type="button" class="btn" data-refresh>Refresh</button><button type="button" class="btn" data-close>Close</button></div><div role="status" class="agent-feedback"></div><div class="agent-rows"></div>';
   document.body.appendChild(modal);
   modal.querySelector("[data-close]").onclick = function(){ modal.close(); };
   modal.querySelector("[data-refresh]").onclick = function(){ showAgents(); };
+  modal.querySelector("[data-extend-expired]").onclick = async function(){
+    const btn = this, status = modal.querySelector(".agent-feedback");
+    if (btn.disabled) return;
+    btn.disabled = true;
+    status.textContent = "Extending expired AI sessions…";
+    try {
+      const r = await apiFetch("/api/agents", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"extend_expired", hours:UX416.WEEK_H})});
+      const j = await r.json().catch(function(){return {};});
+      if (!r.ok) { status.textContent = j.error || "Could not extend expired sessions."; return; }
+      const ext = (j.extended || []).map(function(x){return {kind:"agent", id:x.id, name:x.agent, ok:true};});
+      const fresh = await loadAgentsForBanner(true);
+      await loadBoardTokens();
+      await refreshState();
+      await showAgents(selectedAgentInPanel);
+      const msg = ext.length ? UX416R.report(ext, fresh, Date.now(), uxTime) : "No expired AI sessions needed extending.";
+      modal.querySelector(".agent-feedback").textContent = msg;
+      toast(msg);
+    } catch (e) {
+      status.textContent = "Could not confirm the extension. Refresh before retrying.";
+    } finally {
+      btn.disabled = false;
+    }
+  };
   modal.onclose = function(){ modal.querySelector(".agent-rows").replaceChildren(); };
   return modal;
 }
+let selectedAgentInPanel = "";
 async function showAgents(selected) {
+  selectedAgentInPanel = selected || "";
   const modal = document.getElementById("agent-panel") || buildAgentPanel();
   if (!modal.open) modal.showModal();
   const status = modal.querySelector(".agent-feedback");
   const rows = modal.querySelector(".agent-rows");
+  const extBtn = modal.querySelector("[data-extend-expired]");
   status.textContent = "Loading activity…";
   const r = await apiFetch("/api/agents", {cache:"no-store"});
-  if (!r.ok) { rows.replaceChildren(); status.textContent = "Agent activity is unavailable."; return; }
+  if (!r.ok) { rows.replaceChildren(); if (extBtn) extBtn.hidden = true; status.textContent = "Agent activity is unavailable."; return; }
   const d = await r.json();
   if (!modal.open) return;
+  const expAgents = (d.agents || []).filter(function(a){ return !a.revoked && a.expired; });
+  if (extBtn) {
+    extBtn.hidden = expAgents.length === 0;
+    extBtn.textContent = "Extend all expired (" + expAgents.length + ")";
+  }
   rows.replaceChildren();
   status.textContent = d.agents.length ? "Usage counts may take up to 30 seconds to save. Access changes take effect immediately." : "Invite an agent to get started.";
   const fmt = function(s){return s ? new Date(s).toLocaleString() : "—";};
@@ -21945,7 +22046,7 @@ function connectSSE() {
     try { data = JSON.parse(event.data); } catch (e) {}
     if (data.type === "clear" || data.type === "policy") resetFeed();
     if (data.type === "policy") {invalidatePlans();refreshImageAudience();loadPolicy();}
-    if (data.type === "access") return;
+    if (data.type === "access") {loadAgentsForBanner(true);return;}
     if (data.type === "message" || data.type === "quarantine" || data.type === "clear") invalidateWire();
     if (data.room && data.room !== currentRoom && data.type === "stream_update") return;
     if (scheduled) return;
@@ -22021,11 +22122,20 @@ const UX416R=(function(){
     return idle<=0 || now+idle*3600000>=Math.max(exp, now)+WEEK;
   }
   // "by 1 week" only when every item gains a full week; "by up to 1 week" when a limit may cut one
-  // short; plain "Extend all" when an agent with no end date only restarts its idle timer.
+  // short; plain "Extend all" (or "Extend all expired" when all listed items are already expired)
+  // when an agent with no end date only restarts its idle timer.
   function label(items) {
     const ext=(items||[]).filter(function(x){return x.canExtend;});
-    if (!ext.length || ext.some(function(x){return x.kind!=="browser" && !x.dated;})) return "Extend all";
-    return ext.every(function(x){return x.week;}) ? "Extend all by 1 week" : "Extend all by up to 1 week";
+    const allExp=ext.length>0 && ext.every(function(x){return !!x.expired;});
+    const base=allExp ? "Extend all expired" : "Extend all";
+    if (!ext.length || ext.some(function(x){return x.kind!=="browser" && !x.dated;})) return base;
+    return ext.every(function(x){return x.week;}) ? base+" by 1 week" : base+" by up to 1 week";
+  }
+  function heading(items) {
+    const list=items||[], exp=list.filter(function(x){return !!x.expired;}).length, soon=list.length-exp;
+    if (exp && !soon) return exp===1 ? "1 AI session expired" : exp+" AI sessions expired";
+    if (exp && soon) return exp+" expired · "+soon+" ending within 3 hours";
+    return "Ending within 3 hours"+(list.length>1 ? " ("+list.length+")" : "");
   }
   // What one click does to an item, in words, from the same limits as fullWeek.
   function effect(x, now, fmt) {
@@ -22047,10 +22157,11 @@ const UX416R=(function(){
     return items.map(function(x){
       let what="Your sign-in";
       if (x.kind!=="browser") {seen[x.name]=(seen[x.name]||0)+1; what=x.name+(count[x.name]>1 ? " (session "+seen[x.name]+")" : "");}
-      return {what:what, when:"ends "+fmt(x.at), effect:effect(x, now, fmt)};
+      const when=x.expired ? (x.at ? "expired "+fmt(x.at) : "expired") : "ends "+fmt(x.at);
+      return {what:what, when:when, effect:effect(x, now, fmt)};
     });
   }
-  return {report:report, deadline:deadline, label:label, fullWeek:fullWeek, effect:effect, rows:rows};
+  return {report:report, deadline:deadline, label:label, heading:heading, fullWeek:fullWeek, effect:effect, rows:rows};
 })();
 /*UX416R-END*/
 
@@ -22072,7 +22183,8 @@ function ux416Boot(w) {
   if (!ux.admin) return;
   ux.sessExp=Date.parse(w.session_expires_at||"")||0;
   ux.sessLimit=Date.parse(w.session_limit_at||"")||0;
-  document.getElementById("ta-extend").onclick=extendAllExpiring;
+  document.getElementById("ta-extend").onclick=function(){extendBannerItems(false);};
+  document.getElementById("ta-extend-expired").onclick=function(){extendBannerItems(true);};
   document.getElementById("ta-review").onclick=startReview;
   document.getElementById("rv-back").onclick=function(){rvGo(rv.i-1);};
   document.getElementById("rv-fwd").onclick=function(){rvGo(rv.i+1);};
@@ -22110,20 +22222,26 @@ function loadHeldQueue(force) {
   })();
   return ux.queueBusy;
 }
-// What ends within 3 hours: the browser sign-in and each live AI session (expiry or idle deadline).
+// What already expired or ends within 3 hours: the browser sign-in and each non-revoked AI session.
 function expiringSoon(now) {
   const out=[];
-  if (ux.sessExp>now && ux.sessExp-now<UX416.WARN_MS) out.push({kind:"browser", at:ux.sessExp, canExtend:ux.sessLimit>ux.sessExp, exp:ux.sessExp, limit:ux.sessLimit,
+  if (ux.sessExp>now && ux.sessExp-now<UX416.WARN_MS) out.push({kind:"browser", expired:false, at:ux.sessExp, canExtend:ux.sessLimit>ux.sessExp, exp:ux.sessExp, limit:ux.sessLimit,
     week:UX416R.fullWeek({kind:"browser", exp:ux.sessExp, limit:ux.sessLimit}, now)});
   ux.agents.forEach(function(a){
-    if (a.revoked || a.expired) return;
-    const at=Math.min.apply(null, [a.expires_at, a.idle_end].map(function(x){return Date.parse(x||"");}).filter(Number.isFinite));
-    if (at>now && at-now<UX416.WARN_MS) out.push({kind:"agent", id:a.id, name:a.agent, at:at, canExtend:true, dated:!!String(a.expires_at||"").trim(),
+    if (a.revoked) return;
+    const times=[a.expires_at, a.idle_end].map(function(x){return Date.parse(x||"");}).filter(Number.isFinite);
+    const at=times.length ? Math.min.apply(null, times) : 0;
+    const isExp=!!a.expired || (times.length>0 && at<=now);
+    if (!isExp && !(times.length>0 && at-now<UX416.WARN_MS)) return;
+    out.push({kind:"agent", id:a.id, name:a.agent, expired:isExp, at:at, canExtend:true, dated:!!String(a.expires_at||"").trim(),
       expires_at:a.expires_at, idle_hours:a.idle_hours,
       week:UX416R.fullWeek({kind:"agent", expires_at:a.expires_at, idle_hours:a.idle_hours}, now)});
   });
-  // Soonest first, but the owner's own sign-in always leads the sentence.
-  return out.sort(function(x,y){return (x.kind==="browser" ? -1 : 0)-(y.kind==="browser" ? -1 : 0) || x.at-y.at;});
+  // Owner's sign-in first, then already-expired sessions, then soonest-ending first.
+  return out.sort(function(x,y){
+    return (x.kind==="browser" ? -1 : 0)-(y.kind==="browser" ? -1 : 0) ||
+      (x.expired ? -1 : 0)-(y.expired ? -1 : 0) || x.at-y.at;
+  });
 }
 // Write only on change: these sit in role=status regions, and a rewrite is re-announced (#807).
 function uxSetText(el, v) { if (el.textContent!==v) el.textContent=v; }
@@ -22146,7 +22264,12 @@ function paintTopAlerts() {
         return li;
       }));
     }
-    uxSetText(document.getElementById("ta-expiry-head"), "Ending within 3 hours"+(rows.length>1 ? " ("+rows.length+")" : ""));
+    uxSetText(document.getElementById("ta-expiry-head"), UX416R.heading(soon));
+    const expCnt=soon.filter(function(x){return x.expired && x.canExtend;}).length;
+    const soonCnt=soon.filter(function(x){return !x.expired;}).length;
+    const extOnly=document.getElementById("ta-extend-expired");
+    uxSetHidden(extOnly, !(expCnt>0 && soonCnt>0));
+    if (expCnt>0 && soonCnt>0) uxSetText(extOnly, "Extend expired ("+expCnt+")");
     const ext=document.getElementById("ta-extend");
     uxSetHidden(ext, !soon.some(function(x){return x.canExtend;}));
     uxSetText(ext, UX416R.label(soon));
@@ -22161,15 +22284,29 @@ function paintTopAlerts() {
   uxSetHidden(held, !n || rv.on);
   uxSetHidden(document.getElementById("top-alerts"), ex.hidden && held.hidden);
 }
-// One click, no confirmation: every item ending within 3 hours is extended. The message comes
-// from UX416R.report, which states each item's real new deadline (#797).
-async function extendAllExpiring() {
-  const btn=document.getElementById("ta-extend");
-  const items=expiringSoon(Date.now()).filter(function(x){return x.canExtend;});
-  if (!items.length || btn.disabled) return;
-  btn.disabled=true;
+// One click, no confirmation: extends all expired agents (in one atomic batch call) and, unless
+// onlyExpired is true, every item ending within 3 hours. UX416R.report states real new deadlines.
+async function extendBannerItems(onlyExpired) {
+  const btnAll=document.getElementById("ta-extend"), btnExp=document.getElementById("ta-extend-expired");
+  const items=expiringSoon(Date.now()).filter(function(x){return x.canExtend && (!onlyExpired || x.expired);});
+  if (!items.length || btnAll.disabled || btnExp.disabled) return;
+  btnAll.disabled=true; btnExp.disabled=true;
   const results=[];
-  for (const x of items) {
+  const expAgents=items.filter(function(x){return x.kind==="agent" && x.expired;});
+  const otherItems=items.filter(function(x){return !(x.kind==="agent" && x.expired);});
+  if (expAgents.length) {
+    let batchOk=false, doneIds=new Set();
+    try {
+      const r=await apiFetch("/api/agents", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"extend_expired", hours:UX416.WEEK_H})});
+      const j=await r.json().catch(function(){return {};});
+      batchOk=r.ok;
+      ((j && j.extended)||[]).forEach(function(e){if (e && e.id) doneIds.add(e.id);});
+    } catch (e) {}
+    expAgents.forEach(function(x){
+      results.push({kind:"agent", id:x.id, name:x.name, ok:batchOk && (doneIds.size===0 || doneIds.has(x.id)), code:"", before:0, after:0});
+    });
+  }
+  for (const x of otherItems) {
     const res={kind:x.kind, id:x.id||"", name:x.name||"", ok:false, code:"", before:x.kind==="browser" ? ux.sessExp : 0, after:0};
     try {
       if (x.kind==="browser") {
@@ -22185,11 +22322,13 @@ async function extendAllExpiring() {
     } catch (e) {}
     results.push(res);
   }
-  btn.disabled=false;
+  btnAll.disabled=false; btnExp.disabled=false;
   // Times come only from a fresh read; if it fails, the result is confirmed without times (#799).
   const fresh=await loadAgentsForBanner(true);
+  if (expAgents.length) { loadBoardTokens(); refreshState(); }
   toast(UX416R.report(results, fresh, Date.now(), uxTime));
 }
+async function extendAllExpiring() { return extendBannerItems(false); }
 function ux416AfterRender() {
   if (!ux.admin) return;
   loadHeldQueue(false).then(function(){ if (rv.on) rvMerge(); });
