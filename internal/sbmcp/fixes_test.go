@@ -133,3 +133,60 @@ func TestInviteLinkIsNotAnArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A write without a usable answer has an unknown outcome, whether or not the board kept it, and is never resent.
+func TestLostAnswerIsUnknownAndNotRetried(t *testing.T) {
+	var asked, kept atomic.Int32
+	var now atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		asked.Add(1)
+		mode := now.Load().(string)
+		if strings.HasPrefix(mode, "kept") {
+			kept.Add(1)
+		}
+		switch mode {
+		case "kept, cut off":
+			w.Header().Set("Content-Length", "500")
+			_, _ = io.WriteString(w, `{"jsonrpc":`)
+		case "kept, empty":
+		case "kept, garbage":
+			_, _ = io.WriteString(w, "<html>")
+		case "not kept, 502":
+			w.WriteHeader(http.StatusBadGateway)
+		case "not kept, 500 with an error object":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"error":{"code":-1,"message":"disk"}}`)
+		default:
+			c, _, _ := w.(http.Hijacker).Hijack()
+			_ = c.Close()
+		}
+	}))
+	defer srv.Close()
+	call := func(tool string) string {
+		c := NewUpstreamCaller(srv.URL, "ab_b0000000000_claude-1_secret", nil, false)
+		b, _ := json.Marshal(c.Call(context.Background(), map[string]any{"jsonrpc": "2.0", "id": "1", "method": "tools/call", "params": map[string]any{"name": tool, "arguments": map[string]any{}}}))
+		return string(b)
+	}
+	for _, mode := range []string{"kept, cut off", "kept, empty", "kept, garbage", "kept, no answer", "not kept, no answer", "not kept, 502", "not kept, 500 with an error object"} {
+		now.Store(mode)
+		for _, tool := range []string{"board_post", "board_checkin", "board_pong"} {
+			asked.Store(0)
+			kept.Store(0)
+			a := call(tool)
+			if !strings.Contains(a, unknown) || strings.Contains(a, `"retryable":true`) {
+				t.Errorf("%s, %s: %s", mode, tool, a)
+			}
+			if want := int32(strings.Count(mode[:4], "kept")); asked.Load() != 1 || kept.Load() != want {
+				t.Errorf("%s, %s: asked %d times, kept %d", mode, tool, asked.Load(), kept.Load())
+			}
+		}
+		if a := call("board_read"); strings.Contains(a, unknown) {
+			t.Errorf("%s: a read cannot have gone through: %s", mode, a)
+		}
+	}
+	srv.Close()
+	if a := call("board_post"); !strings.Contains(a, "Nothing was sent") || strings.Contains(a, unknown) {
+		t.Error(a)
+	}
+}

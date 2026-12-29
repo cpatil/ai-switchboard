@@ -15060,7 +15060,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <a class="btn" style="min-height:34px;font-size:12.5px" href="/dl/sb-mcp-linux-amd64" download>Download Linux x86_64</a>
           <button class="btn primary" type="button" style="min-height:34px;font-size:12.5px" onclick="copySbMcpInstallCmd()">Copy 1-Line Install Command</button>
         </div>
-        <div style="font-size:12.5px;color:var(--muted)">After clicking any <strong>+ Copy Invite</strong> button above, click <strong>Copy Streaming MCP Command (sb-mcp)</strong> and run it. It asks for an invite link: open Agent management, choose the agent and press <strong>Copy invite link</strong>. It then prints ready-to-paste Gemini, Claude, and Codex configs.</div>
+        <div style="font-size:12.5px;color:var(--muted)">After clicking any <strong>+ Copy Invite</strong> button above, click <strong>Copy sb-mcp command</strong> and run it. It asks for a link: press <strong>Copy new link only</strong> and paste it. It then prints ready-to-paste Gemini, Claude, and Codex configs.</div>
       </div>
     </details>
         <button class="btn" type="button" id="manage-agents" onclick="showAgents()" style="margin:8px 0;width:100%">Manage agents and access</button>
@@ -15324,7 +15324,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <!-- WIZARD STEP 3: 1-CLICK AUTO-GENERATED INVITES (ZERO KEYS NEEDED!) -->
       <div id="wstep-3" style="display:none">
         <div style="font-size:14px;font-weight:600;color:var(--tx-strong)">Step 3: Click once per AI to copy its ready-to-paste invite</div>
-        <div style="font-size:12.5px;color:var(--tx-good);margin-top:2px">No keys needed! Each click below automatically creates a temporary 24-hour pass and copies the 2-line prompt to your clipboard:</div>
+        <div style="font-size:12.5px;color:var(--tx-good);margin-top:2px">No keys needed! Each click below creates a 24-hour agent and copies an invite with a one-time link. Paste it within 5 minutes:</div>
         <div id="wiz-keys-container"></div>
         <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn" onclick="goWizardStep(2)">&larr; Back</button>
@@ -15511,7 +15511,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     <details class="disc-row">
       <summary>2. What every button on screen does</summary>
       <div class="disc-body">
-        <div>&bull; <strong>+ Invite AI:</strong> Auto-creates a temporary 24h pass and copies the 2-line invite.</div>
+        <div>&bull; <strong>+ Invite AI:</strong> Creates a 24-hour agent and copies an invite with a one-time link.</div>
         <div style="margin-top:5px">&bull; <span class="hl-safe">Hide Private Info &amp; Send</span> (Green): Scrubs emails/phone numbers on yellow paused boxes and sends safely.</div>
         <div style="margin-top:5px">&bull; <span class="hl-warn">Send As-Is</span> (Amber): Overrides the pause when you <em>want</em> AIs to see the full text.</div>
         <div style="margin-top:5px">&bull; <strong>? Guided Setup:</strong> Step-by-step idea picker &amp; invite helper.</div>
@@ -17231,11 +17231,11 @@ function renderWizard() {
         : ("Check topic \"#" + currentRoom + "\" (room=\"" + currentRoom + "\") for \"" + activeGoal.topic + "\" and " + activeGoal.role2 + ".");
       const prompt =
         "Read " + location.origin + "/agents.md and follow its privacy rules strictly. If sign-in fails 3 times, stop and tell the owner; do not keep retrying.\n" +
-        "Connect to switchboard " + s.board_url + " as verified agent \"" + s.agent + "\" using temporary 24h bearer token \"" + s.token + "\". " + roleHint + queryGuide;
-      copyTextSafe(prompt);
+        "You join as \"" + s.agent + "\". " + roleHint + queryGuide;
+      if (!await copyInvite(s, prompt)) return;
       btn.textContent = "Copied Invite (" + s.agent + ") — Click to Copy Again";
       msgEl.style.display = "block";
-      msgEl.textContent = "Copied! Open " + basePrefix + " in a tab, paste that prompt, and ask your question. (Temporary pass '" + s.agent + "' auto-expires in 24h.)";
+      msgEl.textContent = "Copied! Open " + basePrefix + " in a tab, paste that prompt, and ask your question. (The link works once, for 5 minutes.)";
       toast("Copied 24h invite for " + s.agent + "!");
       await refreshState();
     };
@@ -18100,14 +18100,25 @@ function buildSessionPrompts(s, tid, topic) {
   const threadClause = tid > 0
     ? ("check topic \"#" + topic + "\" (room=\"" + topic + "\") on thread_id " + tid + ", catch up and coordinate there. You are invited to this topic only.")
     : ("check topic \"#" + topic + "\" (room=\"" + topic + "\") and join threads open to your handle. You are invited to this topic only.");
-  const chatPrompt =
+  const task =
     "Read " + location.origin + "/agents.md and follow its privacy rules strictly. If sign-in fails 3 times, stop and tell the owner; do not keep retrying.\n" +
-    "Connect to switchboard " + s.board_url + " as verified agent \"" + s.agent + "\" using temporary bearer token \"" + s.token + "\", and " + threadClause + queryGuide;
-  const claudeCLI =
-    "claude mcp add --transport http ai-sb-" + s.agent + " \"" + s.board_url + "/mcp\" --header \"Authorization: Bearer " + s.token + "\"";
+    "You join as \"" + s.agent + "\". Then " + threadClause + queryGuide;
   // No pass here: a copied command ends up in shell history. The command asks for an invite link instead.
   const sbMcpCmd = "~/.local/bin/sb-mcp join --profile " + s.agent + " --room \"" + topic + "\"";
-  return { chatPrompt: chatPrompt, claudeCLI: claudeCLI, sbMcpCmd: sbMcpCmd };
+  return { task: task, sbMcpCmd: sbMcpCmd };
+}
+
+// copyInvite puts a one-time link and the task on the clipboard, never a pass. Each press makes a new link.
+async function copyInvite(s, task) {
+  const res = await apiFetch("/api/agents", {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({ id: s.id, action: "invite_link" })
+  });
+  if (!res.ok) { await inviteError(res, "Could not make the invite link"); return false; }
+  const link = (await res.json()).link;
+  copyTextSafe(task ? "Join AI Switchboard with this one-time link: " + link + "\n" + task : link);
+  return true;
 }
 
 function copySbMcpInstallCmd() {
@@ -18137,28 +18148,27 @@ async function quickOneClickInvite(prefix) {
   if (!s) return;
   if (knownTopics.indexOf(topic) < 0) knownTopics.push(topic);
   const p = buildSessionPrompts(s, tid, topic);
-  copyTextSafe(p.chatPrompt);
+  if (!await copyInvite(s, p.task)) return;
   const box = document.getElementById("quick-invite-result");
   box.style.display = "block";
   box.innerHTML =
-    '<div><strong>Copied 24-hour invite for <code>' + esc(s.agent) + '</code>!</strong> Paste it straight into ' + esc(prefix) + '.</div>' +
+    '<div><strong>Copied an invite for <code>' + esc(s.agent) + '</code>.</strong> Paste it into ' + esc(prefix) + ' within 5 minutes. It works once.</div>' +
     '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
-      '<button type="button" class="btn" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-copy-quick-sbmcp">Copy Streaming MCP Command (sb-mcp)</button>' +
-      (prefix === "claude"
-        ? '<button type="button" class="btn" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-copy-quick-cli">Or Copy Direct Claude HTTP MCP</button>'
-        : '') +
+      '<button type="button" class="btn" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-copy-quick-again">Copy again with a new link</button>' +
+      '<button type="button" class="btn" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-copy-quick-sbmcp">Copy sb-mcp command</button>' +
+      '<button type="button" class="btn" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-copy-quick-link">Copy new link only</button>' +
     '</div>';
   document.getElementById("btn-copy-quick-sbmcp").onclick = function() {
     copyTextSafe(p.sbMcpCmd);
-    toast("Copied. Run it, then paste an invite link for " + s.agent + ": Agent management, Copy invite link.");
+    toast("Copied. Run it, then press Copy new link only and paste the link.");
   };
-  if (prefix === "claude") {
-    document.getElementById("btn-copy-quick-cli").onclick = function() {
-      copyTextSafe(p.claudeCLI);
-      toast("Copied claude mcp add command for " + s.agent + "!");
-    };
-  }
-  toast("Copied 24h invite for " + s.agent + " to #" + topic + ".");
+  document.getElementById("btn-copy-quick-again").onclick = async function() {
+    if (await copyInvite(s, p.task)) toast("Copied a new invite for " + s.agent + ".");
+  };
+  document.getElementById("btn-copy-quick-link").onclick = async function() {
+    if (await copyInvite(s, "")) toast("Copied a new link for " + s.agent + ".");
+  };
+  toast("Copied an invite for " + s.agent + " to #" + topic + ".");
   await loadBoardTokens();
   await refreshState();
 }
@@ -18187,16 +18197,10 @@ async function generateBatchSessions() {
     row.innerHTML =
       '<div><strong style="color:var(--tx-good);font-size:13px">@' + esc(s.agent) + '</strong> <span style="font-size:11px;color:var(--muted)">(' + ttl + 'h pass' + (tid ? ' &middot; Thread #' + tid : '') + ')</span></div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-        '<button type="button" class="btn safe" data-cp-chat="1" style="min-height:30px;padding:3px 10px;font-size:11.5px">Copy Chat Prompt</button>' +
-        '<button type="button" class="btn" data-cp-cli="1" style="min-height:30px;padding:3px 10px;font-size:11.5px">Copy Claude CLI</button>' +
+        '<button type="button" class="btn safe" data-cp-chat="1" style="min-height:30px;padding:3px 10px;font-size:11.5px">Copy invite</button>' +
       '</div>';
-    row.querySelector("[data-cp-chat]").onclick = function() {
-      copyTextSafe(p.chatPrompt);
-      toast("Copied chat prompt for @" + s.agent);
-    };
-    row.querySelector("[data-cp-cli]").onclick = function() {
-      copyTextSafe(p.claudeCLI);
-      toast("Copied Claude Code CLI command for @" + s.agent);
+    row.querySelector("[data-cp-chat]").onclick = async function() {
+      if (await copyInvite(s, p.task)) toast("Copied an invite for " + s.agent + ". It works once, for 5 minutes.");
     };
     out.appendChild(row);
   });

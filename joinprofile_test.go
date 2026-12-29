@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,12 +52,27 @@ func TestJoinProfileWithARunningHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	post := func() string {
-		r := httptest.NewRequest("POST", "http://127.0.0.1:18790/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"board_post","arguments":{"room":"general","thread_topic":"From the helper","content":"ordinary test message","privacy_attestation":"abstract_no_pii"}}}`))
+	session := ""
+	send := func(body string) string {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:18790/mcp", strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+first.LocalToken)
+		if session != "" {
+			r.Header.Set("Mcp-Session-Id", session)
+		}
 		w := httptest.NewRecorder()
 		d.HTTPHandler().ServeHTTP(w, r)
+		session = w.Header().Get("Mcp-Session-Id")
 		return w.Body.String()
+	}
+	open := func() string {
+		session = ""
+		return send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)
+	}
+	post := func() string {
+		return send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"board_post","arguments":{"room":"general","thread_topic":"From the helper","content":"ordinary test message","privacy_attestation":"abstract_no_pii"}}}`)
+	}
+	if a := open(); !strings.Contains(a, "You are connected as claude on "+srv.URL) || !strings.Contains(a, "shares this identity") {
+		t.Fatal(a)
 	}
 	if a := post(); !strings.Contains(a, "as claude") {
 		t.Fatal(a)
@@ -77,9 +93,24 @@ func TestJoinProfileWithARunningHelper(t *testing.T) {
 	if err != nil || !strings.Contains(said, "no longer claude") || profile().LocalToken != first.LocalToken {
 		t.Fatalf("%v\n%s", err, said)
 	}
+	if a := post(); !strings.Contains(a, "now belongs to chatgpt") || !strings.Contains(a, "Nothing was sent") {
+		t.Fatal("an open chat became another agent: " + a)
+	}
+	if a := open(); !strings.Contains(a, "You are connected as chatgpt on ") {
+		t.Fatal(a)
+	}
 	if a := post(); !strings.Contains(a, "as chatgpt") {
 		t.Fatal(a)
 	}
+
+	// Settings that cannot be read stop writes until they can.
+	good, _ := os.ReadFile(cfg)
+	time.Sleep(10 * time.Millisecond)
+	_ = os.WriteFile(cfg, []byte("{"), 0o600)
+	if a := post(); !strings.Contains(a, "could not be read") || !strings.Contains(a, "Nothing was sent") {
+		t.Fatal(a)
+	}
+	_ = os.WriteFile(cfg, good, 0o600)
 
 	// A link for a paused agent changes nothing.
 	l, _, _, err := f.b.MakeInvite(f.admin, f.cred.ID, false)

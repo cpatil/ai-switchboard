@@ -45,6 +45,7 @@ type shimHandshakeAck struct {
 type mcpSession struct {
 	id        string
 	profileID string
+	who       string // the identity it started with
 	eventsCh  chan string
 	createdAt time.Time
 }
@@ -184,17 +185,21 @@ func (d *Daemon) lookupProfileByLocalToken(tok string) (string, Profile, bool) {
 	return "", Profile{}, false
 }
 
-func (d *Daemon) getProfile(profileID string) (Profile, bool) {
+// getProfile returns the profile as the settings file has it now. A non-nil error means that the file changed and
+// cannot be used; the profile is then the last known one.
+func (d *Daemon) getProfile(profileID string) (Profile, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	// "sb-mcp join" replaces a pass in the file while this runs; the old pass has ended by then.
-	if fi, err := os.Stat(d.cfgPath); err == nil && !fi.ModTime().Equal(d.cfgSeen) {
-		if fresh, err := LoadConfig(d.cfgPath); err == nil {
+	fi, err := os.Stat(d.cfgPath)
+	if err == nil && !fi.ModTime().Equal(d.cfgSeen) {
+		var fresh *ConfigFile
+		if fresh, err = LoadConfig(d.cfgPath); err == nil {
 			d.cfg, d.cfgSeen = fresh, fi.ModTime()
 		}
 	}
 	p, ok := d.cfg.Profiles[profileID]
-	return p, ok
+	return p, ok, err
 }
 
 func (d *Daemon) rtLocked(profileID string) *profileRuntime {
@@ -416,13 +421,18 @@ func (d *Daemon) serveAuthenticatedStream(ctx context.Context, hsLine []byte, br
 	d.adjustPresence(ctx, profID, +1, 0)
 	defer d.adjustPresence(ctx, profID, -1, 0)
 
+	was := ""
+	if p, ok, err := d.getProfile(profID); ok && err == nil {
+		was = p.who()
+	}
 	_ = ServeJSONRPCStream(connCtx, br, w, func(rCtx context.Context, req map[string]any) map[string]any {
-		return d.dispatchProfileRPC(rCtx, profID, req)
+		return d.dispatchProfileRPC(rCtx, profID, was, req)
 	})
 }
 
-func (d *Daemon) dispatchProfileRPC(ctx context.Context, profileID string, req map[string]any) map[string]any {
-	prof, ok := d.getProfile(profileID)
+// dispatchProfileRPC answers one message. was is the identity the chat started with, or empty if unknown.
+func (d *Daemon) dispatchProfileRPC(ctx context.Context, profileID, was string, req map[string]any) map[string]any {
+	prof, ok, cfgErr := d.getProfile(profileID)
 	idVal, hasID := req["id"]
 	if !ok {
 		if !hasID {
@@ -432,6 +442,18 @@ func (d *Daemon) dispatchProfileRPC(ctx context.Context, profileID string, req m
 	}
 	method, _ := req["method"].(string)
 	if method == "tools/call" {
+		stop := ""
+		if cfgErr != nil {
+			stop = "The connector's settings changed but could not be read, so it is not certain which agent this is. Nothing was sent. Tell the user: " + cfgErr.Error()
+		} else if was != "" && was != prof.who() {
+			stop = "This chat was connected as " + strings.Fields(was + " ?")[1] + ", but its profile " + profileID + " now belongs to " + prof.scope() + ". Nothing was sent. Tell the user. To go on as " + prof.Handle + ", they reconnect this connector or start a new chat."
+		}
+		if stop != "" {
+			if !hasID {
+				return nil
+			}
+			return makeRPCError(idVal, -32002, stop, map[string]any{"retryable": false})
+		}
 		params, _ := req["params"].(map[string]any)
 		if params != nil {
 			name, _ := params["name"].(string)
@@ -527,7 +549,12 @@ func (d *Daemon) dispatchProfileRPC(ctx context.Context, profileID string, req m
 		}
 		d.maybeHandleCheckinRequest(ctx, profileID, room, threadID, reqID)
 	}
-	return caller.Call(ctx, req)
+	resp := caller.Call(ctx, req)
+	if res, ok := resp["result"].(map[string]any); ok && method == "initialize" {
+		text, _ := res["instructions"].(string)
+		res["instructions"] = strings.TrimSpace("You are connected as " + prof.scope() + ". Every chat that uses the profile " + profileID + " on this computer shares this identity.\n" + text)
+	}
+	return resp
 }
 
 func (d *Daemon) handleDrainThreads(ctx context.Context, profileID string, prof Profile, idVal any, args map[string]any) map[string]any {
@@ -658,6 +685,8 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sessID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
+	prof, _, _ := d.getProfile(profID)
+	was := ""
 	if sessID != "" {
 		d.mu.Lock()
 		sess, exists := d.sessions[sessID]
@@ -670,6 +699,7 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Mcp-Session-Id belongs to a different profile", http.StatusForbidden)
 			return
 		}
+		was = sess.who
 	}
 
 	switch r.Method {
@@ -708,7 +738,7 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 			}
 			ch = make(chan string, 32)
 			d.mu.Lock()
-			d.sessions[newID] = &mcpSession{id: newID, profileID: profID, eventsCh: ch, createdAt: time.Now()}
+			d.sessions[newID] = &mcpSession{id: newID, profileID: profID, who: prof.who(), eventsCh: ch, createdAt: time.Now()}
 			d.mu.Unlock()
 			sessID = newID
 		}
@@ -763,7 +793,7 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 				wg.Add(1)
 				go func(idx int, reqItem map[string]any) {
 					defer wg.Done()
-					res[idx] = d.dispatchProfileRPC(r.Context(), profID, reqItem)
+					res[idx] = d.dispatchProfileRPC(r.Context(), profID, was, reqItem)
 				}(i, item)
 			}
 			wg.Wait()
@@ -795,6 +825,7 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 				d.sessions[minted] = &mcpSession{
 					id:        minted,
 					profileID: profID,
+					who:       prof.who(),
 					eventsCh:  make(chan string, 32),
 					createdAt: time.Now(),
 				}
@@ -805,7 +836,7 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 		if sessID != "" {
 			w.Header().Set("Mcp-Session-Id", sessID)
 		}
-		resp := d.dispatchProfileRPC(r.Context(), profID, single)
+		resp := d.dispatchProfileRPC(r.Context(), profID, was, single)
 		if resp == nil {
 			w.WriteHeader(http.StatusAccepted)
 			return
@@ -844,7 +875,7 @@ func (d *Daemon) watchUpstreamEvents(ctx context.Context, profileID string) {
 		if ctx.Err() != nil {
 			return
 		}
-		prof, ok := d.getProfile(profileID)
+		prof, ok, _ := d.getProfile(profileID)
 		if !ok || prof.BoardURL == "" || prof.UpstreamToken == "" {
 			return
 		}

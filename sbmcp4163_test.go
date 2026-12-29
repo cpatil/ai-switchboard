@@ -63,7 +63,7 @@ func TestMCP4163AnnotationsAndDownloads(t *testing.T) {
 	if !strings.Contains(page, `id="streaming-mcp-box"`) || !strings.Contains(page, "/dl/sb-mcp-darwin-arm64") {
 		t.Fatalf("dashboard missing streaming-mcp-box in Invite AI drawer")
 	}
-	if strings.Contains(page, "sb-mcp init-auth") || !strings.Contains(page, "sb-mcp join --profile") {
+	if strings.Contains(page, "s.token") || strings.Contains(page, "sb-mcp init-auth") || !strings.Contains(page, "sb-mcp join --profile") {
 		t.Fatal("the page offers a command with a pass in it")
 	}
 	rec := httptest.NewRecorder()

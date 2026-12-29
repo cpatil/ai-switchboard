@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -197,13 +198,34 @@ func (u *UpstreamCaller) Call(ctx context.Context, req map[string]any) map[strin
 		httpReq.Header.Set("Mcp-Method", method)
 	}
 
+	httpReq.GetBody = nil // the transport must never send the message a second time
+
+	// failed reports a call without a usable answer. The board may have kept a write by then, and only a
+	// reader of the thread can tell.
+	write := toolName != "" && !ReadOnlyTools[toolName]
+	failed := func(code int, msg string, sent bool, data map[string]any) map[string]any {
+		if data == nil {
+			data = map[string]any{}
+		}
+		data["retryable"] = !write || !sent
+		if write && sent {
+			msg += ". " + unknown
+			data["outcome"] = "unknown"
+		}
+		return makeRPCError(idVal, code, msg, data)
+	}
+
 	resp, err := u.Client.Do(httpReq)
 	if err != nil {
 		if !hasID {
 			return nil
 		}
 		cleanErr := scrubSecrets(err.Error(), u.UpstreamToken, "")
-		return makeRPCError(idVal, -32000, "upstream transport error: "+cleanErr, map[string]any{"retryable": toolName != "board_post"})
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return failed(-32000, "the board could not be reached. Nothing was sent. "+cleanErr, false, nil)
+		}
+		return failed(-32000, "upstream transport error: "+cleanErr, true, nil)
 	}
 	defer resp.Body.Close()
 	respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
@@ -211,7 +233,7 @@ func (u *UpstreamCaller) Call(ctx context.Context, req map[string]any) map[strin
 		if !hasID {
 			return nil
 		}
-		return makeRPCError(idVal, -32000, "failed reading upstream response", nil)
+		return failed(-32000, "failed reading upstream response", true, nil)
 	}
 
 	if !hasID {
@@ -226,6 +248,9 @@ func (u *UpstreamCaller) Call(ctx context.Context, req map[string]any) map[strin
 			if rpcErr, ok := parsed["error"].(map[string]any); ok && rpcErr != nil {
 				parsed["id"] = idVal
 				parsed["jsonrpc"] = "2.0"
+				if why, _ := rpcErr["message"].(string); write && resp.StatusCode >= 500 {
+					rpcErr["message"] = why + ". " + unknown
+				}
 				return parsed
 			}
 			if eStr, ok := parsed["error"].(string); ok && eStr != "" {
@@ -239,16 +264,20 @@ func (u *UpstreamCaller) Call(ctx context.Context, req map[string]any) map[strin
 			msg = fmt.Sprintf("upstream HTTP %d: %s", resp.StatusCode, snippet)
 		}
 		msg = scrubSecrets(msg, u.UpstreamToken, "")
-		return makeRPCError(idVal, -32000-resp.StatusCode, msg, map[string]any{"http_status": resp.StatusCode})
+		data := map[string]any{"http_status": resp.StatusCode}
+		if resp.StatusCode >= 500 {
+			return failed(-32000-resp.StatusCode, msg, true, data)
+		}
+		return makeRPCError(idVal, -32000-resp.StatusCode, msg, data)
 	}
 
 	if len(trimmed) == 0 {
-		return makeRPCError(idVal, -32603, "empty JSON-RPC body from upstream on request with ID", nil)
+		return failed(-32603, "empty JSON-RPC body from upstream on request with ID", true, nil)
 	}
 
 	var rpcResp map[string]any
 	if err := json.Unmarshal(trimmed, &rpcResp); err != nil {
-		return makeRPCError(idVal, -32700, "invalid JSON returned by upstream MCP server", nil)
+		return failed(-32700, "invalid JSON returned by upstream MCP server", true, nil)
 	}
 	rpcResp["id"] = idVal
 	if _, ok := rpcResp["jsonrpc"]; !ok {

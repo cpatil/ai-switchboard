@@ -1,6 +1,9 @@
 package sbmcp
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 const (
 	DefaultListenAddr = "127.0.0.1:18790"
@@ -43,6 +46,18 @@ type Profile struct {
 	ArenaStrictTools []string   `json:"arena_strict_tools,omitempty"`
 	Generation       uint64     `json:"generation"`
 	Wake             WakeConfig `json:"wake,omitempty"`
+}
+
+// who tells two agents apart; a new pass for the same agent does not change it.
+func (p Profile) who() string { return strings.ToLower(p.BoardURL) + " " + p.Handle }
+
+// scope describes the access in words for the user.
+func (p Profile) scope() string {
+	topics := "the topics this agent is invited to"
+	if len(p.AllowedRooms) > 0 {
+		topics = "#" + strings.Join(p.AllowedRooms, ", #")
+	}
+	return fmt.Sprintf("%s on %s, with %s", p.Handle, p.BoardURL, topics)
 }
 
 type ConfigFile struct {
