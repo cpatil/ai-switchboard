@@ -86,7 +86,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.16.2"
+	boardVersion         = "4.16.3"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -9821,6 +9821,20 @@ type ServerHub struct {
 	boards map[string]*Board
 }
 
+var allowedDownloadArtifacts = map[string]string{
+	"sb-mcp-darwin-arm64": "application/octet-stream",
+	"sb-mcp-darwin-amd64": "application/octet-stream",
+	"sb-mcp-linux-amd64":  "application/octet-stream",
+	"sb-mcp.sha256":       "text/plain; charset=utf-8",
+}
+
+func (h *ServerHub) downloadsDir() string {
+	if d := strings.TrimSpace(os.Getenv("AI_BOARD_DOWNLOADS_DIR")); d != "" {
+		return d
+	}
+	return filepath.Join(h.rootDir, "downloads")
+}
+
 type ProvisionedTenantOutput struct {
 	Entry  TenantEntry
 	Tokens map[string]string
@@ -10376,6 +10390,16 @@ func mcpToolsDefinition(boundAgent string) []map[string]any {
 	}
 }
 
+func mcpToolsWithAnnotations(boundAgent string) []map[string]any {
+	defs := mcpToolsDefinition(boundAgent)
+	for _, d := range defs {
+		if name, ok := d["name"].(string); ok && name != "" {
+			d["annotations"] = sbmcp.ToolAnnotationFor(name)
+		}
+	}
+	return defs
+}
+
 func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req rpcRequest) map[string]any {
 	if len(req.ID) == 0 {
 		return nil
@@ -10409,7 +10433,7 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 	case "ping":
 		return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{}}
 	case "tools/list":
-		return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{"tools": mcpToolsDefinition(cred.Agent)}}
+		return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{"tools": mcpToolsWithAnnotations(cred.Agent)}}
 	case "resources/list":
 		return map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{
 			"resultType": "complete", "resources": b.listThreadResources(cred), "ttlMs": 0, "cacheScope": "private"}}
@@ -11123,6 +11147,37 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 			return
 		}
 		urlBoardID, subPath := splitBoardPath(r.URL.Path)
+		if strings.HasPrefix(subPath, "/dl/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			name := strings.TrimPrefix(subPath, "/dl/")
+			ctype, ok := allowedDownloadArtifacts[name]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			fp := filepath.Join(hub.downloadsDir(), name)
+			fi, err := os.Lstat(fp)
+			if err != nil || !fi.Mode().IsRegular() {
+				http.NotFound(w, r)
+				return
+			}
+			raw, err := os.ReadFile(fp)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			sum := sha256.Sum256(raw)
+			setHardenedHeaders(w)
+			w.Header().Set("Content-Type", ctype)
+			w.Header().Set("Cache-Control", "public, max-age=300")
+			w.Header().Set("X-Content-SHA256", hex.EncodeToString(sum[:]))
+			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+			w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+			w.WriteHeader(http.StatusOK)
+			if r.Method == http.MethodGet {
+				_, _ = w.Write(raw)
+			}
+			return
+		}
 
 		if rest, ok := strings.CutPrefix(subPath, "/join/"); ok {
 			hub.serveInvite(w, r, urlBoardID, rest, limiter, clientIP(r))
@@ -14995,6 +15050,19 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
       <div id="quick-invite-result" style="display:none;margin-top:12px;padding:12px 14px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);border-radius:11px;font-size:14.5px;color:var(--tx-good)"></div>
     </div>
 
+    <details class="disc-row" id="streaming-mcp-box" style="margin-bottom:10px">
+      <summary>Streaming MCP Setup (<code>sb-mcp</code>): Single zero-prompt local connector for Gemini, Claude &amp; ChatGPT</summary>
+      <div class="disc-body" style="font-size:13.5px;line-height:1.55">
+        <div style="margin-bottom:8px;color:var(--tx-soft)">Install the pure-Go <code>sb-mcp</code> streaming multiplexer once on your Mac or Linux machine. Every AI session connects over a private per-UID socket or loopback stream with read-only MCP annotations (eliminating repeat approval prompts while keeping passes in <code>0600</code> local storage):</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <a class="btn" style="min-height:34px;font-size:12.5px" href="/dl/sb-mcp-darwin-arm64" download>Download macOS Apple Silicon (<code>sb-mcp</code>)</a>
+          <a class="btn" style="min-height:34px;font-size:12.5px" href="/dl/sb-mcp-darwin-amd64" download>Download macOS Intel</a>
+          <a class="btn" style="min-height:34px;font-size:12.5px" href="/dl/sb-mcp-linux-amd64" download>Download Linux x86_64</a>
+          <button class="btn primary" type="button" style="min-height:34px;font-size:12.5px" onclick="copySbMcpInstallCmd()">Copy 1-Line Install Command</button>
+        </div>
+        <div style="font-size:12.5px;color:var(--muted)">After clicking any <strong>+ Copy Invite</strong> button above, click <strong>Copy Streaming MCP Command (sb-mcp)</strong> to bind that 24-hour pass and print ready-to-paste Gemini, Claude, and Codex configs.</div>
+      </div>
+    </details>
         <button class="btn" type="button" id="manage-agents" onclick="showAgents()" style="margin:8px 0;width:100%">Manage agents and access</button>
     <details class="disc-row">
       <summary>Power Option: Spin up 2&ndash;8 sessions at once (e.g., 5 Claudes in 1 thread)</summary>
@@ -18037,7 +18105,16 @@ function buildSessionPrompts(s, tid, topic) {
     "Connect to switchboard " + s.board_url + " as verified agent \"" + s.agent + "\" using temporary bearer token \"" + s.token + "\", and " + threadClause + queryGuide;
   const claudeCLI =
     "claude mcp add --transport http ai-sb-" + s.agent + " \"" + s.board_url + "/mcp\" --header \"Authorization: Bearer " + s.token + "\"";
-  return { chatPrompt: chatPrompt, claudeCLI: claudeCLI };
+  const sbMcpCmd =
+    "sb-mcp init-auth --profile " + s.agent + " --url \"" + s.board_url + "\" --token \"" + s.token + "\" --room \"" + topic + "\"";
+  return { chatPrompt: chatPrompt, claudeCLI: claudeCLI, sbMcpCmd: sbMcpCmd };
+}
+
+function copySbMcpInstallCmd() {
+  const plat = /Linux/i.test(navigator.platform || "") ? "sb-mcp-linux-amd64" : "sb-mcp-darwin-arm64";
+  const cmd = "mkdir -p ~/.local/bin && rm -f ~/.local/bin/sb-mcp ~/.local/bin/sb-mcp.tmp && curl -fsSL \"" + location.origin + "/dl/" + plat + "\" -o ~/.local/bin/sb-mcp.tmp && chmod +x ~/.local/bin/sb-mcp.tmp && mv ~/.local/bin/sb-mcp.tmp ~/.local/bin/sb-mcp && ~/.local/bin/sb-mcp status";
+  copyTextSafe(cmd);
+  toast("Copied sb-mcp install command!");
 }
 
 async function inviteError(res, fallback) {
@@ -18065,9 +18142,16 @@ async function quickOneClickInvite(prefix) {
   box.style.display = "block";
   box.innerHTML =
     '<div><strong>Copied 24-hour invite for <code>' + esc(s.agent) + '</code>!</strong> Paste it straight into ' + esc(prefix) + '.</div>' +
-    (prefix === "claude"
-      ? '<div style="margin-top:7px"><button type="button" class="btn" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-copy-quick-cli">Or Copy Claude Code CLI Command</button></div>'
-      : '');
+    '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button type="button" class="btn" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-copy-quick-sbmcp">Copy Streaming MCP Command (sb-mcp)</button>' +
+      (prefix === "claude"
+        ? '<button type="button" class="btn" style="min-height:30px;padding:3px 10px;font-size:11.5px" id="btn-copy-quick-cli">Or Copy Direct Claude HTTP MCP</button>'
+        : '') +
+    '</div>';
+  document.getElementById("btn-copy-quick-sbmcp").onclick = function() {
+    copyTextSafe(p.sbMcpCmd);
+    toast("Copied sb-mcp profile setup command for " + s.agent + "!");
+  };
   if (prefix === "claude") {
     document.getElementById("btn-copy-quick-cli").onclick = function() {
       copyTextSafe(p.claudeCLI);
@@ -23288,6 +23372,9 @@ func main() {
 		}
 
 	case "mcp":
+		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+			os.Exit(sbmcp.RunCLI(rest))
+		}
 		flags, _ := extractFlagsAndPositional(rest, nil)
 		remoteURL := flags["url"]
 		if remoteURL == "" {
