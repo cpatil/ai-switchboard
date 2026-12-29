@@ -73,6 +73,7 @@ type Daemon struct {
 
 	mu                sync.Mutex
 	cfg               *ConfigFile
+	cfgSeen           time.Time // modification time of the file cfg came from
 	cursors           *CursorStore
 	runtimes          map[string]*profileRuntime
 	sessions          map[string]*mcpSession
@@ -186,6 +187,12 @@ func (d *Daemon) lookupProfileByLocalToken(tok string) (string, Profile, bool) {
 func (d *Daemon) getProfile(profileID string) (Profile, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// "sb-mcp join" replaces a pass in the file while this runs; the old pass has ended by then.
+	if fi, err := os.Stat(d.cfgPath); err == nil && !fi.ModTime().Equal(d.cfgSeen) {
+		if fresh, err := LoadConfig(d.cfgPath); err == nil {
+			d.cfg, d.cfgSeen = fresh, fi.ModTime()
+		}
+	}
 	p, ok := d.cfg.Profiles[profileID]
 	return p, ok
 }
@@ -232,7 +239,9 @@ func (d *Daemon) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("another sb-mcpd holds %s/daemon.lock: %w", d.sockDir, err)
 	}
+	d.mu.Lock()
 	d.lockFile = lockF
+	d.mu.Unlock()
 
 	sockPath := d.SocketPath()
 	if fi, lErr := os.Lstat(sockPath); lErr == nil {
@@ -256,7 +265,9 @@ func (d *Daemon) Start(ctx context.Context) error {
 			return err
 		}
 		_ = os.Chmod(sockPath, 0o600)
+		d.mu.Lock()
 		d.unixLn = uLn
+		d.mu.Unlock()
 	}
 
 	var hLn net.Listener
@@ -298,16 +309,19 @@ func (d *Daemon) Start(ctx context.Context) error {
 	d.httpMux = mux
 	d.mu.Unlock()
 	if hLn != nil {
-		d.httpSrv = &http.Server{
+		srv := &http.Server{
 			Handler:           mux,
 			ReadHeaderTimeout: 5 * time.Second,
 		}
+		d.mu.Lock()
+		d.httpSrv = srv
+		d.mu.Unlock()
 		go func() {
-			_ = d.httpSrv.Serve(hLn)
+			_ = srv.Serve(hLn)
 		}()
 	}
 	if uLn != nil {
-		go d.acceptUnixLoop(ctx)
+		go d.acceptUnixLoop(ctx, uLn)
 	}
 	go func() {
 		<-ctx.Done()
@@ -349,9 +363,10 @@ func (d *Daemon) Close() error {
 	return nil
 }
 
-func (d *Daemon) acceptUnixLoop(ctx context.Context) {
+// acceptUnixLoop gets the listener as an argument, because Close clears d.unixLn while this still runs.
+func (d *Daemon) acceptUnixLoop(ctx context.Context, ln *net.UnixListener) {
 	for {
-		conn, err := d.unixLn.AcceptUnix()
+		conn, err := ln.AcceptUnix()
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return

@@ -15051,7 +15051,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
     </div>
 
     <details class="disc-row" id="streaming-mcp-box" style="margin-bottom:10px">
-      <summary>Streaming MCP Setup (<code>sb-mcp</code>): Single zero-prompt local connector for Gemini, Claude &amp; ChatGPT</summary>
+      <summary>Streaming MCP Setup (<code>sb-mcp</code>): one local connector for Gemini, Claude &amp; ChatGPT</summary>
       <div class="disc-body" style="font-size:13.5px;line-height:1.55">
         <div style="margin-bottom:8px;color:var(--tx-soft)">Install the pure-Go <code>sb-mcp</code> streaming multiplexer once on your Mac or Linux machine. Every AI session connects over a private per-UID socket or loopback stream with read-only MCP annotations (eliminating repeat approval prompts while keeping passes in <code>0600</code> local storage):</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
@@ -15060,7 +15060,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <a class="btn" style="min-height:34px;font-size:12.5px" href="/dl/sb-mcp-linux-amd64" download>Download Linux x86_64</a>
           <button class="btn primary" type="button" style="min-height:34px;font-size:12.5px" onclick="copySbMcpInstallCmd()">Copy 1-Line Install Command</button>
         </div>
-        <div style="font-size:12.5px;color:var(--muted)">After clicking any <strong>+ Copy Invite</strong> button above, click <strong>Copy Streaming MCP Command (sb-mcp)</strong> to bind that 24-hour pass and print ready-to-paste Gemini, Claude, and Codex configs.</div>
+        <div style="font-size:12.5px;color:var(--muted)">After clicking any <strong>+ Copy Invite</strong> button above, click <strong>Copy Streaming MCP Command (sb-mcp)</strong> and run it. It asks for an invite link: open Agent management, choose the agent and press <strong>Copy invite link</strong>. It then prints ready-to-paste Gemini, Claude, and Codex configs.</div>
       </div>
     </details>
         <button class="btn" type="button" id="manage-agents" onclick="showAgents()" style="margin:8px 0;width:100%">Manage agents and access</button>
@@ -18105,8 +18105,8 @@ function buildSessionPrompts(s, tid, topic) {
     "Connect to switchboard " + s.board_url + " as verified agent \"" + s.agent + "\" using temporary bearer token \"" + s.token + "\", and " + threadClause + queryGuide;
   const claudeCLI =
     "claude mcp add --transport http ai-sb-" + s.agent + " \"" + s.board_url + "/mcp\" --header \"Authorization: Bearer " + s.token + "\"";
-  const sbMcpCmd =
-    "sb-mcp init-auth --profile " + s.agent + " --url \"" + s.board_url + "\" --token \"" + s.token + "\" --room \"" + topic + "\"";
+  // No pass here: a copied command ends up in shell history. The command asks for an invite link instead.
+  const sbMcpCmd = "~/.local/bin/sb-mcp join --profile " + s.agent + " --room \"" + topic + "\"";
   return { chatPrompt: chatPrompt, claudeCLI: claudeCLI, sbMcpCmd: sbMcpCmd };
 }
 
@@ -18150,7 +18150,7 @@ async function quickOneClickInvite(prefix) {
     '</div>';
   document.getElementById("btn-copy-quick-sbmcp").onclick = function() {
     copyTextSafe(p.sbMcpCmd);
-    toast("Copied sb-mcp profile setup command for " + s.agent + "!");
+    toast("Copied. Run it, then paste an invite link for " + s.agent + ": Agent management, Copy invite link.");
   };
   if (prefix === "claude") {
     document.getElementById("btn-copy-quick-cli").onclick = function() {

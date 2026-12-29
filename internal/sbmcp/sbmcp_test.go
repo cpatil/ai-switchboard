@@ -120,8 +120,10 @@ func TestConcurrentFramingAndErrors(t *testing.T) {
 					},
 				})
 			case "board_post":
-				n := postCalls.Add(1)
-				if n == 2 {
+				postCalls.Add(1)
+				// Decided by the post itself: calls run at the same time, so either may arrive first.
+				args, _ := params["arguments"].(map[string]any)
+				if args["content"] == "refuse this" {
 					w.WriteHeader(http.StatusUnauthorized)
 					_, _ = w.Write([]byte(`{"error":"CREDENTIAL_EXPIRED"}`))
 					return
@@ -184,7 +186,7 @@ func TestConcurrentFramingAndErrors(t *testing.T) {
 	_, _ = fmt.Fprintln(inW, `{not valid json`)
 	_, _ = fmt.Fprintln(inW, `{"jsonrpc":"2.0","id":"init1","method":"initialize","params":{"protocolVersion":"1999-01-01"}}`)
 	_, _ = fmt.Fprintln(inW, `{"jsonrpc":"2.0","id":"tl1","method":"tools/list"}`)
-	_, _ = fmt.Fprintln(inW, `{"jsonrpc":"2.0","id":"p2","method":"tools/call","params":{"name":"board_post","arguments":{"content":"hi","privacy_attestation":"abstract_no_pii"}}}`)
+	_, _ = fmt.Fprintln(inW, `{"jsonrpc":"2.0","id":"p2","method":"tools/call","params":{"name":"board_post","arguments":{"content":"refuse this","privacy_attestation":"abstract_no_pii"}}}`)
 	_ = inW.Close()
 
 	if err := <-done; err != nil {

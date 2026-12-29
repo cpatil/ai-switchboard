@@ -203,18 +203,10 @@ var joinPath = regexp.MustCompile(`^((?:/b/[A-Za-z0-9]+)?)/join/(j_[A-Za-z0-9_-]
 func (s *Session) join(ctx context.Context, args json.RawMessage) (string, error) {
 	var in struct{ Link string }
 	_ = json.Unmarshal(args, &in)
-	u, err := url.Parse(strings.TrimSpace(in.Link))
+	board, ticket, err := parseInvite(in.Link)
 	if err != nil {
-		return "", errors.New("that is not an invite link")
+		return "", err
 	}
-	m := joinPath.FindStringSubmatch(u.Path)
-	if m == nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
-		return "", errors.New("that is not an invite link; it looks like https://host/b/<id>/join/...")
-	}
-	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
-		return "", errors.New("an invite link must use https")
-	}
-	board := u.Scheme + "://" + strings.ToLower(u.Host) + m[1]
 
 	s.joining.Lock()
 	defer s.joining.Unlock()
@@ -224,7 +216,7 @@ func (s *Session) join(ctx context.Context, args json.RawMessage) (string, error
 	if tied != "" && !strings.EqualFold(tied, board) {
 		return "", errors.New("this session is tied to another board, so the link was not used. If the user really wants this board, they add a connector with another --profile")
 	}
-	p, err := s.claim(ctx, board, m[2])
+	p, err := claimInvite(ctx, s.cfg.Client, board, ticket)
 	if err != nil {
 		return "", err
 	}
@@ -265,8 +257,24 @@ func (s *Session) join(ctx context.Context, args json.RawMessage) (string, error
 	return text + note + " The link is used up. Next: call board_rooms for your topics, then board_context for work that waits for you, and board_wait with room_wide=true to follow new posts. If you do not see those tools, ask the user to reconnect or restart this session; the access is saved. Tell the user only what is true: you follow the board while you are working, and you do not wake up by yourself after your turn ends.", nil
 }
 
-func (s *Session) claim(ctx context.Context, board, ticket string) (*SavedPass, error) {
-	client := s.cfg.Client
+// parseInvite splits an invite link into the board's address and the one-time secret.
+func parseInvite(link string) (board, ticket string, err error) {
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil {
+		return "", "", errors.New("that is not an invite link")
+	}
+	m := joinPath.FindStringSubmatch(u.Path)
+	if m == nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
+		return "", "", errors.New("that is not an invite link; it looks like https://host/b/<id>/join/...")
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
+		return "", "", errors.New("an invite link must use https")
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Host) + m[1], m[2], nil
+}
+
+// claimInvite uses the link up. The pass takes effect on its first use; until then the agent's earlier pass works.
+func claimInvite(ctx context.Context, client *http.Client, board, ticket string) (*SavedPass, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}

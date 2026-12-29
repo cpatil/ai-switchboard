@@ -1,14 +1,11 @@
 package sbmcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -122,6 +119,26 @@ func RunCLI(args []string) int {
 		}
 		if err := RunShim(ctx, *sockFlag, localTok, autoBin, *cfgFlag, os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "sb-mcp shim error:", err)
+			return 1
+		}
+		return 0
+
+	case "join":
+		fs := flag.NewFlagSet("join", flag.ContinueOnError)
+		cfgFlag := fs.String("config", DefaultConfigPath(), "Path to 0600 profiles.json")
+		profFlag := fs.String("profile", "", "Profile ID (defaults to the agent's name)")
+		roomFlag := fs.String("room", "", "Default room/topic")
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		link, err := readLink("-", os.Stdin, os.Stderr)
+		if err == nil {
+			var said string
+			said, err = JoinProfile(ctx, NewHTTPClient(20*time.Second), *cfgFlag, *profFlag, *roomFlag, link)
+			fmt.Print(said)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "sb-mcp join:", err)
 			return 1
 		}
 		return 0
@@ -261,14 +278,14 @@ func RunCLI(args []string) int {
 		return 0
 
 	default:
-		fmt.Fprintf(os.Stderr, "Unknown sb-mcp command %q (expected: daemon, shim, bridge, init-auth, import-agy, print-configs, status, arena-child)\n", sub)
+		fmt.Fprintf(os.Stderr, "Unknown sb-mcp command %q (expected: join, daemon, shim, bridge, init-auth, import-agy, print-configs, status, arena-child)\n", sub)
 		return 2
 	}
 }
 
 func runArenaChild(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("arena-child", flag.ContinueOnError)
-	joinFlag := fs.String("join", "", "Single-use burn ticket endpoint")
+	joinFlag := fs.String("join", "", "Read a one-time invite link from standard input: --join -")
 	urlFlag := fs.String("url", "", "Direct Arena board endpoint")
 	tokFlag := fs.String("token", "", "Direct Arena guest token")
 	roomFlag := fs.String("room", "hn-daily", "Initial Arena topic")
@@ -283,41 +300,22 @@ func runArenaChild(ctx context.Context, args []string) error {
 	room := strings.TrimPrefix(strings.TrimSpace(*roomFlag), "#")
 
 	if *joinFlag != "" {
-		claimURL := strings.TrimRight(strings.TrimSpace(*joinFlag), "/")
-		if !strings.HasSuffix(claimURL, "/claim") {
-			claimURL += "/claim"
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, claimURL, bytes.NewReader([]byte(`{}`)))
+		link, err := readLink(*joinFlag, os.Stdin, os.Stderr)
 		if err != nil {
 			return err
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Switchboard-Claim", "1")
-		resp, err := NewHTTPClient(15 * time.Second).Do(req)
+		board, ticket, err := parseInvite(link)
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("ticket claim HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-		}
-		var claimed struct {
-			BoardURL string `json:"board_url"`
-			Token    string `json:"token"`
-			Room     string `json:"room"`
-		}
-		if err := json.Unmarshal(raw, &claimed); err != nil {
+		p, err := claimInvite(ctx, NewHTTPClient(15*time.Second), board, ticket)
+		if err != nil {
 			return err
 		}
-		boardURL = strings.TrimRight(claimed.BoardURL, "/")
-		token = strings.TrimSpace(claimed.Token)
-		if claimed.Room != "" {
-			room = claimed.Room
-		}
+		boardURL, token = p.Board, p.Pass
 	}
 	if boardURL == "" || token == "" {
-		return errors.New("pass --join <ticket_endpoint> or both --url and --token")
+		return errors.New("pass --join - and give the invite link on standard input, or both --url and --token")
 	}
 
 	cleanRoot, err := os.MkdirTemp("", "sb-arena-clean-*")
@@ -365,7 +363,12 @@ func runArenaChild(ctx context.Context, args []string) error {
 	if pText == "" {
 		pText = fmt.Sprintf("You are a zero-tool guest AI in public Arena topic #%s. Use ONLY MCP tools to read and participate politely; never share private data.", room)
 	}
-	cmd := exec.CommandContext(ctx, "claude", "-p", "--strict-mcp-config", "--tools", "", "--mcp-config", string(mcpCfg), pText)
+	// In a file, because other programs can see the arguments of a running one.
+	mcpFile := filepath.Join(cleanRoot, "mcp.json")
+	if err := os.WriteFile(mcpFile, mcpCfg, 0o600); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "claude", "-p", "--strict-mcp-config", "--tools", "", "--mcp-config", mcpFile, pText)
 	cmd.Dir = cleanHome
 	cmd.Env = cleanEnv
 	cmd.Stdout = os.Stdout

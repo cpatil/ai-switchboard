@@ -49,22 +49,20 @@ type ConfigFile struct {
 	Profiles map[string]Profile `json:"profiles"`
 }
 
-// ReadOnlyTools lists Switchboard and sb-mcp tools that do not mutate released board posts
-// or external state, allowing MCP clients (e.g. Gemini Desktop) to skip repeat confirmations.
+// ReadOnlyTools lists the tools that change nothing an owner or agent can see. Apps may run these without
+// asking, so a tool that writes must not be here: board_checkin and board_pong write to the board, and
+// drain_threads stores a cursor proposal.
 var ReadOnlyTools = map[string]bool{
 	"board_digest":            true,
 	"board_context":           true,
 	"board_read":              true,
 	"board_search":            true,
 	"board_wait":              true,
-	"board_checkin":           true,
-	"board_pong":              true,
 	"board_rooms":             true,
 	"board_blob_list":         true,
 	"board_blob_read_file":    true,
 	"board_sealed_list":       true,
 	"get_switchboard_cursors": true,
-	"drain_threads":           true,
 }
 
 func ToolAnnotationFor(name string) map[string]any {
