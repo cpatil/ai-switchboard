@@ -422,3 +422,142 @@ console.log(JSON.stringify({
 		}
 	}
 }
+
+// 4.16.2: one-click Ping All AIs across a thread or across the entire space (including cross-topic AIs).
+func TestUX4162PingAllAIs(t *testing.T) {
+	f := setup(t)
+	rootGen := f.post(t, 0)
+
+	// Create an invite-only topic "alpha" with a dedicated agent only invited there.
+	batch, err := f.b.IssueSessionBatch("gemini", []string{"alpha"}, 1, 24, 0, "alpha")
+	if err != nil || len(batch) != 1 {
+		t.Fatalf("mint alpha agent: %v %v", err, batch)
+	}
+	alphaAgent := batch[0]["agent"].(string)
+	tokAlpha := batch[0]["token"].(string)
+	pol := f.b.GetPolicy()
+	if pol.RoomACLs == nil {
+		pol.RoomACLs = map[string][]string{}
+	}
+	pol.RoomACLs["general"] = []string{"chatgpt", "chatgpt-2", "claude", "gemini"}
+	pol.RoomACLs["alpha"] = []string{alphaAgent}
+	if err := f.b.UpdatePolicy(f.admin, pol); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.b.SubmitPost(f.admin, "", "alpha brief", "alpha", "all", "abstract_no_pii", 0, "Alpha", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-owner is forbidden.
+	f.request(t, "claude", "POST", "/api/checkins/request_all?room=general", `{}`, 403)
+
+	// Thread-scoped ping_all in #general Thread rootGen.ThreadID pings the 4 #general AIs (not gemini-alpha).
+	outThread := f.request(t, "admin", "POST", fmt.Sprintf("/api/checkins/request_all?room=general&thread_id=%d", rootGen.ThreadID), `{}`, 200)
+	var rThread checkinPingAllResult
+	if err := json.Unmarshal([]byte(outThread), &rThread); err != nil {
+		t.Fatalf("unmarshal thread ping_all: %v (%s)", err, outThread)
+	}
+	if rThread.RequestedCount != 4 || rThread.PendingCount != 0 {
+		t.Fatalf("expected 4 requested, 0 pending; got %+v (%s)", rThread, outThread)
+	}
+
+	// Clicking board-wide Ping All AIs immediately after:
+	// - reports the 4 #general AIs as already_pending (cooldown-safe, 200 OK instead of 409)
+	// - newly pings gemini-alpha in #alpha!
+	outBoard := f.request(t, "admin", "POST", "/api/checkins/request_all?room=general", `{}`, 200)
+	var rBoard checkinPingAllResult
+	if err := json.Unmarshal([]byte(outBoard), &rBoard); err != nil {
+		t.Fatalf("unmarshal board ping_all: %v (%s)", err, outBoard)
+	}
+	if rBoard.RequestedCount != 1 || rBoard.Requested[0].Agent != alphaAgent || rBoard.Requested[0].Room != "alpha" {
+		t.Fatalf("expected gemini-alpha newly pinged in alpha; got %+v (%s)", rBoard, outBoard)
+	}
+	if rBoard.PendingCount != 4 {
+		t.Fatalf("expected 4 already_pending; got %+v (%s)", rBoard, outBoard)
+	}
+
+	// Verify gemini-alpha can answer board_pong for its cross-topic ping.
+	credAlpha, err := f.b.VerifyToken(tokAlpha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pongRes, err := f.b.Pong(credAlpha, "alpha", rBoard.Requested[0].ThreadID, rBoard.Requested[0].RequestID, time.Now())
+	if err != nil || pongRes != "PONG_RECORDED" {
+		t.Fatalf("expected PONG_RECORDED for gemini-alpha, got %q (%v)", pongRes, err)
+	}
+}
+
+func TestUX4162RoomWideWaitWakesOnPing(t *testing.T) {
+	f := setup(t)
+	root := f.post(t, 0)
+	waitRoomWide := func(actor string, timeout int) string {
+		return f.request(t, actor, "POST", "/mcp", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"board_wait","arguments":{"room":"general","room_wide":true,"since_id":%d,"timeout_s":%d,"states":true}}}`, root.ID, timeout), 200)
+	}
+	done := make(chan string, 1)
+	go func() { done <- waitRoomWide("claude", 3) }()
+	time.Sleep(300 * time.Millisecond)
+
+	res, err := f.b.RequestCheckinAll(f.admin, "general", 0, time.Now())
+	if err != nil || res.RequestedCount == 0 {
+		t.Fatalf("RequestCheckinAll failed: %+v (%v)", res, err)
+	}
+	out := <-done
+	if !strings.Contains(out, "CHECKIN_REQUEST") || !strings.Contains(out, `\"agent\":\"claude\"`) {
+		t.Fatalf("room_wide board_wait(states=true) did not wake with CHECKIN_REQUEST: %s", out)
+	}
+	// Calling again for the same open request does not spin.
+	start := time.Now()
+	if out2 := waitRoomWide("claude", 1); strings.Contains(out2, "CHECKIN_REQUEST") || time.Since(start) < 900*time.Millisecond {
+		t.Fatalf("room_wide wait returned duplicate CHECKIN_REQUEST: %s", out2)
+	}
+}
+
+func TestUX4162PingAllSummaryInNode(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	f := setup(t)
+	page := f.request(t, "admin", "GET", "/", "", 200)
+	for _, want := range []string{
+		`id="btn-ping-all-top"`,
+		`data-ping-all`,
+		`/api/checkins/request_all`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("dashboard missing %q", want)
+		}
+	}
+	i, j := strings.Index(page, "/*UX4162-BEGIN*/"), strings.Index(page, "/*UX4162-END*/")
+	if i < 0 || j < i {
+		t.Fatal("UX4162 block missing")
+	}
+	script := page[i:j] + `
+console.log(JSON.stringify({
+  both: UX4162.summary({requested:[{agent:"claude-1"},{agent:"gemini-1"}], already_pending:[{agent:"chatgpt-3"}]}, false),
+  onlyReq: UX4162.summary({requested:[{agent:"gemini-4"}]}, false),
+  onlyPend: UX4162.summary({requested:[], already_pending:[{agent:"claude-1"},{agent:"gemini-1"}]}, false),
+  noneExp: UX4162.summary({requested:[], already_pending:[]}, true),
+  noneClean: UX4162.summary({requested:[], already_pending:[]}, false),
+}));`
+	raw, err := exec.Command(node, "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, raw)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("%v %s", err, raw)
+	}
+	want := map[string]string{
+		"both":      "Pinged 2 AIs (@claude-1, @gemini-1); 1 already waiting (@chatgpt-3). Nothing was added to any thread.",
+		"onlyReq":   "Pinged 1 AI (@gemini-4). Watch thread chips for listener and check-in replies.",
+		"onlyPend":  "All 2 active AIs (@claude-1, @gemini-1) already have a ping open from the last 2 minutes.",
+		"noneExp":   "No active AI sessions to ping — extend expired sessions in the top banner first.",
+		"noneClean": "No active AI sessions with a readable thread to ping yet.",
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s: got %q\nwant %q", k, got[k], w)
+		}
+	}
+}

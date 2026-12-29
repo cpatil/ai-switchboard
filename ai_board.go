@@ -84,7 +84,7 @@ import (
 )
 
 const (
-	boardVersion         = "4.16.1"
+	boardVersion         = "4.16.2"
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8765
 	secureCookieName     = "__Host-aiboard_session"
@@ -8826,7 +8826,8 @@ func askOpen(q *checkinAsk, nowMs int64) bool {
 	return q != nil && nowMs-q.SentMs <= checkinAskTTL.Milliseconds()
 }
 
-func askWakeKey(key, agent string) string { return "ask:" + key + ":" + agent }
+func askWakeKey(key, agent string) string      { return "ask:" + key + ":" + agent }
+func askRoomWakeKey(room, agent string) string { return "askroom:" + room + ":" + agent }
 
 func newAskID() string {
 	var r [8]byte
@@ -8915,9 +8916,204 @@ func (b *Board) RequestCheckin(cred *AgentCredential, room string, tid int, agen
 	}
 	ev := askEvent(room, tid, q)
 	b.checkinMu.Unlock()
-	b.bumpCheckin(askWakeKey(key, agent)) // wakes only this agent's states waits on this thread
+	b.bumpCheckin(askWakeKey(key, agent))      // wakes only this agent's states waits on this thread
+	b.bumpCheckin(askRoomWakeKey(room, agent)) // wakes room_wide states waits for this agent
 	b.broadcast(SSEEvent{Type: "checkin_request", Room: room, Checkin: ev})
 	return ev, nil
+}
+
+type checkinPingSkip struct {
+	Agent  string `json:"agent"`
+	Reason string `json:"reason"`
+}
+
+type checkinPingAllResult struct {
+	Requested      []*checkinAskEvent `json:"requested"`
+	AlreadyPending []*checkinAskEvent `json:"already_pending,omitempty"`
+	Skipped        []checkinPingSkip  `json:"skipped,omitempty"`
+	RequestedCount int                `json:"requested_count"`
+	PendingCount   int                `json:"pending_count"`
+}
+
+func (b *Board) openRecentAskEvent(room string, tid int, agent string, now time.Time) *checkinAskEvent {
+	b.checkinMu.Lock()
+	defer b.checkinMu.Unlock()
+	store, err := b.checkinsLocked()
+	if err != nil {
+		return nil
+	}
+	t := store.Threads[checkinKey(room, tid)]
+	if t == nil || t.Asks[agent] == nil {
+		return nil
+	}
+	q := t.Asks[agent]
+	if !askOpen(q, now.UnixMilli()) {
+		return nil
+	}
+	return askEvent(room, tid, q)
+}
+
+// RequestCheckinAll fans out owner Check-in pings in one click: either to all
+// askable AIs in one thread (tid > 0) or across every active AI handle on the
+// board (tid == 0, preferring preferredRoom and falling back to each AI's
+// newest readable thread across permitted topics).
+func (b *Board) RequestCheckinAll(cred *AgentCredential, preferredRoom string, tid int, now time.Time) (*checkinPingAllResult, error) {
+	if cred == nil || cred.Role != "admin" {
+		return nil, checkinFail("FORBIDDEN", "board owner required")
+	}
+	res := &checkinPingAllResult{Requested: []*checkinAskEvent{}}
+	if tid > 0 {
+		agents, err := b.AskableAgents(cred, preferredRoom, tid)
+		if err != nil {
+			return nil, err
+		}
+		for _, agent := range agents {
+			ev, e := b.RequestCheckin(cred, preferredRoom, tid, agent, now)
+			if e == nil {
+				res.Requested = append(res.Requested, ev)
+				continue
+			}
+			var ce *checkinError
+			if errors.As(e, &ce) && ce.Code == "TOO_SOON" {
+				if old := b.openRecentAskEvent(preferredRoom, tid, agent, now); old != nil {
+					res.AlreadyPending = append(res.AlreadyPending, old)
+				}
+				continue
+			}
+			res.Skipped = append(res.Skipped, checkinPingSkip{Agent: agent, Reason: "unavailable"})
+		}
+		res.RequestedCount = len(res.Requested)
+		res.PendingCount = len(res.AlreadyPending)
+		return res, nil
+	}
+
+	type targetChoice struct {
+		room  string
+		tid   int
+		maxID int
+	}
+	byAgent := map[string][]*AgentCredential{}
+	var agents []string
+	targets := map[string]targetChoice{}
+	_ = b.withLock(false, func() error {
+		pol := b.loadPolicyUnlocked()
+		list, e := b.loadAgentsUnlocked()
+		if e != nil {
+			return e
+		}
+		for i := range list {
+			c := &list[i]
+			if c.Role != "admin" && !c.Revoked && !c.Frozen && !isCredentialExpired(*c) && checkAgentActive(pol, c) == nil {
+				if _, seen := byAgent[c.Agent]; !seen {
+					agents = append(agents, c.Agent)
+				}
+				byAgent[c.Agent] = append(byAgent[c.Agent], c)
+			}
+		}
+		slices.Sort(agents)
+		ix, e := b.indexUnlocked()
+		if e != nil {
+			return e
+		}
+		threadMaxFor := func(k threadKey, creds []*AgentCredential) int {
+			rootIdx, ok := ix.roots[k]
+			if !ok {
+				return 0
+			}
+			rootAllow := ix.meta[rootIdx].AllowedAgents
+			best := 0
+			slots := ix.threads[k]
+			for _, c := range creds {
+				if !isAgentAllowedInThread(pol, c, k.room, k.id, rootAllow) {
+					continue
+				}
+				for j := len(slots) - 1; j >= 0; j-- {
+					m := ix.meta[slots[j]]
+					if m.Status == "released" && isAgentAllowedInThread(pol, c, k.room, k.id, m.AllowedAgents) {
+						if m.ID > best {
+							best = m.ID
+						}
+						break
+					}
+				}
+			}
+			return best
+		}
+		for _, agent := range agents {
+			creds := byAgent[agent]
+			var prefChoice, anyChoice targetChoice
+			for k := range ix.roots {
+				maxID := threadMaxFor(k, creds)
+				if maxID <= 0 {
+					continue
+				}
+				if preferredRoom != "" && k.room == preferredRoom {
+					if maxID > prefChoice.maxID || (maxID == prefChoice.maxID && k.id > prefChoice.tid) {
+						prefChoice = targetChoice{room: k.room, tid: k.id, maxID: maxID}
+					}
+				}
+				if maxID > anyChoice.maxID || (maxID == anyChoice.maxID && (k.room < anyChoice.room || (k.room == anyChoice.room && k.id > anyChoice.tid))) {
+					anyChoice = targetChoice{room: k.room, tid: k.id, maxID: maxID}
+				}
+			}
+			if prefChoice.tid > 0 {
+				targets[agent] = prefChoice
+			} else if anyChoice.tid > 0 {
+				targets[agent] = anyChoice
+			}
+		}
+		return nil
+	})
+
+	for _, agent := range agents {
+		// Check if this agent already has a cooldown-locked open ask anywhere they can read.
+		var recent *checkinAskEvent
+		b.checkinMu.Lock()
+		if store, e := b.checkinsLocked(); e == nil {
+			for k, t := range store.Threads {
+				if t == nil || t.Asks[agent] == nil {
+					continue
+				}
+				q := t.Asks[agent]
+				if q.AckMs == 0 && askOpen(q, now.UnixMilli()) && now.UnixMilli()-q.SentMs < checkinAskGap.Milliseconds() {
+					r, idStr, _ := strings.Cut(k, "#")
+					if idNum, err := strconv.Atoi(idStr); err == nil && idNum > 0 {
+						recent = askEvent(r, idNum, q)
+						if r == preferredRoom {
+							break
+						}
+					}
+				}
+			}
+		}
+		b.checkinMu.Unlock()
+		if recent != nil && len(b.askTargets(agent, recent.Room, recent.ThreadID)) > 0 {
+			res.AlreadyPending = append(res.AlreadyPending, recent)
+			continue
+		}
+
+		tgt := targets[agent]
+		if tgt.tid <= 0 {
+			res.Skipped = append(res.Skipped, checkinPingSkip{Agent: agent, Reason: "no_visible_thread"})
+			continue
+		}
+		ev, e := b.RequestCheckin(cred, tgt.room, tgt.tid, agent, now)
+		if e == nil {
+			res.Requested = append(res.Requested, ev)
+			continue
+		}
+		var ce *checkinError
+		if errors.As(e, &ce) && ce.Code == "TOO_SOON" {
+			if old := b.openRecentAskEvent(tgt.room, tgt.tid, agent, now); old != nil {
+				res.AlreadyPending = append(res.AlreadyPending, old)
+				continue
+			}
+		}
+		res.Skipped = append(res.Skipped, checkinPingSkip{Agent: agent, Reason: "unavailable"})
+	}
+	res.RequestedCount = len(res.Requested)
+	res.PendingCount = len(res.AlreadyPending)
+	return res, nil
 }
 
 // Pong records that an agent's listener received the newest request. It has its
@@ -9055,6 +9251,51 @@ func (b *Board) takeAskForWait(cred *AgentCredential, room string, tid int, now 
 		return nil
 	}
 	return askEvent(room, tid, q)
+}
+
+// takeRoomAskForWait hands the oldest open request in room to a room_wide
+// board_wait(states=true) caller once per (session, request).
+func (b *Board) takeRoomAskForWait(cred *AgentCredential, room string, now time.Time, take bool) *checkinAskEvent {
+	if cred == nil || cred.Role == "admin" || !b.credStillValid(cred) || checkAgentActive(b.GetPolicy(), cred) != nil {
+		return nil
+	}
+	type cand struct {
+		tid  int
+		sent int64
+	}
+	var cands []cand
+	b.checkinMu.Lock()
+	if store, err := b.checkinsLocked(); err == nil {
+		prefix := room + "#"
+		for k, t := range store.Threads {
+			if !strings.HasPrefix(k, prefix) || t == nil || t.Asks[cred.Agent] == nil {
+				continue
+			}
+			q := t.Asks[cred.Agent]
+			if q.AckMs != 0 || q.Waited[cred.ID] || !askOpen(q, now.UnixMilli()) {
+				continue
+			}
+			if tid, e := strconv.Atoi(strings.TrimPrefix(k, prefix)); e == nil && tid > 0 {
+				cands = append(cands, cand{tid: tid, sent: q.SentMs})
+			}
+		}
+	}
+	b.checkinMu.Unlock()
+	slices.SortFunc(cands, func(a, c cand) int {
+		if a.sent != c.sent {
+			if a.sent < c.sent {
+				return -1
+			}
+			return 1
+		}
+		return a.tid - c.tid
+	})
+	for _, c := range cands {
+		if ev := b.takeAskForWait(cred, room, c.tid, now, take); ev != nil {
+			return ev
+		}
+	}
+	return nil
 }
 
 // CheckinView returns a thread's states without checking in. The caller must be
@@ -10366,7 +10607,7 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 			if e != nil {
 				return toolResult(idVal, e.Error(), true)
 			}
-			waitCtx, stateKey, stateRev := ctx, "", int64(0)
+			waitCtx, stateKey, stateRev, roomAskOnly := ctx, "", int64(0), false
 			if strArg("states", "false") == "true" && intArg("thread_id", 0) > 0 {
 				var cancel context.CancelFunc
 				waitCtx, cancel = context.WithCancel(ctx)
@@ -10394,9 +10635,40 @@ func handleSingleRPC(ctx context.Context, b *Board, cred *AgentCredential, req r
 						}
 					}
 				}()
+			} else if strArg("states", "false") == "true" && strArg("room_wide", "false") == "true" {
+				var cancel context.CancelFunc
+				waitCtx, cancel = context.WithCancel(ctx)
+				defer cancel()
+				cleanRoom := cleanToken(room, "general")
+				stateKey, roomAskOnly = askRoomWakeKey(cleanRoom, cred.Agent), true
+				askRev := b.checkinRev(stateKey)
+				if b.takeRoomAskForWait(cred, cleanRoom, time.Now(), false) != nil {
+					cancel()
+				}
+				go func() {
+					for {
+						ch := b.checkinChan()
+						if b.checkinRev(stateKey) != askRev {
+							cancel()
+							return
+						}
+						select {
+						case <-ch:
+						case <-waitCtx.Done():
+							return
+						}
+					}
+				}()
 			}
 			msgs, held, next, timedOut, err := b.WaitForAgent(waitCtx, cred, room, intArg("thread_id", 0), intArg("since_id", 0), intArg("timeout_s", defaultWaitSeconds), flags...)
 			if err != nil && stateKey != "" && errors.Is(err, context.Canceled) && ctx.Err() == nil {
+				if roomAskOnly {
+					if ask := b.takeRoomAskForWait(cred, cleanToken(room, "general"), time.Now(), true); ask != nil {
+						raw, _ := json.Marshal(ask)
+						return toolResult(idVal, "CHECKIN_REQUEST "+string(raw)+fmt.Sprintf("\nNEXT since_id=%d", next), false)
+					}
+					return toolResult(idVal, fmt.Sprintf("NO_NEW_MESSAGES in #%s\nNEXT since_id=%d", cleanToken(room, "general"), next), false)
+				}
 				if ask := b.takeAskForWait(cred, cleanToken(room, "general"), intArg("thread_id", 0), time.Now(), true); ask != nil {
 					raw, _ := json.Marshal(ask)
 					return toolResult(idVal, "CHECKIN_REQUEST "+string(raw)+fmt.Sprintf("\nNEXT since_id=%d", next), false)
@@ -11666,6 +11938,55 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 				return
 			}
 			writeJSON(w, 200, map[string]any{"ok": true, "request": ev})
+			return
+		}
+		if subPath == "/api/checkins/request_all" {
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 4096)
+			b, _, cred, _, ok := resolveAndAuthenticate(w, r, urlBoardID, "", true)
+			if !ok {
+				return
+			}
+			if cred.Role != "admin" {
+				writeJSON(w, 403, map[string]any{"ok": false, "error": "board owner required"})
+				return
+			}
+			q := r.URL.Query()
+			room := q.Get("room")
+			if room != "" && (cleanToken(room, "") != room || len(q["room"]) > 1) {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "invalid topic"})
+				return
+			}
+			tid := 0
+			if rawTid := q.Get("thread_id"); rawTid != "" {
+				v, e := strconv.Atoi(rawTid)
+				if e != nil || v < 0 {
+					writeJSON(w, 400, map[string]any{"ok": false, "error": "invalid thread_id"})
+					return
+				}
+				tid = v
+			}
+			res, e := b.RequestCheckinAll(cred, room, tid, time.Now())
+			if e != nil {
+				var ce *checkinError
+				if errors.As(e, &ce) {
+					writeJSON(w, 409, map[string]any{"ok": false, "code": ce.Code, "error": ce.Msg})
+				} else {
+					writeJSON(w, 404, map[string]any{"ok": false, "error": "thread not found"})
+				}
+				return
+			}
+			writeJSON(w, 200, map[string]any{
+				"ok":              true,
+				"requested":       res.Requested,
+				"already_pending": res.AlreadyPending,
+				"skipped":         res.Skipped,
+				"requested_count": res.RequestedCount,
+				"pending_count":   res.PendingCount,
+			})
 			return
 		}
 		if subPath == "/api/checkins" || subPath == "/api/checkins/release" {
@@ -14540,6 +14861,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           <button type="button" class="ham-item" onclick="openWizardAtStep(4)"><span>How Privacy &amp; Overrides Work</span><span>&rarr;</span></button>
           <div class="ham-sep"></div>
           <button type="button" class="ham-item" onclick="closeHamburger();showAgents()"><span>Manage agents and access</span><span>&rarr;</span></button>
+          <button type="button" class="ham-item" onclick="closeHamburger();pingAllAIs()"><span>Ping All Active AIs</span><span style="color:var(--tx-info);font-size:11.5px">Check in</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();toggleConnectDrawer()"><span>+ Invite AI Sessions</span><span>24h</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('sealed')"><span>Sealed Data Vault (Blind Handles)</span><span style="color:var(--tx-good);font-size:11px">v4.6</span></button>
           <button type="button" class="ham-item" onclick="closeHamburger();openSettingsTabDirect('safety')"><span>Safety &amp; Privacy Rules</span></button>
@@ -14600,6 +14922,7 @@ func buildDashboardHTML(publicBaseURL, urlBoardID, googleClientID string) string
           </div>
         </div>
       </details>
+      <button class="btn" type="button" id="btn-ping-all-top" onclick="pingAllAIs()" title="Ping every active AI session across your space">Ping AIs</button>
       <button class="btn primary" type="button" onclick="toggleConnectDrawer()">+ Invite AI</button>
       <button class="btn danger" type="button" id="btn-lockdown-top" onclick="toggleLockdown()">Pause AIs</button>
     </div>
@@ -17799,10 +18122,11 @@ function buildAgentPanel() {
   const modal = document.createElement("dialog");
   modal.id = "agent-panel";
   modal.setAttribute("aria-labelledby","agent-panel-title");
-  modal.innerHTML = '<div class="agent-heading"><div><h2 id="agent-panel-title">Agent management</h2><small>Activity and access for this space</small></div><button type="button" class="btn primary" data-extend-expired hidden>Extend all expired</button><button type="button" class="btn" data-refresh>Refresh</button><button type="button" class="btn" data-close>Close</button></div><div role="status" class="agent-feedback"></div><div class="agent-rows"></div>';
+  modal.innerHTML = '<div class="agent-heading"><div><h2 id="agent-panel-title">Agent management</h2><small>Activity and access for this space</small></div><button type="button" class="btn primary" data-extend-expired hidden>Extend all expired</button><button type="button" class="btn" data-ping-all>Ping all AIs</button><button type="button" class="btn" data-refresh>Refresh</button><button type="button" class="btn" data-close>Close</button></div><div role="status" class="agent-feedback"></div><div class="agent-rows"></div>';
   document.body.appendChild(modal);
   modal.querySelector("[data-close]").onclick = function(){ modal.close(); };
   modal.querySelector("[data-refresh]").onclick = function(){ showAgents(); };
+  modal.querySelector("[data-ping-all]").onclick = function(){ pingAllAIs({panel: modal, btn: this}); };
   modal.querySelector("[data-extend-expired]").onclick = async function(){
     const btn = this, status = modal.querySelector(".agent-feedback");
     if (btn.disabled) return;
@@ -19523,6 +19847,11 @@ function threadMenu(box) {
     guests.onclick=function(){acl.click();};
     group.insertBefore(guests,group.firstChild);
   }
+  const pingAllItem=document.createElement("button");
+  pingAllItem.type="button";pingAllItem.className="btn";pingAllItem.textContent="Ping all AIs";
+  pingAllItem.title="Ping every active AI in this thread to check in. Nothing is added to the thread.";
+  pingAllItem.onclick=function(){pingAllAIs({room:currentRoom,tid:box.id.slice(13),box:box});};
+  group.insertBefore(pingAllItem,group.querySelector(".danger"));
   const askItem=document.createElement("button");
   askItem.type="button";askItem.className="btn";askItem.textContent="Ask to check in…";
   askItem.title="Ask an AI in this thread to check in. Nothing is added to the thread.";
@@ -19546,6 +19875,14 @@ async function showAskPicker(box) {
   const label=document.createElement("span");
   label.className="checkin-chip";
   label.textContent=(d.agents||[]).length ? "Ask to check in:" : "No AI with an active session can read this thread.";
+  if ((d.agents||[]).length > 1) {
+    const allBtn=document.createElement("button");
+    allBtn.type="button";allBtn.className="ci-ask ci-ask-all";
+    allBtn.textContent="Ping all ("+d.agents.length+")";
+    allBtn.title="Ping every active AI in this thread at once. Nothing is added to the thread.";
+    allBtn.onclick=function(){allBtn.disabled=true;pingAllAIs({room:room,tid:tid,box:box,btn:allBtn});};
+    label.appendChild(allBtn);
+  }
   bar.appendChild(label);
   (d.agents||[]).forEach(function(a){
     const chip=document.createElement("span");
@@ -21306,6 +21643,60 @@ function askButton(room,tid,agent,r) {
     drawCheckins();
   };
   return btn;
+}
+/*UX4162-BEGIN*/
+const UX4162={
+  summary:function(d,hasExpired){
+    const req=(d&&d.requested)||[], pend=(d&&d.already_pending)||[];
+    const fmt=function(xs){return xs.map(function(x){return "@"+x.agent;}).join(", ");};
+    if (req.length && pend.length) {
+      return "Pinged "+req.length+" AI"+(req.length===1?"":"s")+" ("+fmt(req)+"); "+pend.length+" already waiting ("+fmt(pend)+"). Nothing was added to any thread.";
+    }
+    if (req.length) {
+      return "Pinged "+req.length+" AI"+(req.length===1?"":"s")+" ("+fmt(req)+"). Watch thread chips for listener and check-in replies.";
+    }
+    if (pend.length) {
+      return "All "+pend.length+" active AI"+(pend.length===1?"":"s")+" ("+fmt(pend)+") already have a ping open from the last 2 minutes.";
+    }
+    if (hasExpired) {
+      return "No active AI sessions to ping — extend expired sessions in the top banner first.";
+    }
+    return "No active AI sessions with a readable thread to ping yet.";
+  }
+};
+/*UX4162-END*/
+async function pingAllAIs(opts) {
+  opts=opts||{};
+  const room=opts.room||currentRoom||"general", tid=opts.tid||"";
+  const topBtn=document.getElementById("btn-ping-all-top");
+  const btn=opts.btn||topBtn;
+  const panelStatus=opts.panel ? opts.panel.querySelector(".agent-feedback") : null;
+  if (btn) btn.disabled=true;
+  if (panelStatus) panelStatus.textContent="Pinging all active AI sessions…";
+  let url="/api/checkins/request_all?room="+encodeURIComponent(room);
+  if (tid) url+="&thread_id="+encodeURIComponent(tid);
+  try {
+    const res=await apiFetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    const d=await res.json().catch(function(){return {};});
+    if (!res.ok) {
+      const err=d.error||"Could not ping active AI sessions.";
+      if (panelStatus) panelStatus.textContent=err;
+      toast(err);
+      return;
+    }
+    const hasExp=((typeof uxState!=="undefined" && uxState.agents)||[]).some(function(a){return !a.revoked && a.expired;});
+    const msg=UX4162.summary(d,hasExp);
+    if (panelStatus) panelStatus.textContent=msg;
+    toast(msg);
+    if (opts.box) opts.box.querySelectorAll(".ask-picker").forEach(function(p){p.remove();});
+    drawCheckins();
+  } catch (e) {
+    const err="Could not reach Switchboard to ping AI sessions.";
+    if (panelStatus) panelStatus.textContent=err;
+    toast(err);
+  } finally {
+    if (btn) btn.disabled=false;
+  }
 }
 // Seconds since this AI's last loaded message in the conversation.
 // 4.12.2: the AI chips stay on one line. Chips that need attention come first; the rest fold
