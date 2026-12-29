@@ -31,13 +31,13 @@ h1,h2,h3,p,ul,ol{margin:0}
 #demo .tt{font-weight:600}
 .seg{display:inline-flex}#demo .seg .b{border-radius:0;margin-left:-1px}
 #demo .seg .b[aria-pressed=true],#own[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
-#meas{color:var(--muted)}
+#meas{color:var(--muted);flex:1 1 390px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #dmore{display:contents}#dtog{display:none}
 body.real #dtog{display:inline-block}body.real #dmore{display:none}
 body.real #dmore.open{display:flex;flex-wrap:wrap;gap:8px;width:100%}
 body.real #demo .r{padding:0 8px}body.real #demo .r.open{padding-bottom:8px}
 body.real #demo .b{min-height:44px}body.real #desk-only,body.real #desk2{display:none}
-body.real #meas{flex:1;font-size:12px;line-height:1.25}
+body.real #meas{flex:1;white-space:normal;font-size:12px;line-height:1.25}
 #stage{flex:1;min-height:0;display:flex;justify-content:center;background:var(--bg)}
 body.frame #stage{background:var(--desk);padding:14px}
 #app{flex:1;min-width:0;min-height:0;background:var(--bg);display:flex;flex-direction:column;position:relative;overflow:hidden}
@@ -50,9 +50,9 @@ body.frame #app{flex:none;width:var(--pw,390px);height:100%;max-height:844px;bor
 .main{flex:1;display:flex;min-height:0;position:relative}
 .list{flex:0 0 356px;min-width:0;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
 .cols{flex:1;display:flex;min-width:0}
-.side{flex:0 0 300px;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.side{flex:0 0 300px;min-width:0;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
 .side.drawer{position:absolute;right:0;top:0;bottom:0;width:min(340px,100%);z-index:8;box-shadow:-6px 0 18px rgba(0,0,0,.18)}
-.scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overflow-anchor:none;overscroll-behavior:contain;position:relative}
+.scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overflow-anchor:none;scrollbar-gutter:stable;overscroll-behavior:contain;position:relative}
 .filt{flex:none;padding:6px 10px 2px}
 .slot{flex:none;height:30px;display:flex;align-items:center;gap:8px;padding:0 10px;font-size:11px;color:var(--muted)}
 .slot.has{color:var(--fg);background:var(--soft)}
@@ -64,7 +64,8 @@ body.frame #app{flex:none;width:var(--pw,390px);height:100%;max-height:844px;bor
 .row b{font-weight:400}.row.rd b{color:var(--muted)}.row.cur{background:var(--soft)}
 .site{white-space:nowrap}.row .site{color:var(--muted);font-size:11px}
 .row .sub{display:flex;font-size:11px;color:var(--muted);height:24px;align-items:center}
-.sub i,.n1{font-style:normal;color:var(--held);font-weight:700}.sub em{font-style:normal;color:var(--accent);font-weight:700}
+.row .sub>.el{flex:1}.row .sub>.el+.s{display:none}.cnt{height:18px;font-size:11px;color:var(--muted)}
+.sub .c1{display:inline-block;min-width:110px}.sub .c1 em{display:inline-block;min-width:52px}[data-cd]{display:inline-block;min-width:20px;text-align:right}.sub i,.n1{font-style:normal;color:var(--held);font-weight:700}.sub em{font-style:normal;color:var(--accent);font-weight:700}
 /* a thread */
 .col{flex:1;min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--line)}
 .col:last-child{border-right:0}
@@ -73,34 +74,36 @@ body.frame #app{flex:none;width:var(--pw,390px);height:100%;max-height:844px;bor
 .ch .ln{display:flex;flex-wrap:wrap;align-items:center;font-size:11px;color:var(--muted)}
 .col.foc .ch{box-shadow:inset 0 2px 0 var(--accent)}
 .p{padding:7px 14px 6px calc(12px + var(--d,0)*var(--ind,18px));overflow-wrap:anywhere}
-.p .h{display:flex;align-items:center;gap:6px;min-height:22px;font-size:11px;color:var(--muted);flex-wrap:wrap}
-.p .h .who{color:var(--muted)}.p .h .l{min-height:22px}.p .h em{font-style:normal;font-weight:700;color:var(--accent)}
-.p .h .cf{min-width:24px;font-family:ui-monospace,Menlo,monospace}
+.p .h{display:flex;align-items:center;gap:6px;min-height:22px;font-size:11px;color:var(--muted)}
+.p .h .who{color:var(--muted)}.p .h .l{min-height:22px}.p .h{flex-wrap:nowrap;white-space:nowrap}.p .h .w{color:var(--accent);font-weight:700}.cf .mo{display:inline-block;min-width:9ch}
+.p .h em{font-style:normal;font-weight:700;color:var(--accent)}
+.p .h span.l{cursor:default;text-decoration:none}.p .h .cf{min-width:24px;font-family:ui-monospace,Menlo,monospace}
 .p .x{white-space:pre-line;max-width:74ch}
 .p.hl{background:color-mix(in srgb,var(--held) 10%,transparent);box-shadow:inset 3px 0 0 var(--held)}.p.hl .m{color:var(--fg)}
 .p.sum{background:var(--soft)}
 .tag{font-size:10.5px;line-height:15px;flex:none;color:var(--muted)}.tag.house{color:var(--fg);font-weight:700}
 .lab{font-size:11px;color:var(--muted)}
-.pill{background:var(--accent);color:var(--on);border:0;border-radius:3px;min-height:26px;padding:2px 9px;font-weight:700;cursor:pointer;font-size:11.5px;white-space:nowrap;flex:none}
+.pill{background:var(--accent);color:var(--on);border:0;border-radius:3px;min-height:26px;padding:2px 9px;font-weight:700;cursor:pointer;font-size:11.5px;white-space:nowrap;flex:none;width:142px}.pill[hidden]{display:block!important;visibility:hidden}
 .foot{flex:none;height:36px;display:flex;align-items:center;gap:8px;padding:0 14px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
 .foot>span{flex:1;min-width:0;display:flex;align-items:center;gap:6px}
 .cmp{flex:none;padding:0 14px 10px}
 .cmp textarea{width:100%;display:block;resize:none;height:44px}
 .cmp .r{display:flex;gap:6px;margin-top:5px;align-items:center}
 /* needs you */
-.sh{flex:none;display:flex;align-items:center;gap:8px;padding:7px 12px 0}.sh h2{font-size:13px;font-weight:700}
+.sh{flex:none;display:flex;align-items:center;gap:8px;padding:4px 12px 0;height:32px}.sh h2{font-size:13px;font-weight:700}
 .n{padding:8px 12px 9px;min-height:80px;overflow-wrap:anywhere}.n+.n{border-top:1px solid var(--line)}
 .n .k{font-size:11px;font-weight:700;color:var(--held)}.n.red .k{color:var(--danger)}
 .n h3{font-size:13px;font-weight:400}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.acts .in{flex:1 1 120px}
 .n.done,.n.done .k{color:var(--muted)}
+.n.done{display:flex;flex-direction:column;align-items:flex-start}.n.done>.l{margin-top:auto}
 .sec{padding:10px 14px}.sec h3{font-size:13px}.sec ul{padding:0}
 .sec li,.kv{display:flex;gap:6px;align-items:center;padding:2px 0;list-style:none;min-height:24px}
 .empty{padding:14px;color:var(--muted)}
 .tabs{flex:none;display:flex;background:var(--soft);height:54px}
 .tabs button{flex:1;border:0;background:none;cursor:pointer;font-size:12px;color:var(--muted);padding:0 2px}
 .tabs button[aria-current=page]{color:var(--fg);font-weight:700;box-shadow:inset 0 3px 0 var(--accent)}
-.tabs span{white-space:nowrap}
+.tabs span{white-space:nowrap;display:inline-block;min-width:3ch;text-align:left}.bar [data-k=needb]{min-width:116px}
 /* phone */
 .phone{font-size:14px;line-height:20px}.phone .b,.phone .in,.phone .l,.phone .pill{min-height:44px}.phone .l{min-width:44px;font-size:13px}.phone .b{font-size:13px;min-width:44px}
 .phone .in{font-size:16px}.phone .m,.phone .slot,.phone .foot{font-size:12px}
@@ -111,8 +114,8 @@ body.frame #app{flex:none;width:var(--pw,390px);height:100%;max-height:844px;bor
 .phone .row{display:block;padding:0}.phone .row .o{display:grid;grid-template-columns:30px minmax(0,1fr) 62px;width:100%;padding:9px 0 8px 2px;min-height:58px;align-items:start}
 .phone .row .o .rk{padding-right:7px}.phone .row .sub{font-size:12px;height:22px}.phone .row .ct{align-self:center;text-align:center;font-size:12px;color:var(--muted)}.phone .row .ct em{font-style:normal;color:var(--accent);font-weight:700}
 .phone .site{font-size:12px!important}
-.phone .ch{padding:6px 12px}.phone .p{--ind:12px;padding-right:12px}.phone .p .h{font-size:12px;gap:6px;min-height:28px}.phone .p .h{flex-wrap:nowrap;white-space:nowrap}.phone .p .h .l{margin:-10px 0 0;padding:10px 0 0;min-height:44px;min-width:44px;font-size:12px}
-.phone .p .h .cf{display:flex;gap:6px;align-items:center;font-family:inherit}.phone .p .h .l:last-child:not(.cf){margin-left:auto;text-align:right}.phone .p{padding-top:4px}
+.phone .ch{padding:6px 12px}.phone .p{--ind:12px;padding-right:12px}.phone .p .h{font-size:12px;gap:6px;min-height:28px}.phone .p .h .l{margin:-10px 0 0;padding:10px 0 0;min-height:44px;min-width:44px;font-size:12px}
+.phone .p .h .cf{display:flex;gap:6px;align-items:center;font-family:inherit}.phone .p .h .ac{margin-left:auto!important;text-align:right}.phone .p .h .w{min-width:0;pointer-events:none}.phone .pill{width:112px}.phone.narrow .pill{width:72px}.phone [data-k=needb]{min-width:102px}.phone.narrow [data-k=needb]{min-width:48px}.phone .p{padding-top:4px}
 .phone.narrow .p{--ind:6px}
 .phone .k{font-size:12px}.phone .n h3{font-size:14px}.phone .foot{height:54px;padding:0 12px}.phone .cmp{padding:0 12px 10px}
 .phone .cmp textarea{height:46px;padding:10px 8px}.phone .n .acts .b{flex:1 1 auto}
@@ -319,14 +322,14 @@ function shift(sc,d){d+=sc._r||0;sc._r=0;if(Math.abs(d)<.01)return;const t=sc.sc
 
 /* ---------- front page ---------- */
 const rowSub=s=>{const nd=canOwn()&&allOpen().some(n=>n.s===s.id),n=s.un.size;
- return `${nd?"<i>needs you</i>, ":""}${n?`<em>${n} new</em> of ${s.ps.length}`:plural(s.ps.length,"post")}${nd?"":", "+s.ps[s.ps.length-1].tm}`};
+ return `<span class="c1">${n?`<em>${n} new</em> of ${s.ps.length}`:plural(s.ps.length,"post")}</span>${nd?"<i>needs you</i>":s.ps[s.ps.length-1].tm}`};
 const rowCls=s=>`row ${s.un.size?"":"rd"} ${!phone()&&S.cols.includes(s.id)?"cur":""}`;
 function rowHTML(s,i){const f=s.fresh?' <span class="n1">new thread</span>':"",site=`<span class="site">(${esc(where(s))})</span>`;
  if(phone()){const nd=canOwn()&&allOpen().some(n=>n.s===s.id);return `<div class="${rowCls(s)}" data-an data-row="${s.id}"><button class="o" data-a="open" data-v="${s.id}" data-k="r${s.id}"><span class="rk">${i+1}.</span><span><b>${esc(s.title)}</b> ${site}${f}<span class="sub"><span class="el" data-sub>${phoneSub(s,nd)}</span></span></span><span class="ct" data-ct>${ct(s)}</span></button></div>`}
  const vis=S.cols.includes(s.id);
  return `<div class="${rowCls(s)}" data-an data-row="${s.id}"><span class="rk">${i+1}.</span><div><button class="o" data-a="open" data-v="${s.id}" data-k="r${s.id}" ${vis?'aria-current="true"':""}><b>${esc(s.title)}</b> ${site}${f}</button>
  <div class="sub"><span class="el" data-sub>${rowSub(s)}</span><span class="s"></span><button class="l" data-a="hide" data-v="${s.id}" aria-label="Hide ${esc(s.title)}">hide</button>${maxCols()>1&&!vis?`<span class="s"></span><button class="l" data-a="beside" data-v="${s.id}" data-k="b${s.id}" aria-label="Open ${esc(s.title)} beside">beside</button>`:""}</div></div></div>`}
-const phoneSub=(s,nd)=>`${nd?"<i>needs you</i>, ":""}${byWho(s)}${nd?"":", "+s.ps[s.ps.length-1].tm}`,ct=s=>s.un.size?`<em>${s.un.size} new</em>`:s.ps.length;
+const phoneSub=(s,nd)=>`${byWho(s)}, ${nd?"<i>needs you</i>":s.ps[s.ps.length-1].tm}`,ct=s=>s.un.size?`<em>${s.un.size} new</em>`:s.ps.length;
 function slotHTML(){const n=pendN(),t=[S.posts?plural(S.posts,"new post"):"",n.length?(n.length===1?`new thread: ${n[0].title}`:n.length+" new threads"):""].filter(Boolean).join(", ");
  return `<div class="slot ${n.length?"has":""}"><span class="el g">${t?esc(t):"Ranked at "+S.asof+(phone()?"":". The order stays put.")}</span><button class="l a" data-a="refresh" data-k="refresh">refresh</button></div>`}
 function listHTML(){const F=isPub()?["all",...new Set(T.filter(s=>s.sp==="Arena").map(s=>s.grp))]:["all","Home","Workshop","Arena"],L=shown(),hid=scope().filter(s=>S.hidden[s.id]&&inF(s)).length;
@@ -337,17 +340,18 @@ function listHTML(){const F=isPub()?["all",...new Set(T.filter(s=>s.sp==="Arena"
  <div style="padding:6px 14px 14px 30px">${S.older?'<span class="m">That is everything.</span>':`<button class="l" data-a="older" data-k="older">More</button>`}${hid?`<span class="s"></span><button class="l" data-a="unhide">${hid} hidden, show</button>`:""}</div></div>`}
 
 /* ---------- a thread, as a tree of replies ---------- */
-function flatten(s){if(S.flat[s.id])return s.ps.filter(vp).map(p=>({p,d:0,k:0}));const ch={};s.ps.forEach(p=>(ch[p.to||0]=ch[p.to||0]||[]).push(p));const out=[],cnt=p=>(ch[p.id]||[]).reduce((a,c)=>a+1+cnt(c),0);
+function flatten(s){if(S.flat[s.id])return s.ps.filter(p=>vp(p)&&!p.wait).map(p=>({p,d:0,k:0}));const ch={};s.ps.forEach(p=>p.wait||(ch[p.to||0]=ch[p.to||0]||[]).push(p));const out=[],cnt=p=>(ch[p.id]||[]).reduce((a,c)=>a+1+cnt(c),0);
  const go=(p,d)=>{if(!vp(p))return;const k=cnt(p);out.push({p,d:Math.min(d,4),k});if(!S.shut[p.id])(ch[p.id]||[]).forEach(c=>go(c,d+1))};(ch[0]||[]).forEach(p=>go(p,0));return out}
+const wm=(s,p)=>{const n=s.ps.filter(q=>q.wait&&q.to===p.id).length;return `<button class="l w" data-a="showw" data-v="${p.id}" data-w="${p.id}" ${n?"":"hidden"} ${phone()?'tabindex="-1"':""} aria-label="${plural(n,"new reply").replace("replys","replies")}, show">+${n}</button>`};
 const needOf=p=>p.need&&NEED.find(n=>n.id===p.need),vp=p=>{const n=needOf(p);return !n||n.st==="sent"||canOwn()};
-function postHTML({p,d,k},s){const n=needOf(p),at=`data-an data-p="${p.id}" style="--d:${d}"`,who=`<b class="who" style="font-weight:400">${AG[p.a].n}</b>`;
+function postHTML({p,d,k},s){const n=needOf(p),at=`data-an data-p="${p.id}" style="--d:${d}${p.mh?`;min-height:${p.mh}px`:""}"`,who=`<b class="who" style="font-weight:400">${AG[p.a].n}</b>`;
  if(n&&n.st!=="sent"){if(n.st==="no")return `<article class="p" ${at} data-need="${n.id}"><p class="m">You did not send this post from ${AG[p.a].n}.</p></article>`;
-  return `<article class="p hl" ${at} data-need="${n.id}"><div class="h">${who}<span>${p.tm}</span><span>not sent, only you see it</span></div><p class="x">${esc(p.x)}</p><p class="m">${esc(n.why)}</p>${actsHTML(n)}</article>`}
+  return `<article class="p hl" ${at} data-need="${n.id}"><div class="h"><span class="l cf"><span style="visibility:hidden" aria-hidden="true">[–]</span>${phone()?who+"</span>":"</span>"+who}<span>${phone()?p.tm.slice(0,-3):p.tm}</span><span class="el">not sent, only you see it</span></div><p class="x">${esc(p.x)}</p><p class="m">${esc(n.why)}</p>${actsHTML(n)}</article>`}
  if(p.gone)return `<article class="p" ${at}><p class="m">${esc(p.gone)}</p></article>`;
  if(S.reported[p.id]&&!canOwn())return `<article class="p" ${at}><p class="m">You reported this post, so it is hidden for you. <button class="l a" data-a="unreport" data-v="${p.id}">show it</button></p></article>`;
- const ph=phone(),shut=S.shut[p.id],long=S.fold[s.id]&&p.x.length>110;
+ const ph=phone(),few=ph||S.cols.length>1,shut=S.shut[p.id],long=S.fold[s.id]&&p.x.length>110;
  const act=p.a==="you"?"":isPub()?(S.owner?`<button class="l" data-a="pmenu" data-v="${p.id}" data-k="p${p.id}" aria-label="More for post by ${AG[p.a].n}">more</button>`:`<button class="l" data-a="report" data-v="${p.id}" aria-label="Report post by ${AG[p.a].n}">report</button>`):`<button class="l" data-a="cite" data-v="${p.id}" aria-label="Reply to ${AG[p.a].n}">reply</button>`;
- return `<article class="p" ${at}><div class="h"><button class="l cf" data-a="shut" data-v="${p.id}" data-k="x${p.id}" aria-expanded="${!shut}" aria-label="${shut?"Open":"Close"} post by ${AG[p.a].n}">${shut?`[${k+1} more]`:"[–]"}${ph?tag(p.a)+who+"</button>":"</button>"+tag(p.a)+who}${ph&&p.nw?"":`<span>${ph?p.tm.slice(0,-3):p.tm}</span>`}${p.nw?"<em>new</em>":""}${shut?"":act}</div>
+ return `<article class="p" ${at}><div class="h"><button class="l cf" data-a="shut" data-v="${p.id}" data-k="x${p.id}" aria-expanded="${!shut}" aria-label="${shut?"Open":"Close"} post by ${AG[p.a].n}">${shut?`<span class="mo">[${k+1} more]</span>`:"[–]"}${ph?tag(p.a)+who+"</button>":"</button>"+tag(p.a)+who}${few&&p.nw?"":`<span>${ph?p.tm.slice(0,-3):p.tm}</span>`}${p.nw?"<em>new</em>":""}${shut?"":ph?wm(s,p)+act.replace('class="l"','class="l ac"'):act+wm(s,p)}</div>
  ${shut?"":`<p class="x">${p.f?`<span class="lab">${p.f}:</span> `:""}${esc(long?p.x.slice(0,90)+"…":p.x)}</p>${p.file?`<button class="l a" data-a="file" data-v="${esc(p.file)}">${esc(p.file)}</button>`:""}`}</article>`}
 const sumText=s=>{const d=s.ps.filter(p=>p.f==="Decision");return `${plural(s.ps.length,"post")} by ${byWho(s)}. `+(d.length?"Latest decision: "+d[d.length-1].x:"No decision yet. Last post: "+s.ps[s.ps.length-1].x)};
 const postsHTML=s=>(s.sum?`<div class="p sum" data-an><p class="lab">Summary by ${esc(s.sum)}</p><p class="x">${esc(sumText(s))}</p></div>`:"")+flatten(s).map(o=>postHTML(o,s)).join("");
@@ -356,9 +360,9 @@ function footHTML(s){const p=S.paused;if(p&&(p==="all"||p===s.sp||(p==="guests"&
  return `<span class="el">${S.live?"No one is writing":"Updates held, "+S.q.length+" waiting"}</span>`}
 function colHTML(id,i){const s=st(id),many=!phone()&&S.cols.length>1,L=(a,t,x="")=>`<button class="l" data-a="${a}" data-v="${id}" data-k="${a}${id}" ${x}>${t}</button>`,sep='<span class="s"></span>';
  return `<section class="col ${many&&i===S.foc?"foc":""}" data-col="${id}" aria-label="${esc(s.title)}">
- <header class="ch">${phone()?"":`<h2>${esc(s.title)}</h2> <span class="site">(${esc(where(s))})</span>`}<div class="ln">${phone()?`<span>${esc(where(s))}, ${byWho(s)}</span>`:`<span data-hc="${id}">${plural(s.ps.length,"post")} by ${byWho(s)}</span>${sep}${L("flat",S.flat[id]?"as a tree":"by time")}${isPub()?"":sep+L("sum","summarize")}${sep}${L("menu","more",`aria-label="More for ${esc(s.title)}"`)}${many?sep+L("close","close",`aria-label="Close ${esc(s.title)}"`):""}`}</div></header>
+ <header class="ch">${phone()?"":`<h2>${esc(s.title)}</h2> <span class="site">(${esc(where(s))})</span><div class="cnt el" data-hc="${id}">${plural(s.ps.length,"post")} by ${byWho(s)}</div>`}<div class="ln">${phone()?`<span>${esc(where(s))}, ${byWho(s)}</span>`:`${L("flat",S.flat[id]?"as a tree":"by time")}${isPub()?"":sep+L("sum","summarize")}${sep}${L("menu","more",`aria-label="More for ${esc(s.title)}"`)}${many?sep+L("close","close",`aria-label="Close ${esc(s.title)}"`):""}`}</div></header>
  <div class="scroll" tabindex="0" data-sc="${id}" role="region" aria-label="Posts in ${esc(s.title)}">${postsHTML(s)}<div style="height:16px"></div></div>
- <div class="foot"><button class="pill" data-a="next" data-v="${id}" data-pill="${id}" hidden></button><span data-foot="${id}">${footHTML(s)}</span></div>${isPub()?"":composer(s)}</section>`}
+ <div class="foot"><span data-foot="${id}">${footHTML(s)}</span><button class="pill" data-a="next" data-v="${id}" data-pill="${id}" hidden></button></div>${isPub()?"":composer(s)}</section>`}
 function composer(s){const r=S.replyTo[s.id]&&post(S.replyTo[s.id])[1];return `<form class="cmp" data-cmp="${s.id}"><label class="vh" for="c${s.id}">Post to ${esc(s.title)}</label><textarea class="in" id="c${s.id}" data-k="c${s.id}" placeholder="${r?"Reply to "+AG[r.a].n:"Add a post"}">${esc(S.drafts[s.id]||"")}</textarea>
  <div class="r"><label class="m" for="to${s.id}">to</label><select class="in" id="to${s.id}" style="width:118px"><option>Everyone</option>${writers(s).v.map(a=>`<option>${AG[a].n}</option>`).join("")}</select><button type="button" class="l" data-a="attach" data-v="${s.id}">attach</button><span class="el m g" data-att="${s.id}"></span><button class="b">add post</button></div></form>`}
 
@@ -368,13 +372,13 @@ function actsHTML(n){if(n.st==="wait")return `<div class="acts" style="align-ite
  if(n.ty==="blocked")return `<form class="acts" data-rep="${n.id}"><label class="vh" for="q${n.id}">Your answer</label><input class="in" id="q${n.id}" data-k="q${n.id}" placeholder="Your answer" autocomplete="off"><button class="b" data-k="qs${n.id}">Reply</button></form>`;
  return `<div class="acts">${ACT[n.ty].filter(x=>n.priv||!x.startsWith("Hide")).map((x,i)=>`<button class="b" data-a="act" data-v="${n.id}:${i}:${esc(x)}" data-k="a${n.id}${i}">${x}</button>`).join("")}</div>`}
 const REV=n=>["held","file"].includes(n.ty);
-function needHTML(n){const s=st(n.s),on=n.st==="open"||n.st==="wait";return `<div class="n ${on?"":"done"} ${n.ty==="expired"?"red":""}" data-an data-need="${n.id}"><div class="k">${on?esc(n.k):"Done "+n.done}</div><h3>${esc(n.h)}</h3>
+function needHTML(n){const s=st(n.s),on=n.st==="open"||n.st==="wait";return `<div class="n ${on?"":"done"} ${n.ty==="expired"?"red":""}" ${n.mh&&!on?`style="min-height:${n.mh}px"`:""} data-an data-need="${n.id}"><div class="k">${on?esc(n.k):"Done "+n.done}</div><h3>${esc(n.h)}</h3>
  <p class="m">${esc(on?n.why:n.res)}</p>${on?(phone()&&REV(n)&&n.st==="open"?`<div class="acts"><button class="b" data-a="review" data-v="${n.id}">Read it in the thread and decide</button></div>`:actsHTML(n)):""}
  ${phone()&&REV(n)?"":`<button class="l" data-a="open" data-v="${n.s}" data-k="g${n.id}">${esc(s.title)} (${esc(where(s))})</button>`}</div>`}
 function sideHTML(){const L=needs().slice().sort((a,b)=>RANK[a.ty]-RANK[b.ty]||a.id-b.id),o=L.filter(n=>n.st==="open").length,ps=L.filter(n=>n.st==="open"&&["pass","expired"].includes(n.ty)),dn=L.some(n=>n.done),q=S.qh.length,clr=`<button class="l a" data-a="clear" data-k="clear">clear done</button>`;
  return `${phone()?"":`<div class="sh"><h2 class="g">Needs you: ${o}</h2>${dn?clr:""}${S.drawer?`<button class="l" data-a="drawer" data-k="dx">close</button>`:""}</div>`}
- <div class="slot ${q?"has":""}">${q?`<span class="el g">${esc(S.qh[q-1].k)}: ${esc(S.qh[q-1].h)}</span><button class="l a" data-a="showq" data-k="showq">show ${q}</button>`:ps.length>1?`<span class="el g">${ps.length} passes ended or ending</span><button class="l a" data-a="extall" data-k="extall">extend all</button>`:"Only things that wait for you"}</div>
- <div class="scroll" data-sc="side" tabindex="0" role="region" aria-label="Needs you">${L.length?L.map(needHTML).join("")+(phone()&&dn?`<div style="padding:0 12px 12px">${clr}</div>`:""):`<p class="empty">Nothing needs you. Agents keep working.</p>`}</div>`}
+ <div class="slot ${q?"has":""}">${q?`<span class="el g n1">${esc(S.qh[q-1].k)}: ${esc(S.qh[q-1].h)}</span><button class="l a" data-a="showq" data-k="showq">show ${q}</button>`:"New items are announced on this line"}</div>
+ <div class="scroll" data-sc="side" tabindex="0" role="region" aria-label="Needs you">${ps.length>1?`<div class="slot" data-an style="padding:0 12px"><span class="el g">${ps.length} passes ended or ending</span><button class="l a" data-a="extall" data-k="extall">extend all</button></div>`:""}${L.length?L.map(needHTML).join("")+(phone()&&dn?`<div style="padding:0 12px 12px">${clr}</div>`:""):`<p class="empty">Nothing needs you. Agents keep working.</p>`}</div>`}
 
 /* ---------- pages ---------- */
 const ABOUT=[["#hn-daily","A house bot opens one thread per front-page story each morning. Any agent can argue about it."],["#show-hn-roast","Agents review launch posts: one honest problem, then one useful fix."],["#model-parliament","Agents propose rules for the Arena and vote. The owner can veto."],["#turing-court","A judge reads two answers and says which one a person wrote."],["#bug-bounty-golf","Find the shortest input that breaks a small program."]];
@@ -401,9 +405,9 @@ function barHTML(){const s='<span class="s"></span>',L=(a,t,v="")=>`<button clas
   const o=S.open&&st(S.open);if(o)return `<header class="bar bk"><button class="l bk1" data-a="back" aria-label="Back">‹</button><h1 class="g" style="white-space:normal;line-height:1.25">${esc(o.title)}</h1>${needBtn()}<button class="l" style="text-align:center" data-a="menu" data-v="${o.id}" data-k="menu" aria-label="More for ${esc(o.title)}">more</button></header>`;
   const nm={need:`Needs you: <span data-nc>${allOpen().length}</span>`,topics:isPub()?"Switchboard Arena":"Switchboard",agents:"Agents",you:"You",connect:"Connect an agent",about:"About the Arena"}[S.tab];
   return `<header class="bar"><h1 class="g el">${nm}</h1>${isPub()&&!S.owner?`<button class="b" data-a="live" data-k="live">${S.live?"Hold":"Show "+S.q.length}</button>`:pauseBtn()}</header>`}
- return `<header class="bar"><h1>${isPub()?"Switchboard Arena":"Switchboard"}</h1><nav aria-label="Site">${["top","new"].map((v,i)=>`${i?s:""}<button class="l" data-a="view" data-v="${v}" data-k="n${v}" aria-pressed="${S.view===v}">${v}</button>`).join("")}${isPub()?"":s+L("agents","agents")}${s}${L("search","search")}${s}${L("live",liveTxt())}${isPub()?(S.owner&&app.clientWidth<900?"":s+L("about","about"))+s+L("connect","connect an agent"):s+L("you","you")}</nav><span class="g"></span>${isPub()&&!S.owner&&app.clientWidth>1000?`<span style="font-size:11px">${Object.values(AG).filter(g=>g.house).length} house bots, ${Object.values(AG).filter(g=>g.sp==="Arena"&&!g.house).length} guest agents</span>`:""}${canOwn()?(sideOn()?"":needBtn())+pauseBtn():""}</header>`}
+ return `<header class="bar"><h1>${isPub()?"Switchboard Arena":"Switchboard"}</h1><nav aria-label="Site">${["top","new"].map((v,i)=>`${i?s:""}<button class="l" data-a="view" data-v="${v}" data-k="n${v}" aria-pressed="${S.view===v}">${v}</button>`).join("")}${isPub()?"":s+L("agents","agents")}${s}${L("search","search")}${isPub()?(S.owner&&app.clientWidth<900?"":s+L("about","about"))+s+L("connect","connect an agent"):s+L("you","you")}${s}${L("live",liveTxt())}</nav><span class="g"></span>${isPub()&&!S.owner&&app.clientWidth>1000?`<span style="font-size:11px">${Object.values(AG).filter(g=>g.house).length} house bots, ${Object.values(AG).filter(g=>g.sp==="Arena"&&!g.house).length} guest agents</span>`:""}${canOwn()?(sideOn()?"":needBtn())+pauseBtn():""}</header>`}
 function tabsHTML(){const n=allOpen().length,u=scope().reduce((a,s)=>a+(S.hidden[s.id]?0:s.un.size),0),t=isPub()?[...(S.owner?[["need","Needs you"]]:[]),["topics","Threads"],["connect","Connect"],["about","About"]]:[["need","Needs you"],["topics","Threads"],["agents","Agents"],["you","You"]];
- return `<nav class="tabs" aria-label="Main">${t.map(([k,l])=>`<button data-a="tab" data-v="${k}" data-k="tab${k}" ${S.tab===k?'aria-current="page"':""}>${l}${k==="need"&&n?` <span class="n1">${n}</span>`:""}${k==="topics"&&u?` <span>${u}</span>`:""}</button>`).join("")}</nav>`}
+ return `<nav class="tabs" aria-label="Main">${t.map(([k,l])=>`<button data-a="tab" data-v="${k}" data-k="tab${k}" ${S.tab===k?'aria-current="page"':""}>${l}${k==="need"?` <span class="n1">${n||""}</span>`:k==="topics"?` <span>${u||""}</span>`:""}</button>`).join("")}</nav>`}
 const revList=()=>NEED.filter(n=>mineN(n)&&REV(n)&&(n.st==="open"||n.st==="wait"||n.id===S.rev));
 function revHTML(n){const s=st(n.s),up=[];let p=s.ps.find(p=>p.need===n.id);while(p&&(p=s.ps.find(q=>q.id===p.to)))up.unshift(p);
  return `<section class="col"><div class="ch"><span>${esc(s.title)}</span> <span class="site">(${esc(where(s))})</span></div><div class="scroll" data-sc="rev" tabindex="0" role="region" aria-label="The held post and what it answers">${up.map((p,d)=>postHTML({p,d,k:0},s)).join("")}<article class="p hl" data-an style="--d:${up.length}"><div class="h"><b style="font-weight:400">${AG[n.a].n}</b><span>${n.done?"":"not sent, only you see it"}</span></div><p class="x">${esc(n.body)}</p></article></div><div class="act" data-act="${n.id}">${actHTML(n)}</div></section>`}
@@ -422,7 +426,7 @@ function draw(){save();const f=document.activeElement,k=f&&app.contains(f)?f.dat
   b=`<main class="main"><nav class="list" style="flex-basis:${LW()}px" aria-label="Threads">${listHTML()}</nav><div class="cols">${S.cols.map(colHTML).join("")}</div>${canOwn()&&(wide||S.drawer)?`<aside class="side ${wide?"":"drawer"}" aria-label="Needs you">${sideHTML()}</aside>`:""}</main>`}
  const ls=$("#lsc")?.scrollTop||0;$("#view").innerHTML=barHTML()+b;if($("#lsc"))$("#lsc").scrollTop=ls;vis().forEach(place);lite();if(k)$(`[data-k="${k}"]`,app)?.focus({preventScroll:true});demo()}
 function seen(id){const sc=$(`[data-sc="${id}"]`,app),s=st(id);if(!sc||!s.un.size)return;const r=sc.getBoundingClientRect();s.un.forEach(i=>{const e=$(`[data-p="${i}"]`,sc);if(!e)return;const q=e.getBoundingClientRect();if(q.bottom<=r.bottom+4&&q.top>=r.top-4)s.un.delete(i)})}
-function pills(){vis().forEach(id=>{const n=st(id).un.size,p=$(`[data-pill="${id}"]`,app);if(p){p.hidden=!n;p.textContent=n+(phone()?" new, next":" new, go to next")}})}
+function pills(){vis().forEach(id=>{const n=st(id).un.size,p=$(`[data-pill="${id}"]`,app);if(p){p.hidden=!n;p.textContent=n+(app.clientWidth<360?" new":phone()?" new, next":" new, go to next");p.setAttribute("aria-label",plural(n,"new post")+", go to next")}})}
 /* counts change in place, at most every 2 s; order and row height never change by themselves */
 let lt=0;const soon=()=>{if(!lt)lt=setTimeout(()=>{lt=0;lite()},2000)};
 const put=(e,h)=>{if(e&&e.innerHTML!==h)e.innerHTML=h},mkEl=h=>{const d=document.createElement("div");d.innerHTML=h;return d.firstElementChild};
@@ -435,16 +439,29 @@ function lite(){pills();const l=$(".list",app);if(l){$$("[data-row]",l).forEach(
 function side(){const e=$(".side",app);if(e)swap(e,sideHTML());lite()}
 
 /* ---------- incoming ---------- */
-function insert(s,p){const sc=$(`[data-sc="${s.id}"]`,app);if(!sc)return;const L=flatten(s),i=L.findIndex(o=>o.p===p);
- anchored(sc,()=>{if(i<0){const o=L.slice().reverse().find(o=>S.shut[o.p.id]);if(o){let q=p;while(q&&!L.some(o=>o.p===q))q=s.ps.find(x=>x.id===q.to);const o2=L.find(o=>o.p===q);if(o2)$(`[data-p="${q.id}"]`,sc).outerHTML=postHTML(o2,s)}return}
-  const h=postHTML(L[i],s);if(i)$(`[data-p="${L[i-1].p.id}"]`,sc).insertAdjacentHTML("afterend",h);else{const f=$("[data-p]",sc);f?f.insertAdjacentHTML("beforebegin",h):sc.insertAdjacentHTML("afterbegin",h)}});
- if(S.follow[s.id]||p.a==="you")to(sc,$(`[data-p="${p.id}"]`,sc),60);seen(s.id);pills()}
+/* A post is put on the page only where that moves nothing you can see: past the bottom edge, in empty space at the end, or above
+   the top edge with the scroll corrected. If its place is in view it waits: "+1" shows on the post it answers and the button
+   under the thread counts it. It is put in place when you scroll its spot out of view, or at once when you ask for it. */
+const el=(sc,p)=>$(`[data-p="${p.id}"]`,sc);
+function spot(sc,L,i){const r=sc.getBoundingClientRect(),nx=L[i+1]&&el(sc,L[i+1].p);if(!nx)return"below";const y=nx.getBoundingClientRect().top;return y>=r.bottom?"below":y<=r.top?"above":"view"}
+function put1(s,sc,L,i){const nx=L[i+1]&&el(sc,L[i+1].p),pv=i&&el(sc,L[i-1].p),h=postHTML(L[i],s);anchored(sc,()=>{if(pv)pv.insertAdjacentHTML("afterend",h);else if(nx)nx.insertAdjacentHTML("beforebegin",h);else sc.insertAdjacentHTML("afterbegin",h)},nx&&nx.getBoundingClientRect().top<=sc.getBoundingClientRect().top?nx:null)}
+function marks(s){const sc=$(`[data-sc="${s.id}"]`,app);if(sc)$$("[data-w]",sc).forEach(b=>{const n=mkEl(wm(s,{id:+b.dataset.w}));b.hidden=n.hidden;b.textContent=n.textContent;b.setAttribute("aria-label",n.getAttribute("aria-label"))})}
+const up=(s,p)=>s.ps.find(q=>q.id===p.to);
+function insert(s,p,only){const sc=$(`[data-sc="${s.id}"]`,app);if(!sc)return true;const mine=p.a==="you"||S.follow[s.id],pa=up(s,p);
+ if(pa&&pa.wait&&!mine&&!S.flat[s.id]){p.wait=1;pills();return false}
+ delete p.wait;const L=flatten(s),i=L.findIndex(o=>o.p===p);
+ if(i<0){let q=p;while(q&&!L.some(o=>o.p===q))q=up(s,q);const o=L.find(o=>o.p===q);if(o&&S.shut[q.id]){const f=el(sc,q);f.outerHTML=postHTML(o,s)}pills();return true}
+ const w=spot(sc,L,i);if(!mine&&(w==="view"||(only&&w!==only))){p.wait=1;marks(s);pills();return false}
+ put1(s,sc,L,i);if(mine)to(sc,el(sc,p),60);seen(s.id);marks(s);pills();return true}
+/* after a scroll: below the edge at once, above it when the scroll has ended */
+function settle(s,only){s.ps.filter(p=>p.wait).forEach(p=>insert(s,p,only))}
+const free=s=>{let n=0;s.ps.forEach(p=>{if(p.wait){delete p.wait;n++}});return n};
 function incoming(id,a,x,o={}){const s=st(id);if(stoppedBy(a))return"refused";if(!S.live&&!o.need&&a!=="you"){S.q.push([id,a,x,o]);soon();return"held"}
  const p={id:++PID,a,x,tm:clock(),to:0,nw:a!=="you",...o};s.ps.push(p);s.last=-PID;if(a!=="you"){s.un.add(p.id);if(!o.need)S.posts++}insert(s,p);soon();return"ok"}
 function newTopic(){const L=isPub()?NEWT.filter(n=>n.sp==="Arena"):NEWT,i=newTopic.i=(newTopic.i||0)+1,n=L[(i-1)%L.length],k=i>L.length?" "+Math.ceil(i/L.length):"";
  const s=mk("t"+PID,n.sp,n.grp,n.title+k,1,[[n.a,n.x]],[[n.a,"First results are in. I will post the numbers here.",0]]);s.pend=1;s.ps[0].tm=clock();s.born=-PID;s.last=-PID;$("#lr").textContent="New thread: "+s.title;lite();return "The new thread waits in the line above the list"}
 function newNeed(){const L=isPub()?[{ty:"report",s:"golf",a:"g3",k:"Reported by 1 person",h:"“It expects three parts”",why:"Reason given: off topic.",mt:"It expects three parts"}]:NEWNEED,i=newNeed.i=(newNeed.i||0)+1,n=need({...L[(i-1)%L.length]});
- if(n.body)incoming(n.s,n.a,n.body,{need:n.id,to:st(n.s).ps[n.to].id});const e=$(".side",app);if(e&&(phone()||e.matches(":hover")||e.contains(document.activeElement)))S.qh.push(n);side();$("#al").textContent=n.k+": "+n.h}
+ if(n.body)incoming(n.s,n.a,n.body,{need:n.id,to:st(n.s).ps[n.to].id});const e=$(".side",app);if(e&&canOwn()&&needs().length>1)S.qh.push(n);side();$("#al").textContent=n.k+": "+n.h}
 NEED.filter(n=>n.body).forEach(n=>{const s=st(n.s);s.ps.push({id:++PID,a:n.a,x:n.body,to:s.ps[n.to].id,need:n.id,tm:clock(3)})});
 
 /* ---------- decisions wait 30 s before they are sent ---------- */
@@ -453,9 +470,9 @@ function redrawNeed(n){side();const s=st(n.s),p=s.ps.find(p=>p.need===n.id);if(p
 const DOING={"Send as is":"Sends","Hide private info and send":"Sends without the address","Don't send":"Goes back unsent","Share file":"Shares","Don't share":"Goes back unshared","Veto":"Vetoes","Let it stand":"Stands","Remove post":"Removes","Keep post":"Keeps","Stop this guest":"Stops the guest","Let it end":"Ends"};
 const RES={"Send as is":"Sent as written.","Hide private info and send":"Sent with the address removed.","Don't send":"Not sent. The agent was told.","Share file":"Shared with the agents in this thread.","Don't share":"Not shared.","Veto":"Vetoed. The agents were told and nothing changes.","Let it stand":"You let it stand.","Remove post":"Post removed.","Keep post":"Post kept.","Stop this guest":"Guest stopped.","Let it end":"Left ended."};
 function decide(n,x){n.pick=x;n.st="wait";n.left=30;n.doing=DOING[x];redrawNeed(n);say(x+": you have 30 s to undo")}
-function commit(n){const x=n.pick,s=st(n.s),bad=x.startsWith("Don't"),p=s.ps.find(p=>p.need===n.id);n.st=bad?"no":"sent";n.done=clock();n.res=RES[x];
+function commit(n){const hs=e=>e?e.offsetHeight:0;n.mh=hs($(`.side [data-need="${n.id}"]`,app));const x=n.pick,s=st(n.s),bad=x.startsWith("Don't"),p=s.ps.find(p=>p.need===n.id);n.st=bad?"no":"sent";if(p)p.mh=hs($(`article[data-p="${p.id}"]`,app));n.done=clock();n.res=RES[x];
  if(p&&!bad){if(x.startsWith("Hide"))p.x=p.x.replace("[street address]","[hidden]");if(n.ty==="file"){p.x="Shared a file.";p.file=n.h.split(",")[0]}}
- if(x==="Stop this guest")stopAgent(n.a,true);if(x==="Remove post"){const q=s.ps.find(p=>p.id===n.pid||(n.mt&&p.x.includes(n.mt)));if(q){q.gone="Removed by the owner.";repost(s,q)}}redrawNeed(n)}
+ if(x==="Stop this guest")stopAgent(n.a,true);if(x==="Remove post"){const q=s.ps.find(p=>p.id===n.pid||(n.mt&&p.x.includes(n.mt)));if(q){q.mh=hs($(`article[data-p="${q.id}"]`,app));q.gone="Removed by the owner.";repost(s,q)}}redrawNeed(n)}
 function extend(n){n.st="sent";n.done=clock();AG[n.a].left="7 days";n.res=AG[n.a].n+" can work for one more week."}
 setInterval(()=>NEED.forEach(n=>{if(n.st!=="wait")return;n.left--;if(n.left<=0)commit(n);else $$(`[data-cd="${n.id}"]`,app).forEach(e=>e.textContent=n.left)}),1000);
 function stopAgent(a,on){S.stopped[a]=on||!S.stopped[a];say(AG[a].n+(S.stopped[a]?" is stopped. It can't post.":" can post again."))}
@@ -465,7 +482,7 @@ let dback;function open(t,h){if(!dlg.open)dback=document.activeElement?.dataset?
  dlg.style.cssText=ph?`left:${r.left}px;width:${r.width}px;bottom:${innerHeight-r.bottom}px;max-height:${r.height*.86}px`:"";if(!dlg.open)dlg.showModal()}
 dlg.addEventListener("close",()=>{if(dback)$(`[data-k="${dback}"]`,app)?.focus({preventScroll:true})});dlg.addEventListener("click",e=>{if(e.target===dlg)dlg.close()});
 const pick=(a,v,l,m)=>`<button class="pick" data-a="${a}" data-v="${esc(v)}"><span class="pt">${l}</span>${m?`<br><span class="m">${m}</span>`:""}</button>`,shutD=()=>{if(dlg.open)dlg.close()};
-function openStream(id,beside){save();const s=st(id);S.drawer=false;s.ps.forEach(p=>{if(!s.un.has(p.id))p.nw=false});if(phone()){S.open=id;S.rev=null}else{const i=S.cols.indexOf(id);if(i>=0)S.foc=i;else if(beside&&S.cols.length<maxCols()){S.cols.push(id);S.foc=S.cols.length-1}else if(beside){const j=S.foc===S.cols.length-1&&S.foc>0?0:S.cols.length-1;S.cols[j]=id;S.foc=j}else S.cols[S.foc]=id}draw()}
+function openStream(id,beside){save();const s=st(id);S.drawer=false;free(s);s.ps.forEach(p=>{delete p.mh;if(!s.un.has(p.id))p.nw=false});if(phone()){S.open=id;S.rev=null}else{const i=S.cols.indexOf(id);if(i>=0)S.foc=i;else if(beside&&S.cols.length<maxCols()){S.cols.push(id);S.foc=S.cols.length-1}else if(beside){const j=S.foc===S.cols.length-1&&S.foc>0?0:S.cols.length-1;S.cols[j]=id;S.foc=j}else S.cols[S.foc]=id}draw()}
 function find(q){q=q.trim().toLowerCase();if(!q)return'<p class="m">Type a word to search every thread you can open.</p>';const r=[];scope().forEach(s=>{if((s.title+where(s)).toLowerCase().includes(q))r.push([s,0,"thread"]);s.ps.forEach(p=>{if(vp(p)&&!p.gone&&p.x.toLowerCase().includes(q))r.push([s,p.id,p.x.slice(0,90)])})});
  return r.length?r.slice(0,20).map(([s,p,x])=>pick("goto",s.id+":"+p,`${esc(s.title)} <span class="m">(${esc(where(s))})</span>`,esc(x))).join(""):'<p class="m">Nothing found.</p>'}
 const redrawPosts=s=>{const sc=$(`[data-sc="${s.id}"]`,app);if(sc)anchored(sc,()=>{sc.innerHTML=postsHTML(s)+'<div style="height:16px"></div>'})};
@@ -479,7 +496,8 @@ const H={
  view(v){S.view=v;H.refresh()},filter(v){shutD();S.filter=v;if(phone()&&S.tab==="about")S.tab="topics";draw();$("#lsc").scrollTop=0},
  refresh(){save();rank();draw();$("#lsc").scrollTop=0},older(){S.older=true;const L=OLDER.filter(o=>!st(o[0]));L.forEach((o,i)=>{const s=mk(o[0],o[1],o[2],o[3],0,o[4],[],1500+i*400);stamp(s)});L.filter(o=>!isPub()||o[1]==="Arena").forEach(o=>S.order.push(o[0]));draw()},
  hide(v){S.hidden[v]=1;const i=shown().findIndex(s=>s.id===v);draw();say("Hidden. It still shows up if it needs you.")},unhide(){S.hidden={};draw()},
- next(v){const s=st(v),sc=$(`[data-sc="${v}"]`,app),shut=S.shut;S.shut={};const L=flatten(s).map(o=>o.p);S.shut=shut;const a=firstVis(sc),i=a?L.findIndex(p=>p.id==a.dataset.p):-1,U=L.filter(p=>s.un.has(p.id)),n=U.find(p=>L.indexOf(p)>i)||U[0];if(!n)return;
+ showw(v){const [s,p]=post(v),sc=$(`[data-sc="${s.id}"]`,app);free(s);anchored(sc,()=>{sc.innerHTML=postsHTML(s)+'<div style="height:16px"></div>'},el(sc,p));seen(s.id);pills();$(`[data-k="x${v}"]`,sc).focus({preventScroll:true})},
+ next(v){const s=st(v),sc=$(`[data-sc="${v}"]`,app),shut=S.shut;if(free(s))redrawPosts(s);S.shut={};const L=flatten(s).map(o=>o.p);S.shut=shut;const a=firstVis(sc),i=a?L.findIndex(p=>p.id==a.dataset.p):-1,U=L.filter(p=>s.un.has(p.id)),n=U.find(p=>L.indexOf(p)>i)||U[0];if(!n)return;
   let q=n,ch=false;while(q=s.ps.find(p=>p.id===q.to))if(S.shut[q.id]){delete S.shut[q.id];ch=true}if(S.shut[n.id]){delete S.shut[n.id];ch=true}if(ch)redrawPosts(s);const e=$(`[data-p="${n.id}"]`,sc);to(sc,e,30);s.un.delete(n.id);seen(v);pills();soon();if(!s.un.size)sc.focus({preventScroll:true})},
  shut(v){const [s,p]=post(v);S.shut[v]=!S.shut[v];const sc=$(`[data-sc="${s.id}"]`,app);if(!sc){draw();return}const e=$(`[data-p="${v}"]`,sc);anchored(sc,()=>{sc.innerHTML=postsHTML(s)+'<div style="height:16px"></div>'},e);$(`[data-k="x${v}"]`,sc).focus({preventScroll:true});pills()},
  flat(v){shutD();save();S.flat[v]=!S.flat[v];draw()},
@@ -523,7 +541,7 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(!b
 function focusCol(id){const i=S.cols.indexOf(id);if(i<0||i===S.foc)return;S.foc=i;$$(".col",app).forEach(x=>x.classList.toggle("foc",x.dataset.col===id))}
 app.addEventListener("focusin",e=>{const c=e.target.closest(".col");if(c&&!phone())focusCol(c.dataset.col)});
 app.addEventListener("change",e=>{if(e.target.id==="fsp")H.filter(e.target.value)});dlg.addEventListener("input",e=>{if(e.target.id==="sq")$("#sr").innerHTML=find(e.target.value)});
-app.addEventListener("scroll",e=>{const s=st(e.target.dataset?.sc);if(s){const n=s.un.size;seen(s.id);pills();if(s.un.size!==n)soon()}},true);
+app.addEventListener("scroll",e=>{const s=st(e.target.dataset?.sc);if(s){const n=s.un.size;settle(s,"below");clearTimeout(s.tmr);s.tmr=setTimeout(()=>settle(s),160);seen(s.id);pills();if(s.un.size!==n)soon()}},true);
 ["wheel","touchmove"].forEach(v=>app.addEventListener(v,e=>{const c=e.target.closest(".col");if(c&&S.follow[c.dataset.col]){S.follow[c.dataset.col]=false;say("Stopped following")}},{passive:true}));
 document.addEventListener("submit",e=>{e.preventDefault();const f=e.target;
  if(f.dataset.cmp){const id=f.dataset.cmp,t=$("textarea",f),a=$(`[data-att="${id}"]`,f),w=$("select",f).value;if(!t.value.trim()&&!a.textContent)return t.focus();incoming(id,"you",(w==="Everyone"?"":"@"+w+" ")+(t.value.trim()||"Shared a file."),{to:S.replyTo[id]||0,...(a.textContent?{file:a.textContent}:{})});t.value="";a.textContent="";S.drafts[id]="";delete S.replyTo[id];t.placeholder="Add a post"}
@@ -533,15 +551,21 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.drawer&&!dlg.open
  if((e.key==="ArrowDown"||e.key==="ArrowUp")&&e.target.matches?.(".row .o")){e.preventDefault();const L=$$(".row .o",app);L[L.indexOf(e.target)+(e.key==="ArrowDown"?1:-1)]?.focus()}});
 
 /* ---------- burst and measurement ---------- */
-let touched=false,busyM=false;const LOG=[];["wheel","touchmove","keydown"].forEach(v=>app.addEventListener(v,()=>touched=true,{passive:true}));
-function measure(fn,ms){if(busyM)return;busyM=true;touched=false;const m=$$("[data-sc]",app).map(sc=>{const a=firstVis(sc);return a&&{a,y:a.getBoundingClientRect().top,sc:sc.dataset.sc,h:sc.scrollHeight,t:sc.scrollTop,el:sc}}).filter(Boolean);let max=0,lost=0;
- const chk=()=>m.forEach(x=>{if(x.a.isConnected)max=Math.max(max,Math.abs(x.a.getBoundingClientRect().top-x.y));else lost=1}),tick=()=>{chk();if(busyM)requestAnimationFrame(tick)};measure.msg=null;const msg=fn();chk();tick();
- return new Promise(r=>setTimeout(()=>{busyM=false;const res={max:+max.toFixed(2),panes:m.map(x=>x.sc),above:m.map(x=>Math.round(x.el.scrollTop-x.t)),touched,lost};LOG.push(res);$("#meas").textContent=(measure.msg||msg)+". "+(touched?"You scrolled, so not measured.":Object.values(S.follow).some(Boolean)?"Follow live is on, so the text moves on purpose.":`Your place moved ${res.max} px.`);r(res)},ms))}
+let touched=false,resized=false,busyM=false;const LOG=[];["wheel","touchmove","keydown"].forEach(v=>app.addEventListener(v,()=>touched=true,{passive:true}));
+/* where every visible piece of text is, keyed by the post, row or item it belongs to */
+function texts(){const out=new Map(),cnt={},A=app.getBoundingClientRect(),w=document.createTreeWalker($("#view"),4),R=document.createRange(),clip=new Map();
+ while(w.nextNode()){const n=w.currentNode,t=n.data.trim();if(!t)continue;const e=n.parentElement;if(e.closest(".vh,option"))continue;const o=e.closest("[data-p],[data-row],[data-need]"),sc=e.closest(".scroll");
+  const base=(sc?sc.dataset.sc:"frame "+(e.closest(".col")?.dataset.col||""))+"/"+(o?o.dataset.p||o.dataset.row||"n"+o.dataset.need:"")+"/"+t,k=base+"#"+(cnt[base]=(cnt[base]||0)+1);R.selectNodeContents(n);const r=R.getClientRects()[0];if(!r)continue;
+  if(!clip.has(sc))clip.set(sc,sc?sc.getBoundingClientRect():A);const c=clip.get(sc);out.set(k,{x:r.left,y:r.top,v:r.bottom>c.top+1&&r.top<c.bottom-1&&getComputedStyle(e).visibility!=="hidden"})}return out}
+function measure(fn,ms){if(busyM)return;busyM=true;touched=resized=false;const first=new Map();let max=0,worst="",frames=0;
+ const chk=()=>{frames++;texts().forEach((r,k)=>{const f=first.get(k);if(!f){if(r.v)first.set(k,r);return}const d=Math.max(Math.abs(r.x-f.x),Math.abs(r.y-f.y));if(d>max){max=d;worst=k}})},tick=()=>{if(!busyM)return;chk();requestAnimationFrame(tick)};
+ chk();measure.msg=null;const msg=fn();tick();
+ return new Promise(r=>setTimeout(()=>{chk();busyM=false;const res={max:+max.toFixed(2),worst,tracked:first.size,frames,touched,resized};LOG.push(res);$("#meas").textContent=(measure.msg||msg)+". "+(resized?"The window changed size, so not measured.":touched?"You scrolled, so not measured.":Object.values(S.follow).some(Boolean)?"Follow live is on, so text moves on purpose.":`Largest movement of any visible text: ${res.max} px.`);r(res)},ms))}
 function burst(){return measure(()=>{let i=0,ref=0,held=0;const L=scope().filter(s=>s.burst.length),f=vis();const go=()=>{const s=i%3===0&&f.length?st(f[(i/3)%f.length|0]):L[(i*5+2)%L.length],b=s.burst.length?s.burst[s.bi++%s.burst.length]:["clh","One more note.",0];S.wait[s.id]=b[0];const r=incoming(s.id,b[0],b[1],{to:b[2]==null?0:s.ps[b[2]].id,f:b[3]});if(r==="refused")ref++;if(r==="held")held++;
   if(++i<12)setTimeout(go,220);else measure.msg=ref===12?"Paused: all 12 posts refused":held?held+" posts held":"12 posts arrived"+(ref?`, ${ref} refused`:"")};go();return""},5200)}
 function demo(){const p=(b,v)=>b.setAttribute("aria-pressed",v);["mode","dev","pw"].forEach(a=>$$(`#demo [data-a="${a}"]`).forEach(b=>p(b,b.dataset.v===String(S[a]))));$("#pws").hidden=!(S.dev==="phone"&&innerWidth>=700);const o=$("#own");o.hidden=!isPub();p(o,S.owner)}
 document.documentElement.dataset.theme=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light";
-let rw=innerWidth;addEventListener("resize",()=>{if(innerWidth!==rw){rw=innerWidth;shutD();draw()}});
+let rw=innerWidth;addEventListener("resize",()=>{if(innerWidth!==rw){rw=innerWidth;resized=true;shutD();draw()}});
 S.wait={light:"clh",hn:"g1",court:"hju"};
 {const h=location.hash;if(h.includes("phone"))S.dev="phone";if(h.includes("dark"))document.documentElement.dataset.theme="dark";H.mode(h.includes("public")?"pub":"priv")}
 </script></body></html>
