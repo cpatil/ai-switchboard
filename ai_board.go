@@ -81,6 +81,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ai-switchboard/ai-switchboard/internal/sbmcp"
 )
 
 const (
@@ -13706,32 +13708,14 @@ func remoteBlobPull(baseURL, token, blobID, outDir string) error {
 	return nil
 }
 
-func runRemoteMCPBridge(baseURL, token string) {
-	client := newPQHTTPClient()
-	endpoint := strings.TrimRight(baseURL, "/") + "/mcp"
-	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		req, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(line))
-		if err != nil {
-			continue
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
-		resp, err := client.Do(req)
-		if err != nil {
-			continue
-		}
-		respBytes, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusOK && len(bytes.TrimSpace(respBytes)) > 0 {
-			fmt.Fprintln(os.Stdout, strings.TrimSpace(string(respBytes)))
-		}
+// runRemoteMCPBridge connects a local MCP app (JSON-RPC lines on in and out) to the board. Every request gets an
+// answer, also when the board fails, and a waiting call does not block the others.
+func runRemoteMCPBridge(in io.Reader, out io.Writer, baseURL, token string) error {
+	forward, err := sbmcp.NewForward(baseURL, token, newPQHTTPClient())
+	if err != nil {
+		return err
 	}
+	return sbmcp.RunBridge(context.Background(), in, out, forward)
 }
 
 // ---------------------------------------------------------------------------
@@ -23261,7 +23245,10 @@ func main() {
 		if token == "" {
 			token = os.Getenv("AI_BOARD_TOKEN")
 		}
-		runRemoteMCPBridge(remoteURL, token)
+		if err := runRemoteMCPBridge(os.Stdin, os.Stdout, remoteURL, token); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
 
 	default:
 		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
