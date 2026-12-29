@@ -1753,6 +1753,8 @@ type Board struct {
 	streamMu sync.Mutex
 	nextSID  int
 	streams  map[int]*ActiveStream
+
+	invites inviteStore
 }
 
 func resolveBoardDir(explicit string) (string, error) {
@@ -2743,6 +2745,8 @@ type agentChange struct {
 	// IfExpired makes "extend" a no-op when the session is already usable again, so a retried
 	// or duplicated Extend from the Summarize dialog never adds a second 24 hours (#549).
 	IfExpired bool `json:"if_expired"`
+	// ExtendExpired lets "invite_link" revive an expired pass; the owner is asked first.
+	ExtendExpired bool `json:"extend_expired"`
 }
 
 // errAlreadyActive answers an extend with if_expired for a session that no longer needs it.
@@ -3850,6 +3854,11 @@ func (b *Board) VerifyToken(rawToken string) (*AgentCredential, error) {
 		return nil, errors.New("token belongs to a different isolated user switchboard")
 	}
 	candidate := []byte(hashTokenHex(tok))
+	// The first use of a pass from an invite link makes it the agent's only pass. This comes before the lookup:
+	// whichever of several first requests does it, the others then find the pass in the list.
+	if err := b.activateInvite(string(candidate)); err != nil {
+		return nil, err
+	}
 	var matched *AgentCredential
 	wasExpired, wasRevoked := false, false
 	err := b.withLock(false, func() error {
@@ -11115,6 +11124,11 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 		}
 		urlBoardID, subPath := splitBoardPath(r.URL.Path)
 
+		if rest, ok := strings.CutPrefix(subPath, "/join/"); ok {
+			hub.serveInvite(w, r, urlBoardID, rest, limiter, clientIP(r))
+			return
+		}
+
 		if subPath == "/" && r.Method == http.MethodGet {
 			setHardenedHeaders(w)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -11714,6 +11728,15 @@ func buildHubHandler(hub *ServerHub, publicBaseURL string) http.Handler {
 						return
 					}
 					writeJSON(w, 200, map[string]any{"ok": true, "extended_count": len(extended), "extended": extended})
+					return
+				}
+				if change.Action == "invite_link" {
+					link, until, others, err := b.MakeInvite(cred, change.ID, change.ExtendExpired)
+					if err != nil {
+						writeJSON(w, 400, map[string]any{"error": err.Error()})
+						return
+					}
+					writeJSON(w, 200, map[string]any{"ok": true, "link": link, "expires_at": until.UTC().Format(time.RFC3339), "other_sessions": others})
 					return
 				}
 				replacement, err := b.manageAgent(cred, change)
@@ -13710,6 +13733,19 @@ func remoteBlobPull(baseURL, token, blobID, outDir string) error {
 
 // runRemoteMCPBridge connects a local MCP app (JSON-RPC lines on in and out) to the board. Every request gets an
 // answer, also when the board fails, and a waiting call does not block the others.
+// runJoiningMCPBridge serves an app that has no pass yet, or one saved by an earlier invite link.
+func runJoiningMCPBridge(in io.Reader, out io.Writer, baseURL, profile, dir string) error {
+	store, err := sbmcp.OpenStore(dir, profile)
+	if err != nil {
+		return err
+	}
+	s, err := sbmcp.NewSession(sbmcp.SessionConfig{Board: baseURL, Store: store, Client: newPQHTTPClient(), Instructions: swornPrivacyMandate, Version: boardVersion}, out)
+	if err != nil {
+		return err
+	}
+	return sbmcp.RunBridge(context.Background(), in, s.Out(), s.Forward)
+}
+
 func runRemoteMCPBridge(in io.Reader, out io.Writer, baseURL, token string) error {
 	forward, err := sbmcp.NewForward(baseURL, token, newPQHTTPClient())
 	if err != nil {
@@ -18203,7 +18239,8 @@ async function showAgents(selected) {
         const result = await apiFetch("/api/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({id:a.id,action:action},extra || {}))});
         const payload=await result.json();
         if (!result.ok) { note.textContent=payload.error || "Change failed.";return; }
-        if (payload.replacement) {
+        if (payload.link) { /* shown below */ }
+        else if (payload.replacement) {
           note.textContent="New credential. Copy it now to your secure client. Closing this window clears it.";
           const field=document.createElement("input");
           field.readOnly=true;field.type="password";field.value=payload.replacement;
@@ -18214,6 +18251,12 @@ async function showAgents(selected) {
         } else {
           await showAgents(a.id);
           status.textContent="Saved changes for "+a.agent+".";
+        }
+        if (payload.link) {
+          const ends=payload.other_sessions+1;
+          note.textContent="Invite link for "+a.agent+" copied. It works once, for 5 minutes. When it is used, "+(ends===1?"the present session ends.":"all "+ends+" present sessions end.");
+          copyTextSafe(payload.link);
+          return;
         }
         await loadBoardTokens();
       } catch(e) { note.textContent="Could not confirm the change. Refresh before retrying."; }
@@ -18239,6 +18282,15 @@ async function showAgents(selected) {
       actions.appendChild(b);
     }
     if (!a.revoked){
+      if(!a.frozen) {
+        const link=document.createElement("button");
+        link.className="btn";link.type="button";link.textContent="Copy invite link";
+        link.onclick=function(){
+          if(a.expired && !confirm("The pass for "+a.agent+" has expired. Extend it by 7 days when the link is used?")) return;
+          change("invite_link",a.expired?{extend_expired:true}:{});
+        };
+        actions.appendChild(link);
+      }
       button("Extend","extend");
       if(!a.expired) {
         button(a.frozen?"Resume":"Pause",a.frozen?"unfreeze":"freeze");
@@ -23245,7 +23297,12 @@ func main() {
 		if token == "" {
 			token = os.Getenv("AI_BOARD_TOKEN")
 		}
-		if err := runRemoteMCPBridge(os.Stdin, os.Stdout, remoteURL, token); err != nil {
+		run := func() error { return runRemoteMCPBridge(os.Stdin, os.Stdout, remoteURL, token) }
+		if token == "" {
+			// No pass: the session joins with an invite link, and the connector keeps the pass.
+			run = func() error { return runJoiningMCPBridge(os.Stdin, os.Stdout, remoteURL, flags["profile"], "") }
+		}
+		if err := run(); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}

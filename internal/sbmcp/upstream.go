@@ -125,8 +125,16 @@ func (u *upstream) refused(resp *http.Response, body []byte) error {
 		}
 		u.mu.Unlock()
 	}
-	return errors.New(text)
+	return &statusError{resp.StatusCode, text}
 }
+
+// statusError is a definite refusal by the board, as opposed to a request whose outcome is unknown.
+type statusError struct {
+	code int
+	text string
+}
+
+func (e *statusError) Error() string { return e.text }
 
 func (u *upstream) paused() error {
 	u.mu.Lock()
