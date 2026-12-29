@@ -9,14 +9,14 @@ import (
 	"regexp"
 )
 
-// Profile is one saved identity: which board, which agent, and its pass.
-type Profile struct {
+// SavedPass is one saved identity: which board, which agent, and its pass.
+type SavedPass struct {
 	Board string `json:"board"`
 	Agent string `json:"agent"`
 	Pass  string `json:"pass"`
 }
 
-// Store keeps one Profile in a file that only this user can read.
+// Store keeps one SavedPass in a file that only this user can read.
 type Store struct{ path string }
 
 var profileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
@@ -50,7 +50,7 @@ func OpenStore(dir, profile string) (*Store, error) {
 }
 
 // Load returns nil, nil when nothing is saved.
-func (s *Store) Load() (*Profile, error) {
+func (s *Store) Load() (*SavedPass, error) {
 	info, err := os.Lstat(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -65,7 +65,7 @@ func (s *Store) Load() (*Profile, error) {
 	if err != nil {
 		return nil, err
 	}
-	var p Profile
+	var p SavedPass
 	if json.Unmarshal(raw, &p) != nil || p.Board == "" || p.Pass == "" {
 		return nil, fmt.Errorf("%s is damaged; delete it and join with a new invite link", s.path)
 	}
@@ -73,7 +73,7 @@ func (s *Store) Load() (*Profile, error) {
 }
 
 // Save replaces the saved profile in one step. A nil profile removes it.
-func (s *Store) Save(p *Profile) error {
+func (s *Store) Save(p *SavedPass) error {
 	if p == nil {
 		if err := os.Remove(s.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

@@ -39,7 +39,7 @@ type Session struct {
 
 // identity is one agent's access. ctx ends when the session becomes another agent.
 type identity struct {
-	Profile
+	SavedPass
 	forward Forward
 	ctx     context.Context
 	end     context.CancelFunc
@@ -90,7 +90,7 @@ func NewSession(cfg SessionConfig, out io.Writer) (*Session, error) {
 // Out is safe to share between the bridge and the session's own notifications.
 func (s *Session) Out() io.Writer { return s.out }
 
-func (s *Session) identity(p Profile) (*identity, error) {
+func (s *Session) identity(p SavedPass) (*identity, error) {
 	f, err := NewForward(p.Board, p.Pass, s.cfg.Client)
 	if err != nil {
 		return nil, err
@@ -240,9 +240,9 @@ func (s *Session) join(ctx context.Context, args json.RawMessage) (string, error
 	if _, err := id.forward(ctx, []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); err != nil {
 		var refused *statusError
 		if errors.As(err, &refused) && refused.code < 500 {
-			var before *Profile
+			var before *SavedPass
 			if old != nil {
-				before = &old.Profile
+				before = &old.SavedPass
 			}
 			if s.cfg.Store.Save(before) != nil {
 				return "", errors.New("the board refused the new pass, and the earlier one could not be saved again. Ask the owner for a new invite link")
@@ -265,7 +265,7 @@ func (s *Session) join(ctx context.Context, args json.RawMessage) (string, error
 	return text + note + " The link is used up. Next: call board_rooms for your topics, then board_context for work that waits for you, and board_wait with room_wide=true to follow new posts. If you do not see those tools, ask the user to reconnect or restart this session; the access is saved. Tell the user only what is true: you follow the board while you are working, and you do not wake up by yourself after your turn ends.", nil
 }
 
-func (s *Session) claim(ctx context.Context, board, ticket string) (*Profile, error) {
+func (s *Session) claim(ctx context.Context, board, ticket string) (*SavedPass, error) {
 	client := s.cfg.Client
 	if client == nil {
 		client = http.DefaultClient
@@ -297,7 +297,7 @@ func (s *Session) claim(ctx context.Context, board, ticket string) (*Profile, er
 	if err != nil || bad || v.Pass == "" || !profileName.MatchString(strings.ReplaceAll(v.Agent, ".", "-")) {
 		return nil, errors.New("the board's answer was cut off or unusable. The present access still works; ask the owner for a new invite link")
 	}
-	return &Profile{Board: board, Agent: v.Agent, Pass: v.Pass}, nil
+	return &SavedPass{Board: board, Agent: v.Agent, Pass: v.Pass}, nil
 }
 
 func result(id json.RawMessage, v any) ([]byte, error) {
