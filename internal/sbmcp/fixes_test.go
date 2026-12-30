@@ -100,10 +100,11 @@ func TestDaemonStartAndClose(t *testing.T) {
 }
 
 func TestNoRedirectWithAPassOrALink(t *testing.T) {
-	var hits atomic.Int32
+	var hits, asked atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer other.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
 		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
 	}))
 	defer srv.Close()
@@ -114,6 +115,29 @@ func TestNoRedirectWithAPassOrALink(t *testing.T) {
 	link := srv.URL + "/b/b0000000000/join/j_" + strings.Repeat("a", 30)
 	if _, err := JoinProfile(context.Background(), NewHTTPClient(5*time.Second), filepath.Join(t.TempDir(), "p.json"), "x", "", link); err == nil {
 		t.Fatal("joined through a redirect")
+	}
+	dir := t.TempDir()
+	cfg := &ConfigFile{}
+	p, err := UpsertProfile(cfg, "x", Profile{BoardURL: srv.URL + "/b/b0000000000", UpstreamToken: "ab_b0000000000_claude-1_secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveConfig(filepath.Join(dir, "p.json"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewDaemon(filepath.Join(dir, "p.json"), filepath.Join(dir, "s"), "none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked.Store(0)
+	ctx, cancel := context.WithCancel(context.Background())
+	d.adjustPresence(ctx, "x", p.who(), +1) // starts the event stream
+	for end := time.Now().Add(3 * time.Second); asked.Load() == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	}
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	if asked.Load() == 0 {
+		t.Fatal("no event stream was opened")
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("%d requests reached the other server", hits.Load())
@@ -128,9 +152,21 @@ func TestToolsThatWriteAreNotReadOnly(t *testing.T) {
 	}
 }
 
-func TestInviteLinkIsNotAnArgument(t *testing.T) {
+func TestNoSecretInACommand(t *testing.T) {
 	if err := runArenaChild(context.Background(), []string{"--join", "https://example.org/b/b1/join/j_" + strings.Repeat("a", 30)}); err == nil || !strings.Contains(err.Error(), "do not put") {
 		t.Fatal(err)
+	}
+	pass, cfg := "ab_b0000000000_claude-1_secret", filepath.Join(t.TempDir(), "p.json")
+	for _, args := range [][]string{
+		{"init-auth", "--config", cfg, "--url", "https://example.org/b/b0000000000", "--token", pass},
+		{"arena-child", "--token", pass}, {"bridge", "--token", pass}, {"shim", "--config", cfg, "--local-token", pass},
+	} {
+		if RunCLI(args) == 0 {
+			t.Errorf("%s took a secret from its arguments", args[0])
+		}
+	}
+	if _, err := os.Stat(cfg); err == nil {
+		t.Error("the pass was saved")
 	}
 }
 

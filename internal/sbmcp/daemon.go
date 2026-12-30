@@ -48,6 +48,21 @@ type mcpSession struct {
 	who       string // the identity it started with
 	eventsCh  chan string
 	createdAt time.Time
+	waits     *waitSet // ends with the session
+}
+
+// openSession starts a web session for the agent the profile has now.
+func (d *Daemon) openSession(profileID, who string) (*mcpSession, error) {
+	id, err := newSessionID()
+	if err != nil {
+		return nil, err
+	}
+	s := &mcpSession{id: id, profileID: profileID, who: who, eventsCh: make(chan string, 32), createdAt: time.Now(),
+		waits: newWaitSet(context.Background())}
+	d.mu.Lock()
+	d.sessions[id] = s
+	d.mu.Unlock()
+	return s, nil
 }
 
 type wakeState struct {
@@ -695,9 +710,11 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	was := ""
+	var sess *mcpSession
 	if sessID != "" {
+		var exists bool
 		d.mu.Lock()
-		sess, exists := d.sessions[sessID]
+		sess, exists = d.sessions[sessID]
 		d.mu.Unlock()
 		if !exists {
 			http.Error(w, "unknown Mcp-Session-Id", http.StatusNotFound)
@@ -712,10 +729,11 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodDelete:
-		if sessID != "" {
+		if sess != nil {
 			d.mu.Lock()
 			delete(d.sessions, sessID)
 			d.mu.Unlock()
+			sess.waits.end() // also its event stream, so the agent no longer counts as present
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -730,39 +748,23 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 			return
 		}
-		var ch chan string
-		if sessID != "" {
-			d.mu.Lock()
-			if s, ok2 := d.sessions[sessID]; ok2 {
-				ch = s.eventsCh
-			}
-			d.mu.Unlock()
-		}
-		if ch == nil {
-			newID, err := newSessionID()
-			if err != nil {
+		if sess == nil {
+			var err error
+			if sess, err = d.openSession(profID, prof.who()); err != nil {
 				http.Error(w, "session error", http.StatusInternalServerError)
 				return
 			}
-			ch = make(chan string, 32)
-			d.mu.Lock()
-			d.sessions[newID] = &mcpSession{id: newID, profileID: profID, who: prof.who(), eventsCh: ch, createdAt: time.Now()}
-			d.mu.Unlock()
-			sessID = newID
 		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Mcp-Session-Id", sessID)
+		w.Header().Set("Mcp-Session-Id", sess.id)
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w, ": sb-mcp stream connected\n\n")
 		flusher.Flush()
 
-		if was == "" {
-			was = prof.who()
-		}
-		d.adjustPresence(context.Background(), profID, was, +1)
-		defer d.adjustPresence(context.Background(), profID, was, -1)
+		d.adjustPresence(context.Background(), profID, sess.who, +1)
+		defer d.adjustPresence(context.Background(), profID, sess.who, -1)
 
 		keepAlive := time.NewTicker(20 * time.Second)
 		defer keepAlive.Stop()
@@ -770,7 +772,9 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-r.Context().Done():
 				return
-			case msg := <-ch:
+			case <-sess.waits.ctx.Done():
+				return
+			case msg := <-sess.eventsCh:
 				_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", msg)
 				flusher.Flush()
 			case <-keepAlive.C:
@@ -830,25 +834,16 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		method, _ := single["method"].(string)
-		if method == "initialize" && sessID == "" {
-			if minted, sErr := newSessionID(); sErr == nil {
-				d.mu.Lock()
-				d.sessions[minted] = &mcpSession{
-					id:        minted,
-					profileID: profID,
-					who:       prof.who(),
-					eventsCh:  make(chan string, 32),
-					createdAt: time.Now(),
-				}
-				d.mu.Unlock()
-				sessID = minted
-			}
+		if method == "initialize" && sess == nil {
+			sess, _ = d.openSession(profID, prof.who())
 		}
-		if sessID != "" {
-			w.Header().Set("Mcp-Session-Id", sessID)
+		callCtx, done := r.Context(), func() bool { return false }
+		if sess != nil {
+			w.Header().Set("Mcp-Session-Id", sess.id)
+			callCtx, done = sess.waits.begin(callCtx, trimmed)
 		}
-		resp := d.dispatchProfileRPC(r.Context(), profID, was, single)
-		if resp == nil {
+		resp := d.dispatchProfileRPC(callCtx, profID, was, single)
+		if done() || resp == nil {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
@@ -922,7 +917,7 @@ func (d *Daemon) watchUpstreamEvents(ctx context.Context, profileID string) {
 		if d.UpstreamTransport != nil {
 			tr = d.UpstreamTransport
 		}
-		client := &http.Client{Transport: tr}
+		client := &http.Client{Transport: tr, CheckRedirect: NewHTTPClient(0).CheckRedirect}
 		resp, err := client.Do(req)
 		if err != nil {
 			hangUp()

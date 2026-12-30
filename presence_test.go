@@ -173,7 +173,8 @@ func TestIdentityAndPresenceForEachClientMode(t *testing.T) {
 		}
 		w, err := http.DefaultClient.Do(r)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return "", ""
 		}
 		defer w.Body.Close()
 		b, _ := io.ReadAll(w.Body)
@@ -214,6 +215,49 @@ func TestIdentityAndPresenceForEachClientMode(t *testing.T) {
 	}
 	a, _ = ask(session, rooms)
 	works(a)
+
+	// A session that ends takes its event stream and its wait with it, but not the agent's other sessions.
+	_, other := ask("", hello)
+	stopOther, stopThis := listen(other), listen(session)
+	defer stopOther()
+	defer stopThis()
+	present("claude", 1)
+	waits := func(want int) {
+		t.Helper()
+		got := -1
+		for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			f.b.subMu.Lock()
+			got = f.b.waitCount[ids["claude"]]
+			f.b.subMu.Unlock()
+			if got == want {
+				return
+			}
+		}
+		t.Fatalf("the board sees %d waits, want %d", got, want)
+	}
+	const park = `{"jsonrpc":"2.0","id":"w","method":"tools/call","params":{"name":"board_wait","arguments":{"room":"general","room_wide":true,"timeout_s":25}}}`
+	go ask(session, park)
+	waits(1)
+	ask(session, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w"}}`)
+	waits(0)
+	go ask(session, park)
+	waits(1)
+	end := func(id string) {
+		r, _ := http.NewRequest("DELETE", web.URL+"/mcp", nil)
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Mcp-Session-Id", id)
+		w, err := http.DefaultClient.Do(r)
+		if err != nil || w.StatusCode != http.StatusNoContent {
+			t.Fatal(err, w)
+		}
+		w.Body.Close()
+	}
+	end(session)
+	waits(0)
+	answered("claude", true)
+	end(other)
+	present("claude", 0)
+	answered("claude", false) // both streams were never closed by the app
 
 	// Mode 3: the local web address without a session.
 	for _, body := range []string{rooms, res} {

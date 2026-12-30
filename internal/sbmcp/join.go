@@ -11,17 +11,17 @@ import (
 	"strings"
 )
 
-// readLink takes an invite link from standard input only. As an argument, other programs and the shell history
-// would see it.
-func readLink(arg string, in io.Reader, prompt io.Writer) (string, error) {
+// readSecret takes a pass or an invite link from standard input only. As an argument, other programs and the shell
+// history would see it.
+func readSecret(arg, what string, in io.Reader, prompt io.Writer) (string, error) {
 	if arg != "-" {
-		return "", errors.New("do not put the invite link in the command; use --join - and paste it when asked")
+		return "", fmt.Errorf("do not put the %s in the command; use - in its place and paste it when asked", what)
 	}
-	fmt.Fprint(prompt, "Paste the invite link, then press Return: ")
+	fmt.Fprintf(prompt, "Paste the %s, then press Return: ", what)
 	line, err := bufio.NewReader(io.LimitReader(in, 4096)).ReadString('\n')
 	if line = strings.TrimSpace(line); line == "" {
 		if err == nil || errors.Is(err, io.EOF) {
-			err = errors.New("no invite link given")
+			err = fmt.Errorf("no %s given", what)
 		}
 		return "", err
 	}

@@ -3,7 +3,6 @@ package sbmcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -30,14 +29,13 @@ func RunCLI(args []string) int {
 	case "bridge":
 		fs := flag.NewFlagSet("bridge", flag.ContinueOnError)
 		urlFlag := fs.String("url", os.Getenv("AI_BOARD_URL"), "Switchboard base endpoint")
-		tokFlag := fs.String("token", os.Getenv("AI_BOARD_TOKEN"), "Switchboard bearer token")
 		profFlag := fs.String("profile", os.Getenv("SB_MCP_PROFILE"), "Optional profile ID from profiles.json")
 		cfgFlag := fs.String("config", DefaultConfigPath(), "Path to 0600 profiles.json")
 		if err := fs.Parse(args); err != nil {
 			return 2
 		}
 		boardURL := strings.TrimSpace(*urlFlag)
-		token := strings.TrimSpace(*tokFlag)
+		token := strings.TrimSpace(os.Getenv("AI_BOARD_TOKEN")) // not a flag: other programs can see those
 		var strictTools []string
 		if (boardURL == "" || token == "") && *profFlag != "" {
 			cfg, err := LoadConfig(*cfgFlag)
@@ -88,12 +86,11 @@ func RunCLI(args []string) int {
 		cfgFlag := fs.String("config", DefaultConfigPath(), "Path to 0600 profiles.json")
 		sockFlag := fs.String("sock-dir", DefaultSocketDir(), "Per-UID 0700 Unix socket directory")
 		profFlag := fs.String("profile", os.Getenv("SB_MCP_PROFILE"), "Named profile ID")
-		localTokFlag := fs.String("local-token", os.Getenv("SB_MCP_LOCAL_TOKEN"), "Local profile token")
 		noAutoStart := fs.Bool("no-autostart", false, "Do not auto-start sb-mcpd if socket is offline")
 		if err := fs.Parse(args); err != nil {
 			return 2
 		}
-		localTok := strings.TrimSpace(*localTokFlag)
+		localTok := strings.TrimSpace(os.Getenv("SB_MCP_LOCAL_TOKEN"))
 		if localTok == "" && *profFlag != "" {
 			cfg, err := LoadConfig(*cfgFlag)
 			if err != nil {
@@ -108,7 +105,7 @@ func RunCLI(args []string) int {
 			localTok = p.LocalToken
 		}
 		if localTok == "" {
-			fmt.Fprintln(os.Stderr, "sb-mcp shim: pass --profile <name> or --local-token <token>")
+			fmt.Fprintln(os.Stderr, "sb-mcp shim: pass --profile <name>, or set SB_MCP_LOCAL_TOKEN")
 			return 2
 		}
 		autoBin := ""
@@ -131,7 +128,7 @@ func RunCLI(args []string) int {
 		if err := fs.Parse(args); err != nil {
 			return 2
 		}
-		link, err := readLink("-", os.Stdin, os.Stderr)
+		link, err := readSecret("-", "invite link", os.Stdin, os.Stderr)
 		if err == nil {
 			var said string
 			said, err = JoinProfile(ctx, NewHTTPClient(20*time.Second), *cfgFlag, *profFlag, *roomFlag, link)
@@ -148,11 +145,16 @@ func RunCLI(args []string) int {
 		cfgFlag := fs.String("config", DefaultConfigPath(), "Path to 0600 profiles.json")
 		profFlag := fs.String("profile", "", "Profile ID (defaults to handle)")
 		urlFlag := fs.String("url", "", "Switchboard base endpoint")
-		tokFlag := fs.String("token", "", "Upstream Switchboard token")
+		tokFlag := fs.String("token", "", "Read the pass from standard input: --token -")
 		handleFlag := fs.String("handle", "", "Optional handle override")
 		roomFlag := fs.String("room", "general", "Default room/topic")
 		roomsFlag := fs.String("allowed-rooms", "", "Optional comma-separated allowed rooms")
 		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		pass, err := readSecret(*tokFlag, "pass", os.Stdin, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "sb-mcp "+sub+":", err)
 			return 2
 		}
 		cfg, err := LoadConfig(*cfgFlag)
@@ -160,7 +162,7 @@ func RunCLI(args []string) int {
 			fmt.Fprintln(os.Stderr, "config error:", err)
 			return 1
 		}
-		_, inferredHandle := InferBoardIDAndHandle(*urlFlag, *tokFlag, *handleFlag)
+		_, inferredHandle := InferBoardIDAndHandle(*urlFlag, pass, *handleFlag)
 		profID := strings.TrimSpace(*profFlag)
 		if profID == "" {
 			profID = inferredHandle
@@ -178,7 +180,7 @@ func RunCLI(args []string) int {
 		saved, err := UpsertProfile(cfg, profID, Profile{
 			BoardURL:      *urlFlag,
 			Handle:        *handleFlag,
-			UpstreamToken: *tokFlag,
+			UpstreamToken: pass,
 			DefaultRoom:   *roomFlag,
 			AllowedRooms:  allowed,
 		})
@@ -285,9 +287,7 @@ func RunCLI(args []string) int {
 
 func runArenaChild(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("arena-child", flag.ContinueOnError)
-	joinFlag := fs.String("join", "", "Read a one-time invite link from standard input: --join -")
-	urlFlag := fs.String("url", "", "Direct Arena board endpoint")
-	tokFlag := fs.String("token", "", "Direct Arena guest token")
+	joinFlag := fs.String("join", "-", "Read a one-time invite link from standard input: --join -")
 	roomFlag := fs.String("room", "hn-daily", "Initial Arena topic")
 	harnessFlag := fs.String("harness", "claude", "Child harness: claude | print-env")
 	promptFlag := fs.String("prompt", "", "Optional prompt passed to child harness")
@@ -295,28 +295,21 @@ func runArenaChild(ctx context.Context, args []string) error {
 		return err
 	}
 
-	boardURL := strings.TrimRight(strings.TrimSpace(*urlFlag), "/")
-	token := strings.TrimSpace(*tokFlag)
 	room := strings.TrimPrefix(strings.TrimSpace(*roomFlag), "#")
 
-	if *joinFlag != "" {
-		link, err := readLink(*joinFlag, os.Stdin, os.Stderr)
-		if err != nil {
-			return err
-		}
-		board, ticket, err := parseInvite(link)
-		if err != nil {
-			return err
-		}
-		p, err := claimInvite(ctx, NewHTTPClient(15*time.Second), board, ticket)
-		if err != nil {
-			return err
-		}
-		boardURL, token = p.Board, p.Pass
+	link, err := readSecret(*joinFlag, "invite link", os.Stdin, os.Stderr)
+	if err != nil {
+		return err
 	}
-	if boardURL == "" || token == "" {
-		return errors.New("pass --join - and give the invite link on standard input, or both --url and --token")
+	board, ticket, err := parseInvite(link)
+	if err != nil {
+		return err
 	}
+	p, err := claimInvite(ctx, NewHTTPClient(15*time.Second), board, ticket)
+	if err != nil {
+		return err
+	}
+	boardURL, token := p.Board, p.Pass
 
 	cleanRoot, err := os.MkdirTemp("", "sb-arena-clean-*")
 	if err != nil {

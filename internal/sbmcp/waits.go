@@ -58,7 +58,9 @@ func (w *waitSet) begin(ctx context.Context, msg []byte) (context.Context, func(
 	id := string(c.ID)
 	own, cancel := context.WithCancelCause(w.ctx)
 	w.open[id] = cancel
+	callerGone := context.AfterFunc(ctx, func() { cancel(context.Cause(ctx)) })
 	return own, func() bool {
+		callerGone()
 		w.mu.Lock()
 		delete(w.open, id)
 		w.mu.Unlock()
