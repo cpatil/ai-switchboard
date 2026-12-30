@@ -314,6 +314,8 @@ func ServeJSONRPCStream(ctx context.Context, r io.Reader, w io.Writer, handle fu
 	}
 
 	var wg sync.WaitGroup
+	waits := newWaitSet(ctx)
+	defer waits.end()
 	for {
 		if ctx.Err() != nil {
 			break
@@ -322,6 +324,7 @@ func ServeJSONRPCStream(ctx context.Context, r io.Reader, w io.Writer, handle fu
 		if len(bytes.TrimSpace(line)) > 0 {
 			rawLine := append([]byte(nil), bytes.TrimSpace(line)...)
 			wg.Add(1)
+			callCtx, done := waits.begin(ctx, rawLine)
 			go func(payload []byte) {
 				defer wg.Done()
 				if payload[0] == '[' {
@@ -360,7 +363,7 @@ func ServeJSONRPCStream(ctx context.Context, r io.Reader, w io.Writer, handle fu
 					writeJSON(makeRPCError(nil, -32700, "Parse error: malformed JSON", nil))
 					return
 				}
-				if resp := handle(ctx, single); resp != nil {
+				if resp := handle(callCtx, single); !done() && resp != nil {
 					writeJSON(resp)
 				}
 			}(rawLine)
@@ -369,10 +372,12 @@ func ServeJSONRPCStream(ctx context.Context, r io.Reader, w io.Writer, handle fu
 			if errors.Is(err, io.EOF) {
 				break
 			}
+			waits.end()
 			wg.Wait()
 			return err
 		}
 	}
+	waits.end() // the app is gone
 	wg.Wait()
 	return nil
 }

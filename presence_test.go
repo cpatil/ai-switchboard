@@ -154,7 +154,9 @@ func TestIdentityAndPresenceForEachClientMode(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	works(two.say(rooms))
 	answered("chatgpt", true)
-	two.close()
+	go two.say(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"board_wait","arguments":{"room":"general","room_wide":true,"timeout_s":25}}}`)
+	time.Sleep(200 * time.Millisecond)
+	two.close() // while it waits
 	present("chatgpt", 0)
 	answered("chatgpt", false) // chat one is still open
 	one.close()

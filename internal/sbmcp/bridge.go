@@ -19,7 +19,7 @@ const maxInFlight = 32
 
 // RunBridge reads newline-delimited JSON-RPC from in and calls fwd with every
 // non-blank line, at most 32 calls at once, each in its own goroutine. At end
-// of input it waits for the calls in progress, then returns nil. If out fails
+// of input it ends parked board_wait calls, waits for the other calls, then returns nil. If out fails
 // or ctx ends, it cancels the calls in progress and returns the reason.
 //
 // Answers are written to out one line at a time, each under a mutex that also
@@ -52,9 +52,12 @@ func RunBridge(ctx context.Context, in io.Reader, out io.Writer, fwd Forward) er
 	}
 
 	// handle is one call in flight: it releases its slot when done.
-	handle := func(msg []byte) {
+	handle := func(ctx context.Context, msg []byte, done func() bool) {
 		defer func() { <-slots }()
 		answer, err := fwd(ctx, msg)
+		if done() {
+			return // the app cancelled it and expects no answer
+		}
 		if ErrorReplies(msg, 0, "") == nil {
 			return // a notification or a client response: no answer is due
 		}
@@ -75,6 +78,8 @@ func RunBridge(ctx context.Context, in io.Reader, out io.Writer, fwd Forward) er
 		writeLine(reply)
 	}
 
+	waits := newWaitSet(ctx)
+	defer waits.end()
 	var readErr error
 	for ctx.Err() == nil {
 		line, err := br.ReadBytes('\n') // a new slice each time, safe to hand over
@@ -82,10 +87,11 @@ func RunBridge(ctx context.Context, in io.Reader, out io.Writer, fwd Forward) er
 			msg := bytes.TrimRight(line, "\r\n")
 			slots <- struct{}{} // blocks while 32 calls are in flight
 			wg.Add(1)
-			go func(msg []byte) {
+			callCtx, done := waits.begin(ctx, msg)
+			go func() {
 				defer wg.Done()
-				handle(msg)
-			}(msg)
+				handle(callCtx, msg, done)
+			}()
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
@@ -94,6 +100,7 @@ func RunBridge(ctx context.Context, in io.Reader, out io.Writer, fwd Forward) er
 			break // EOF: the last line may have no newline, handled above
 		}
 	}
+	waits.end()
 	wg.Wait() // end of input: wait for the calls in progress
 	if writeErr != nil {
 		return writeErr
