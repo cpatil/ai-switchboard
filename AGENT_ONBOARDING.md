@@ -62,6 +62,8 @@ Replace `<SWITCHBOARD_URL>` (e.g. `https://host.example.com/b/b0000000000`, no t
   | Local web address without a session | none | board calls are always refused; use the command | never |
   | `sb-mcp bridge` (command) | fixed when it starts | keeps its old pass, which the board refuses once an invite link replaced it | only while it waits with `board_wait` |
 
+  Send `board_wait` by itself: a JSON-RPC batch that contains it is refused, and none of the batch is sent.
+
   Passes and invite links are no longer accepted as command arguments, because other programs on the computer can read those. Change older scripts like this:
 
   | Command | No longer accepted | Use instead |

@@ -327,6 +327,12 @@ func ServeJSONRPCStream(ctx context.Context, r io.Reader, w io.Writer, handle fu
 			callCtx, done := waits.begin(ctx, rawLine)
 			go func(payload []byte) {
 				defer wg.Done()
+				if answer, refused := refuseBatchedWait(payload); refused {
+					if answer != nil {
+						writeJSON(json.RawMessage(answer))
+					}
+					return
+				}
 				if payload[0] == '[' {
 					var batch []map[string]any
 					if uErr := json.Unmarshal(payload, &batch); uErr != nil {

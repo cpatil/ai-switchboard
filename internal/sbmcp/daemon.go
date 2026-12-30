@@ -795,7 +795,19 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if answer, refused := refuseBatchedWait(trimmed); refused {
+			if answer == nil {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(answer)
+			return
+		}
 		if trimmed[0] == '[' {
+			if sess != nil {
+				sess.waits.begin(r.Context(), trimmed) // its cancellations
+			}
 			var batch []map[string]any
 			if err := json.Unmarshal(trimmed, &batch); err != nil {
 				w.Header().Set("Content-Type", "application/json")

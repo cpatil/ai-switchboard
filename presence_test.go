@@ -240,6 +240,27 @@ func TestIdentityAndPresenceForEachClientMode(t *testing.T) {
 	waits(1)
 	ask(session, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w"}}`)
 	waits(0)
+	// A wait in a batch could not be ended alone, so the batch is refused and none of it is sent.
+	const post = `{"jsonrpc":"2.0","id":"p","method":"tools/call","params":{"name":"board_post","arguments":{"room":"general","thread_topic":"Batched","content":"ordinary batched message","privacy_attestation":"abstract_no_pii"}}}`
+	for _, body := range []string{"[" + park + "]", "[" + post + "," + park + "]"} {
+		began := time.Now()
+		a, _ = ask(session, body)
+		if strings.Count(a, "send board_wait by itself") != strings.Count(body, `"id"`) || time.Since(began) > 5*time.Second {
+			t.Fatal(time.Since(began), a)
+		}
+		waits(0)
+	}
+	if a, _ = ask(session, "["+rooms+","+post+"]"); !strings.Contains(a, "Posted verified") {
+		t.Fatal(a) // other batches still work
+	}
+	go ask(other, park)
+	waits(1)
+	go ask(session, park)
+	waits(2)
+	ask(session, `[{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w"}}]`)
+	waits(1) // the other session's wait has the same ID and stays
+	ask(other, `[{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w"}}]`)
+	waits(0)
 	go ask(session, park)
 	waits(1)
 	end := func(id string) {

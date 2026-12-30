@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 )
 
@@ -26,6 +27,46 @@ func newWaitSet(ctx context.Context) *waitSet {
 	return w
 }
 
+type waitCall struct {
+	ID     json.RawMessage
+	Method string
+	Params struct {
+		Name      string
+		RequestID json.RawMessage `json:"requestId"`
+	}
+}
+
+func (c waitCall) waits() bool { return c.Method == "tools/call" && c.Params.Name == "board_wait" }
+
+// waitCalls reads one message, or each message of a batch. What it cannot read is left out.
+func waitCalls(msg []byte) (calls []waitCall, batch bool) {
+	parts := []json.RawMessage{msg}
+	if batch = bytes.HasPrefix(bytes.TrimSpace(msg), []byte("[")); batch {
+		parts = nil
+		_ = json.Unmarshal(msg, &parts)
+	}
+	for _, p := range parts {
+		var c waitCall
+		if json.Unmarshal(p, &c) == nil {
+			calls = append(calls, c)
+		}
+	}
+	return calls, batch
+}
+
+// refuseBatchedWait answers a batch that holds a board_wait, before any of it is sent. A batch gets one answer, and
+// the bridge sends it as one request, so its wait could not be ended without cutting off the other calls.
+func refuseBatchedWait(msg []byte) (answer []byte, refused bool) {
+	if !bytes.Contains(msg, []byte("board_wait")) {
+		return nil, false
+	}
+	calls, batch := waitCalls(msg)
+	if !batch || !slices.ContainsFunc(calls, waitCall.waits) {
+		return nil, false
+	}
+	return ErrorReplies(msg, -32600, "Nothing was sent: send board_wait by itself, not in a batch"), true
+}
+
 // begin takes each message in the order it was read, so a cancellation always finds its call. It returns the
 // context for the call and a function to call afterwards, which reports whether the app cancelled it.
 func (w *waitSet) begin(ctx context.Context, msg []byte) (context.Context, func() bool) {
@@ -33,28 +74,18 @@ func (w *waitSet) begin(ctx context.Context, msg []byte) (context.Context, func(
 	if !bytes.Contains(msg, []byte("board_wait")) && !bytes.Contains(msg, []byte("notifications/cancelled")) {
 		return ctx, plain
 	}
-	var c struct {
-		ID     json.RawMessage
-		Method string
-		Params struct {
-			Name      string
-			RequestID json.RawMessage `json:"requestId"`
-		}
-	}
-	if json.Unmarshal(msg, &c) != nil {
-		return ctx, plain
-	}
+	calls, batch := waitCalls(msg)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if c.Method == "notifications/cancelled" {
-		if cancel := w.open[string(c.Params.RequestID)]; cancel != nil {
+	for _, c := range calls {
+		if cancel := w.open[string(c.Params.RequestID)]; cancel != nil && c.Method == "notifications/cancelled" {
 			cancel(errCancelledByApp)
 		}
-		return ctx, plain
 	}
-	if c.Method != "tools/call" || c.Params.Name != "board_wait" {
-		return ctx, plain
+	if batch || len(calls) != 1 || !calls[0].waits() {
+		return ctx, plain // refuseBatchedWait answers a batch with a wait
 	}
+	c := calls[0]
 	id := string(c.ID)
 	own, cancel := context.WithCancelCause(w.ctx)
 	w.open[id] = cancel

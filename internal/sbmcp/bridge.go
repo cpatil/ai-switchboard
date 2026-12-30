@@ -54,6 +54,12 @@ func RunBridge(ctx context.Context, in io.Reader, out io.Writer, fwd Forward) er
 	// handle is one call in flight: it releases its slot when done.
 	handle := func(ctx context.Context, msg []byte, done func() bool) {
 		defer func() { <-slots }()
+		if refusal, refused := refuseBatchedWait(msg); refused {
+			if refusal != nil {
+				writeLine(refusal)
+			}
+			return
+		}
 		answer, err := fwd(ctx, msg)
 		if done() {
 			return // the app cancelled it and expects no answer

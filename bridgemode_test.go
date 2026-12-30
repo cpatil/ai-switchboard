@@ -94,6 +94,21 @@ func bridgePresence(t *testing.T, own bool) {
 		<-done
 		out.has(t, "Posted verified")
 	})
+	t.Run("batch", func(t *testing.T) {
+		w, out, done := start()
+		io.WriteString(w, `[{"jsonrpc":"2.0","id":"b","method":"tools/call","params":{"name":"board_wait","arguments":{"room":"general","room_wide":true,"timeout_s":20}}}]`+"\n")
+		out.has(t, "send board_wait by itself")
+		wait(w, 20)
+		waits(t, 1, 2*time.Second)
+		io.WriteString(w, `[{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w"}}]`+"\n")
+		waits(t, 0, 2*time.Second)
+		w.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("still running after the app closed")
+		}
+	})
 	t.Run("check-in", func(t *testing.T) {
 		w, out, _ := start()
 		defer w.Close()
