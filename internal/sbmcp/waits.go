@@ -74,6 +74,9 @@ func (w *waitSet) begin(ctx context.Context, msg []byte) (context.Context, func(
 	if !bytes.Contains(msg, []byte("board_wait")) && !bytes.Contains(msg, []byte("notifications/cancelled")) {
 		return ctx, plain
 	}
+	if _, refused := refuseBatchedWait(msg); refused {
+		return ctx, plain // the caller answers it, and none of it takes effect
+	}
 	calls, batch := waitCalls(msg)
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -83,7 +86,7 @@ func (w *waitSet) begin(ctx context.Context, msg []byte) (context.Context, func(
 		}
 	}
 	if batch || len(calls) != 1 || !calls[0].waits() {
-		return ctx, plain // refuseBatchedWait answers a batch with a wait
+		return ctx, plain
 	}
 	c := calls[0]
 	id := string(c.ID)

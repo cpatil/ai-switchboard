@@ -100,6 +100,11 @@ func bridgePresence(t *testing.T, own bool) {
 		out.has(t, "send board_wait by itself")
 		wait(w, 20)
 		waits(t, 1, 2*time.Second)
+		// A refused batch does nothing at all, so its cancellation does not count either.
+		io.WriteString(w, `[{"jsonrpc":"2.0","id":"c","method":"tools/call","params":{"name":"board_wait","arguments":{"room":"general"}}},{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w"}}]`+"\n")
+		out.has(t, `"id":"c"`)
+		time.Sleep(300 * time.Millisecond)
+		waits(t, 1, time.Second)
 		io.WriteString(w, `[{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w"}}]`+"\n")
 		waits(t, 0, 2*time.Second)
 		w.Close()

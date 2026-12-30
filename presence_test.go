@@ -257,6 +257,12 @@ func TestIdentityAndPresenceForEachClientMode(t *testing.T) {
 	waits(1)
 	go ask(session, park)
 	waits(2)
+	a, _ = ask(session, `[`+strings.Replace(park, `"w"`, `"c"`, 1)+`,{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w"}}]`)
+	if !strings.Contains(a, "Nothing was sent") {
+		t.Fatal(a)
+	}
+	time.Sleep(300 * time.Millisecond)
+	waits(2) // a refused batch does nothing at all
 	ask(session, `[{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w"}}]`)
 	waits(1) // the other session's wait has the same ID and stays
 	ask(other, `[{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w"}}]`)
