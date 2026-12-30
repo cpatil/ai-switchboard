@@ -58,12 +58,11 @@ type wakeState struct {
 }
 
 type profileRuntime struct {
-	profileID      string
-	shimCount      int
-	sseStreamCount int
-	sseRunning     bool
-	sseCancel      context.CancelFunc
-	wake           wakeState
+	profileID  string
+	live       map[string]int // open connections by the identity they started with
+	sseRunning bool
+	sseCancel  context.CancelFunc
+	wake       wakeState
 }
 
 type Daemon struct {
@@ -205,25 +204,26 @@ func (d *Daemon) getProfile(profileID string) (Profile, bool, error) {
 func (d *Daemon) rtLocked(profileID string) *profileRuntime {
 	rt, ok := d.runtimes[profileID]
 	if !ok {
-		rt = &profileRuntime{profileID: profileID}
+		rt = &profileRuntime{profileID: profileID, live: map[string]int{}}
 		d.runtimes[profileID] = rt
 	}
 	return rt
 }
 
-func (d *Daemon) adjustPresence(ctx context.Context, profileID string, deltaShim, deltaSSE int) {
+// listening reports whether some connection can act as the profile's present agent. A chat that was opened as an
+// earlier agent cannot, so it does not count. The caller holds d.mu.
+func (d *Daemon) listening(profileID string) bool {
+	return d.rtLocked(profileID).live[d.cfg.Profiles[profileID].who()] > 0
+}
+
+func (d *Daemon) adjustPresence(ctx context.Context, profileID, who string, delta int) {
 	d.mu.Lock()
 	rt := d.rtLocked(profileID)
-	rt.shimCount += deltaShim
-	if rt.shimCount < 0 {
-		rt.shimCount = 0
-	}
-	rt.sseStreamCount += deltaSSE
-	if rt.sseStreamCount < 0 {
-		rt.sseStreamCount = 0
+	if rt.live[who] += delta; rt.live[who] <= 0 {
+		delete(rt.live, who)
 	}
 	prof, hasProf := d.cfg.Profiles[profileID]
-	wantWatch := hasProf && (rt.shimCount > 0 || rt.sseStreamCount > 0 || prof.Wake.Enabled)
+	wantWatch := hasProf && (d.listening(profileID) || prof.Wake.Enabled)
 	if wantWatch && !rt.sseRunning {
 		wCtx, cancel := context.WithCancel(ctx)
 		rt.sseRunning = true
@@ -418,19 +418,19 @@ func (d *Daemon) serveAuthenticatedStream(ctx context.Context, hsLine []byte, br
 
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	d.adjustPresence(ctx, profID, +1, 0)
-	defer d.adjustPresence(ctx, profID, -1, 0)
-
 	was := ""
 	if p, ok, err := d.getProfile(profID); ok && err == nil {
 		was = p.who()
+		d.adjustPresence(ctx, profID, was, +1)
+		defer d.adjustPresence(ctx, profID, was, -1)
 	}
 	_ = ServeJSONRPCStream(connCtx, br, w, func(rCtx context.Context, req map[string]any) map[string]any {
 		return d.dispatchProfileRPC(rCtx, profID, was, req)
 	})
 }
 
-// dispatchProfileRPC answers one message. was is the identity the chat started with, or empty if unknown.
+// dispatchProfileRPC answers one message. was is the identity the chat started with, or empty if
+// unknown; then only the messages that open a connection are answered.
 func (d *Daemon) dispatchProfileRPC(ctx context.Context, profileID, was string, req map[string]any) map[string]any {
 	prof, ok, cfgErr := d.getProfile(profileID)
 	idVal, hasID := req["id"]
@@ -441,19 +441,23 @@ func (d *Daemon) dispatchProfileRPC(ctx context.Context, profileID, was string, 
 		return makeRPCError(idVal, -32001, "unknown profile", nil)
 	}
 	method, _ := req["method"].(string)
+	stop := ""
+	switch opening := method == "initialize" || method == "tools/list"; {
+	case method == "ping" || strings.HasPrefix(method, "notifications/"):
+	case cfgErr != nil:
+		stop = "The connector's settings changed but could not be read, so it is not certain which agent this is. Nothing was sent. Tell the user: " + cfgErr.Error()
+	case was == "" && !opening:
+		stop = "This connection has no session, so it is not certain which agent it was opened as. Nothing was sent. Tell the user to reconnect this connector. If that does not help, the app does not keep the Mcp-Session-Id it gets when it connects; then use the command \"sb-mcp shim --profile " + profileID + "\" instead of the web address."
+	case was != "" && was != prof.who():
+		stop = "This chat was connected as " + strings.Fields(was + " ?")[1] + ", but its profile " + profileID + " now belongs to " + prof.Handle + ". Nothing was sent. Tell the user. To go on as " + prof.Handle + ", they reconnect this connector or start a new chat."
+	}
+	if stop != "" {
+		if !hasID {
+			return nil
+		}
+		return makeRPCError(idVal, -32002, stop, map[string]any{"retryable": false})
+	}
 	if method == "tools/call" {
-		stop := ""
-		if cfgErr != nil {
-			stop = "The connector's settings changed but could not be read, so it is not certain which agent this is. Nothing was sent. Tell the user: " + cfgErr.Error()
-		} else if was != "" && was != prof.who() {
-			stop = "This chat was connected as " + strings.Fields(was + " ?")[1] + ", but its profile " + profileID + " now belongs to " + prof.scope() + ". Nothing was sent. Tell the user. To go on as " + prof.Handle + ", they reconnect this connector or start a new chat."
-		}
-		if stop != "" {
-			if !hasID {
-				return nil
-			}
-			return makeRPCError(idVal, -32002, stop, map[string]any{"retryable": false})
-		}
 		params, _ := req["params"].(map[string]any)
 		if params != nil {
 			name, _ := params["name"].(string)
@@ -547,7 +551,7 @@ func (d *Daemon) dispatchProfileRPC(ctx context.Context, profileID, was string, 
 		if room == "" {
 			room = prof.DefaultRoom
 		}
-		d.maybeHandleCheckinRequest(ctx, profileID, room, threadID, reqID)
+		d.maybeHandleCheckinRequest(ctx, profileID, prof.who(), room, threadID, reqID)
 	}
 	resp := caller.Call(ctx, req)
 	if res, ok := resp["result"].(map[string]any); ok && method == "initialize" {
@@ -685,7 +689,11 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sessID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
-	prof, _, _ := d.getProfile(profID)
+	prof, _, cfgErr := d.getProfile(profID)
+	if cfgErr != nil && sessID == "" {
+		http.Error(w, "the connector's settings could not be read", http.StatusServiceUnavailable)
+		return
+	}
 	was := ""
 	if sessID != "" {
 		d.mu.Lock()
@@ -750,8 +758,11 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, ": sb-mcp stream connected\n\n")
 		flusher.Flush()
 
-		d.adjustPresence(context.Background(), profID, 0, +1)
-		defer d.adjustPresence(context.Background(), profID, 0, -1)
+		if was == "" {
+			was = prof.who()
+		}
+		d.adjustPresence(context.Background(), profID, was, +1)
+		defer d.adjustPresence(context.Background(), profID, was, -1)
 
 		keepAlive := time.NewTicker(20 * time.Second)
 		defer keepAlive.Stop()
@@ -850,7 +861,7 @@ func (d *Daemon) handleHTTPMCP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (d *Daemon) broadcastNotification(profileID string, notif map[string]any) {
+func (d *Daemon) broadcastNotification(profileID, who string, notif map[string]any) {
 	raw, err := json.Marshal(notif)
 	if err != nil {
 		return
@@ -859,7 +870,7 @@ func (d *Daemon) broadcastNotification(profileID string, notif map[string]any) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, sess := range d.sessions {
-		if sess.profileID != profileID {
+		if sess.profileID != profileID || sess.who != who {
 			continue
 		}
 		select {
@@ -875,13 +886,32 @@ func (d *Daemon) watchUpstreamEvents(ctx context.Context, profileID string) {
 		if ctx.Err() != nil {
 			return
 		}
-		prof, ok, _ := d.getProfile(profileID)
-		if !ok || prof.BoardURL == "" || prof.UpstreamToken == "" {
+		prof, ok, cfgErr := d.getProfile(profileID)
+		d.mu.Lock()
+		if ctx.Err() == nil && (!ok || prof.BoardURL == "" || prof.UpstreamToken == "" || !d.listening(profileID) && !prof.Wake.Enabled) {
+			rt := d.rtLocked(profileID)
+			rt.sseRunning, rt.sseCancel = false, nil // the next connection starts a new watcher
+			d.mu.Unlock()
 			return
 		}
+		d.mu.Unlock()
+		if cfgErr != nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(profilePoll):
+			}
+			continue
+		}
+		// The board shows the agent as present while this stream is open, so it ends when the profile changes.
+		conn, hangUp := context.WithCancel(ctx)
+		go func() {
+			d.waitForChange(conn, profileID, prof)
+			hangUp()
+		}()
 		endpoint := strings.TrimRight(strings.TrimSuffix(prof.BoardURL, "/mcp"), "/") + "/api/events"
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		req, err := http.NewRequestWithContext(conn, http.MethodGet, endpoint, nil)
 		if err != nil {
+			hangUp()
 			return
 		}
 		req.Header.Set("Authorization", "Bearer "+prof.UpstreamToken)
@@ -895,6 +925,7 @@ func (d *Daemon) watchUpstreamEvents(ctx context.Context, profileID string) {
 		client := &http.Client{Transport: tr}
 		resp, err := client.Do(req)
 		if err != nil {
+			hangUp()
 			select {
 			case <-ctx.Done():
 				return
@@ -907,11 +938,14 @@ func (d *Daemon) watchUpstreamEvents(ctx context.Context, profileID string) {
 		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			_ = resp.Body.Close()
-			d.Logf("upstream /api/events returned %d for profile %s; halting SSE listener", resp.StatusCode, profileID)
-			return
+			d.Logf("upstream /api/events returned %d for profile %s; waiting for a new pass", resp.StatusCode, profileID)
+			<-conn.Done()
+			hangUp()
+			continue
 		}
 		if resp.StatusCode != http.StatusOK {
 			_ = resp.Body.Close()
+			hangUp()
 			select {
 			case <-ctx.Done():
 				return
@@ -922,55 +956,78 @@ func (d *Daemon) watchUpstreamEvents(ctx context.Context, profileID string) {
 		backoff = time.Second
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(make([]byte, 64*1024), 1024*1024)
-		eventType := "message"
 		var dataLines []string
 		for sc.Scan() {
-			if ctx.Err() != nil {
+			if conn.Err() != nil {
 				break
 			}
 			line := sc.Text()
 			if line == "" {
 				if len(dataLines) > 0 {
-					d.handleUpstreamSSEEvent(ctx, profileID, eventType, strings.Join(dataLines, "\n"))
+					d.handleUpstreamSSEEvent(ctx, profileID, prof, strings.Join(dataLines, "\n"))
 				}
-				eventType = "message"
 				dataLines = nil
 				continue
 			}
 			if strings.HasPrefix(line, ":") {
 				continue
 			}
-			if strings.HasPrefix(line, "event:") {
-				eventType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-			} else if strings.HasPrefix(line, "data:") {
+			if strings.HasPrefix(line, "data:") {
 				dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
 			}
 		}
 		_ = resp.Body.Close()
+		hangUp()
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 }
 
-func (d *Daemon) handleUpstreamSSEEvent(ctx context.Context, profileID, eventType, rawData string) {
-	var payload map[string]any
-	_ = json.Unmarshal([]byte(rawData), &payload)
-	room, _ := payload["room"].(string)
-	threadID := 0
-	switch tv := payload["thread_id"].(type) {
-	case float64:
-		threadID = int(tv)
-	case int:
-		threadID = tv
-	}
-	reqID, _ := payload["request_id"].(string)
-	kind, _ := payload["kind"].(string)
-	if eventType == "checkin_request" || kind == "checkin_request" || reqID != "" {
-		if reqID != "" {
-			d.maybeHandleCheckinRequest(ctx, profileID, room, threadID, reqID)
+const profilePoll = 500 * time.Millisecond
+
+// waitForChange returns when the profile no longer is what it was, or ctx ends.
+func (d *Daemon) waitForChange(ctx context.Context, profileID string, was Profile) {
+	tick := time.NewTicker(profilePoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if p, ok, err := d.getProfile(profileID); !ok || err != nil || p.who() != was.who() || p.UpstreamToken != was.UpstreamToken {
+				return
+			}
 		}
+	}
+}
+
+// handleUpstreamSSEEvent takes one event of the board's /api/events stream (SSEEvent in ai_board.go).
+func (d *Daemon) handleUpstreamSSEEvent(ctx context.Context, profileID string, prof Profile, rawData string) {
+	var ev struct {
+		Type    string
+		Checkin struct {
+			Room, Agent string
+			ThreadID    int    `json:"thread_id"`
+			RequestID   string `json:"request_id"`
+		}
+		Message struct {
+			Room     string
+			ThreadID int `json:"thread_id"`
+		}
+	}
+	if json.Unmarshal([]byte(rawData), &ev) != nil {
+		return
+	}
+	who, room, threadID := prof.who(), ev.Message.Room, ev.Message.ThreadID
+	if c := ev.Checkin; ev.Type == "checkin_request" && c.Agent == prof.Handle {
+		room, threadID = c.Room, c.ThreadID
+		d.maybeHandleCheckinRequest(ctx, profileID, who, room, threadID, c.RequestID)
 	}
 	if room != "" && threadID > 0 {
 		uriScheme := "board:" + "//"
-		d.broadcastNotification(profileID, map[string]any{
+		d.broadcastNotification(profileID, who, map[string]any{
 			"jsonrpc": "2.0",
 			"method":  "notifications/resources/updated",
 			"params": map[string]any{
@@ -980,17 +1037,17 @@ func (d *Daemon) handleUpstreamSSEEvent(ctx context.Context, profileID, eventTyp
 	}
 }
 
-func (d *Daemon) maybeHandleCheckinRequest(ctx context.Context, profileID, room string, threadID int, reqID string) {
+// maybeHandleCheckinRequest answers for the agent who was asked, and only while something can act for it.
+func (d *Daemon) maybeHandleCheckinRequest(ctx context.Context, profileID, who, room string, threadID int, reqID string) {
 	reqID = strings.TrimSpace(reqID)
 	if reqID == "" {
 		return
 	}
-	d.mu.Lock()
-	prof, ok := d.cfg.Profiles[profileID]
-	if !ok {
-		d.mu.Unlock()
+	prof, ok, err := d.getProfile(profileID)
+	if !ok || err != nil || prof.who() != who {
 		return
 	}
+	d.mu.Lock()
 	if room == "" {
 		room = prof.DefaultRoom
 	}
@@ -1009,7 +1066,7 @@ func (d *Daemon) maybeHandleCheckinRequest(ctx context.Context, profileID, room 
 		return
 	}
 	rt := d.rtLocked(profileID)
-	hasLiveListener := rt.shimCount > 0 || rt.sseStreamCount > 0
+	hasLiveListener := rt.live[who] > 0
 	canTryWake := !hasLiveListener && prof.Wake.Enabled && wakeAllowsCheckinRequest(prof.Wake)
 	if !hasLiveListener && !canTryWake {
 		d.mu.Unlock()

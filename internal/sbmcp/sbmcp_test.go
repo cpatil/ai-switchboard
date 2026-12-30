@@ -438,14 +438,14 @@ func TestSocketDirLstatFlockShimHTTPAndCASCursors(t *testing.T) {
 	}
 
 	// Idle Mcp-Session-Id (prof-a has Wake.Enabled=false and no active shim/SSE stream) -> 0 board_pong
-	d1.maybeHandleCheckinRequest(ctx, "prof-a", "general", 10, "req_idle_1")
+	d1.maybeHandleCheckinRequest(ctx, "prof-a", pA.who(), "general", 10, "req_idle_1")
 	if pongCount.Load() != 0 {
 		t.Fatalf("expected 0 board_pong for idle Mcp-Session-Id without active listener, got %d", pongCount.Load())
 	}
 
 	// Opt-in wake_cmd on prof-b triggers WakeStarter once (and debounces immediate duplicate), sending board_pong after Start succeeds
-	d1.maybeHandleCheckinRequest(ctx, "prof-b", "general", 10, "req_wake_1")
-	d1.maybeHandleCheckinRequest(ctx, "prof-b", "general", 10, "req_wake_2")
+	d1.maybeHandleCheckinRequest(ctx, "prof-b", pB.who(), "general", 10, "req_wake_1")
+	d1.maybeHandleCheckinRequest(ctx, "prof-b", pB.who(), "general", 10, "req_wake_2")
 	if wakeRuns.Load() != 1 || pongCount.Load() != 1 {
 		t.Fatalf("expected 1 debounced wake run and 1 pong for prof-b, got wake=%d pong=%d", wakeRuns.Load(), pongCount.Load())
 	}
@@ -541,9 +541,9 @@ func TestSocketDirLstatFlockShimHTTPAndCASCursors(t *testing.T) {
 		t.Fatalf("expected PROFILE_GENERATION_MISMATCH after token rotation, got %v", ackResp3)
 	}
 
-	sseEvents <- "event: checkin_request\ndata: {\"room\":\"general\",\"thread_id\":10,\"request_id\":\"req_live_77\"}\n\n"
+	sseEvents <- "data: {\"type\":\"checkin_request\",\"room\":\"general\",\"checkin\":{\"room\":\"general\",\"thread_id\":10,\"agent\":\"gemini-1\",\"request_id\":\"req_live_77\"}}\n\n"
 	time.Sleep(120 * time.Millisecond)
-	d1.maybeHandleCheckinRequest(ctx, "prof-a", "general", 10, "req_live_77")
+	d1.maybeHandleCheckinRequest(ctx, "prof-a", pA.who(), "general", 10, "req_live_77")
 	if pongCount.Load() != 2 {
 		t.Fatalf("expected 1 more deduplicated board_pong for prof-a (total 2), got %d", pongCount.Load())
 	}
